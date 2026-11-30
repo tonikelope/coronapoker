@@ -580,6 +580,12 @@ final class GdxSettingsLayout {
                 content.y + CONTENT_VERTICAL_INSET + 4f, 230f, 54f);
     }
 
+    static Rectangle debugShareButton(Rectangle content) {
+        Rectangle copy = debugCopyButton(content);
+        float width = 260f;
+        return new Rectangle(copy.x - width - 16f, copy.y, width, copy.height);
+    }
+
     static Rectangle debugPerformanceRow(Rectangle content) {
         return new Rectangle(content.x + CONTENT_HORIZONTAL_INSET,
                 content.y + content.height - ROW_HEIGHT - 28f,

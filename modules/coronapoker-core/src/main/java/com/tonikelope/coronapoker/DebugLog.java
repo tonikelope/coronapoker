@@ -84,6 +84,7 @@ public final class DebugLog {
     };
 
     private static final StringBuilder BUFFER = new StringBuilder(8192);
+    private static String sessionInformation = "";
     private static Consumer<String> diskSink = record -> {};
     // Only one listener at a time: the debug console is the sole subscriber.
     private static volatile Consumer<String> listener = null;
@@ -168,12 +169,22 @@ public final class DebugLog {
         HANDLER.publish(record);
     }
 
+    /** Keeps machine information available even after older events have rolled out of memory. */
+    public static void setSessionInformation(String text) {
+        LogRecord record = new LogRecord(Level.INFO, text);
+        record.setSourceClassName("CoronaPoker system information");
+        synchronized (BUFFER) {
+            sessionInformation = FORMATTER.format(record);
+            diskSink.accept(sessionInformation);
+        }
+    }
+
     /**
      * @return the buffered log text accumulated so far.
      */
     public static String snapshot() {
         synchronized (BUFFER) {
-            return BUFFER.toString();
+            return sessionInformation + BUFFER;
         }
     }
 
@@ -200,6 +211,7 @@ public final class DebugLog {
     public static void clear() {
         synchronized (BUFFER) {
             BUFFER.setLength(0);
+            sessionInformation = "";
         }
     }
 }

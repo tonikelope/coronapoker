@@ -53,6 +53,9 @@ final class GdxUiButtonStyle {
     private static final Color CUSTOM_SURFACE = new Color();
     private static final Color RESOLVED_ACCENT = new Color();
     private static final Color RESOLVED_PALETTE_ACCENT = new Color();
+    private static final float QR_ICON_MARGIN = 12f;
+    private static final float QR_ICON_SIZE = 22f;
+    private static final float QR_LABEL_GAP = 7f;
 
     private GdxUiButtonStyle() {
     }
@@ -84,6 +87,33 @@ final class GdxUiButtonStyle {
     static float nativeLabelContentWidth(float width) {
         return Math.max(1f,
                 width - 2f * minimumLabelHorizontalInset(width));
+    }
+
+    static Rectangle qrLabelBounds(Rectangle button) {
+        float inset = QR_ICON_MARGIN + QR_ICON_SIZE + QR_LABEL_GAP;
+        return new Rectangle(button.x + inset, button.y,
+                button.width - 2f * inset, button.height);
+    }
+
+    static Rectangle centeredQrLabelBounds(Rectangle button, float labelWidth) {
+        float contentWidth = QR_ICON_SIZE + QR_LABEL_GAP + labelWidth;
+        float labelX = button.x + (button.width - contentWidth) / 2f
+                + QR_ICON_SIZE + QR_LABEL_GAP;
+        return new Rectangle(labelX, button.y, labelWidth, button.height);
+    }
+
+    static void drawQrIcon(ShapeRenderer shapes, Rectangle button, Color color,
+            float alpha) {
+        drawQrIconBeforeLabel(shapes,
+                button.x + QR_ICON_MARGIN + QR_ICON_SIZE + QR_LABEL_GAP,
+                button.y + button.height / 2f, color, alpha);
+    }
+
+    static void drawQrIconBeforeLabel(ShapeRenderer shapes, float labelX,
+            float centerY, Color color, float alpha) {
+        GdxUiIconRenderer.draw(shapes, GdxUiIconRenderer.Icon.QR,
+                labelX - QR_LABEL_GAP - QR_ICON_SIZE / 2f,
+                centerY, QR_ICON_SIZE, color, alpha);
     }
 
     static void draw(ShapeRenderer shapes, float x, float y, float width,

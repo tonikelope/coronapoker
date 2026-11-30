@@ -162,6 +162,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
         if (!ACTIVE.compareAndSet(null, this)) {
             throw new IllegalStateException("Only one GDX application shell may be active");
         }
+        GdxSystemDiagnostics.record();
         verifyGrantedBackBufferQuality();
         preferences = application.service(PreferencesService.class);
         GdxVisualEffects.synchronize(preferences.properties());

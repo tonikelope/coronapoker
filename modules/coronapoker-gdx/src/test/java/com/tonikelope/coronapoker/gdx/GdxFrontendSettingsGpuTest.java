@@ -791,6 +791,7 @@ final class GdxFrontendSettingsGpuTest {
                     invoke(table, "toggleDraftHandLimit", new Class<?>[0]);
                     onlyGameDraftChanged = true;
                 } else if (section == GdxSettingsContract.Section.DEBUG) {
+                    verifyDebugShare(owner, frame, viewport, render, click);
                     click.at(GdxSettingsLayout.debugPerformanceRow(frame.content()).getCenter(new Vector2()));
                 } else {
                     editForDiscard(draftProperties, section, page);
@@ -972,6 +973,75 @@ final class GdxFrontendSettingsGpuTest {
         } else {
             invoke(owner, "openSettings", new Class<?>[0]);
         }
+    }
+
+    private static void verifyDebugShare(Object owner, GdxSettingsLayout.Frame frame, Viewport viewport,
+            Runnable render, SettingsClick click) throws Exception {
+        var previous = Gdx.input.getInputProcessor();
+        var ownerInput = owner instanceof CoronaPokerGdxTable table
+                ? table.inputProcessor() : (GdxFrontendScreen) owner;
+        Gdx.input.setInputProcessor(ownerInput);
+        var dialog = (GdxDebugShareDialog) field(owner, "debugShare");
+        var button = GdxSettingsLayout.debugShareButton(frame.content());
+        assertFalse(button.overlaps(GdxSettingsLayout.debugCopyButton(frame.content())));
+        Vector2 launcher = button.getCenter(new Vector2());
+        SettingsClick open = owner instanceof CoronaPokerGdxTable
+                ? click : point -> clickActiveInput(viewport, point);
+        try {
+            open.at(launcher);
+            assertTrue(dialog.isOpen());
+            if (owner instanceof GdxFrontendScreen) {
+                assertEquals("PREPARING", field(dialog, "stage").toString(),
+                        "the first click on the Debug screen starts generating the QR");
+            }
+            assertSame(ownerInput, Gdx.input.getInputProcessor());
+            assertEquals(true, invoke(owner, owner instanceof CoronaPokerGdxTable
+                    ? "hasNestedTableModal" : "hasNestedFrontendModal", new Class<?>[0]));
+            settleDebugShare(dialog, render);
+
+            clickActiveInput(viewport, frame.cancelButton().getCenter(new Vector2()));
+            assertTrue(dialog.isOpen(), "a covered Settings button cannot receive the click");
+            Rectangle cancel = (Rectangle) field(dialog, "cancel");
+            clickActiveInput(viewport, cancel.getCenter(new Vector2()));
+            clickActiveInput(viewport, launcher);
+            settleDebugShare(dialog, render);
+            assertTrue(dialog.isOpen(), "a click on the launcher during dismissal reopens the dialog");
+
+            Gdx.input.getInputProcessor().keyDown(Input.Keys.ESCAPE);
+            Gdx.input.getInputProcessor().keyUp(Input.Keys.ESCAPE);
+            settleDebugShare(dialog, render);
+            assertFalse(dialog.isOpen());
+            assertSame(ownerInput, Gdx.input.getInputProcessor());
+            assertTrue(((GdxSettingsSession) field(owner, "settingsSession")).open(),
+                    "Escape belongs to the child dialog");
+            if (owner instanceof GdxFrontendScreen) {
+                assertFalse(((GdxPointerHold) field(owner, "hitPointer")).active(),
+                        "the opener must not leave the Settings pointer held");
+            }
+
+            open.at(launcher);
+            assertTrue(dialog.isOpen(), "the launcher works again after dismissal has finished");
+            settleDebugShare(dialog, render);
+            clickActiveInput(viewport, cancel.getCenter(new Vector2()));
+            settleDebugShare(dialog, render);
+            assertFalse(dialog.isOpen());
+        } finally {
+            dialog.close();
+            Gdx.input.setInputProcessor(previous);
+        }
+    }
+
+    private static void clickActiveInput(Viewport viewport, Vector2 world) {
+        var point = viewport.project(new Vector2(world));
+        int x = Math.round(point.x);
+        int y = Gdx.graphics.getHeight() - 1 - Math.round(point.y);
+        Gdx.input.getInputProcessor().touchDown(x, y, 0, Input.Buttons.LEFT);
+        Gdx.input.getInputProcessor().touchUp(x, y, 0, Input.Buttons.LEFT);
+    }
+
+    private static void settleDebugShare(GdxDebugShareDialog dialog, Runnable render) {
+        for (int i = 0; i < 6; i++) dialog.update(.05f);
+        render.run();
     }
 
     private static void editForDiscard(Properties props, GdxSettingsContract.Section section, int page) {

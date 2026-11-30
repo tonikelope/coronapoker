@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>CoronaPoker · {{title}}</title>
+<style>
+    * { box-sizing: border-box }
+    body {
+        margin: 0; min-height: 100vh; min-height: 100svh; padding: clamp(12px, 4vw, 28px);
+        display: grid; place-items: center; color: #f4f3f0; font: 16px/1.5 system-ui, sans-serif;
+        background: radial-gradient(ellipse at 35% 0%, #15323a, #080a0f 65%);
+    }
+    main {
+        width: min(100%, 460px); padding: clamp(18px, 5vw, 30px); border: 1px solid #374653;
+        border-radius: 24px; background: #121821; box-shadow: 0 22px 70px #0007;
+    }
+    header { margin-bottom: 22px }
+    header img { display: block; width: 100%; height: clamp(46px, 15vw, 66px); object-fit: contain }
+    h1 { font-size: clamp(24px, 7vw, 31px); line-height: 1.15; letter-spacing: -.04em; margin: 0 0 10px }
+    p { margin: 0 0 18px; color: #b7c4cd }
+    label { display: block; font-weight: 700; margin-bottom: 7px }
+    textarea { display: block; width: 100%; min-height: 160px; resize: vertical; padding: 12px;
+        background: #0b1118; color: #e7f6f3; border: 1px solid #5d6e79; border-radius: 12px; font: 14px/1.5 monospace }
+    button { cursor: pointer; font: inherit; font-weight: 750; border: 0; width: 100%; min-height: 56px;
+        margin-top: 16px; border-radius: 13px; color: #071b11; background: #75e9ad }
+    button:active { background: #a5f6c8 }
+    button:focus-visible { outline: 2px solid #9debd5; outline-offset: 2px }
+    .notice { margin: 18px 0 0; padding: 12px; border-radius: 10px; background: #1c2730; font-size: 14px }
+</style>
+</head>
+<body>
+<main>
+<header><img src="data:image/png;base64,{{logo}}" alt="CoronaPoker"></header>
+<h1>{{title}}</h1>
+<p>{{intro}}</p>
+<label for="diagnostics">{{events}}</label>
+<textarea id="diagnostics" rows="9" readonly spellcheck="false">
+{{snapshot}}</textarea>
+<button id="copy-log" type="button">{{copy}}</button>
+<p id="copy-status" class="notice" role="status" data-copied="{{copied}}" data-selected="{{selected}}" hidden></p>
+</main>
+<script nonce="{{nonce}}">
+    const log = document.getElementById('diagnostics');
+    const status = document.getElementById('copy-status');
+    const tell = text => { status.textContent = text; status.hidden = false; };
+    const copySelection = () => {
+        log.focus();
+        log.select();
+        log.setSelectionRange(0, log.value.length);
+        try { return document.execCommand('copy'); } catch (_) { return false; }
+    };
+    document.getElementById('copy-log').addEventListener('click', async () => {
+        if (navigator.clipboard) {
+            try { await navigator.clipboard.writeText(log.value); tell(status.dataset.copied); return; } catch (_) { }
+        }
+        tell(copySelection() ? status.dataset.copied : status.dataset.selected);
+    });
+</script>
+</body>
+</html>

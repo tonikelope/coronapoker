@@ -28,10 +28,24 @@ final class GdxUiIconRenderer {
         INFO,
         BLOCKED,
         PADLOCK,
-        SHARE
+        SHARE,
+        QR
     }
 
     private static final int CIRCLE_SEGMENTS = 40;
+    private static final String[] QR_MODULES = {
+        "11111011111",
+        "10001010001",
+        "10101010101",
+        "10001010001",
+        "11111011111",
+        "00000000000",
+        "11111011010",
+        "10001001001",
+        "10101010110",
+        "10001001100",
+        "11111010101"
+    };
 
     private GdxUiIconRenderer() {
     }
@@ -58,7 +72,23 @@ final class GdxUiIconRenderer {
             case BLOCKED -> drawBlocked(shapes, centerX, centerY, size);
             case PADLOCK -> drawPadlock(shapes, centerX, centerY, size, a);
             case SHARE -> drawShare(shapes, centerX, centerY, size);
+            case QR -> drawQr(shapes, centerX, centerY, size);
             default -> { }
+        }
+    }
+
+    private static void drawQr(ShapeRenderer shapes, float cx, float cy,
+            float size) {
+        float module = size / QR_MODULES.length;
+        float left = cx - size / 2f;
+        float top = cy + size / 2f;
+        for (int row = 0; row < QR_MODULES.length; row++) {
+            for (int column = 0; column < QR_MODULES[row].length(); column++) {
+                if (QR_MODULES[row].charAt(column) == '1') {
+                    shapes.rect(left + column * module, top - (row + 1) * module,
+                            module, module);
+                }
+            }
         }
     }
 

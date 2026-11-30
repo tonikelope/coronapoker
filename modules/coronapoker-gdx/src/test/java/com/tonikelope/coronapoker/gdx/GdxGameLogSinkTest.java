@@ -41,6 +41,19 @@ final class GdxGameLogSinkTest {
     }
 
     @Test
+    void completeLogKeepsEntriesThatAreOlderThanTheOverlayHistory() {
+        GdxGameLogSink sink = new GdxGameLogSink();
+        sink.print("First hand");
+        for (int i = 0; i < 4_000; i++) sink.print("Hand " + i);
+        assertFalse(sink.snapshot().lines().contains("First hand"));
+        List<String> exported = sink.completeLines();
+        sink.print("Later entry");
+        assertEquals(4_001, exported.size());
+        assertEquals("First hand", exported.get(0));
+        assertEquals("Hand 3999", exported.get(4_000));
+    }
+
+    @Test
     void presentationUsesTheLastSnapshotDuringAConcurrentWrite() throws Exception {
         GdxGameLogSink sink = new GdxGameLogSink();
         sink.print("first");

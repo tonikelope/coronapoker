@@ -149,6 +149,16 @@ final class GdxGameLogSink implements GameLogSink {
         }
     }
 
+    /** Complete text for export, including entries no longer shown in the overlay. */
+    List<String> completeLines() {
+        lock.lock();
+        try {
+            return List.copyOf(persistedLines);
+        } finally {
+            lock.unlock();
+        }
+    }
+
     /** The render thread keeps drawing the last complete snapshot while a write is in progress. */
     Snapshot presentationSnapshot() {
         if (!lock.tryLock()) return lastSnapshot;

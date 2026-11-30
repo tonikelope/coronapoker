@@ -532,6 +532,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             new GdxProcessPerformanceSampler();
     private BitmapFont debugLogFont;
     private BitmapFont debugLogBoldFont;
+    private final GdxDebugShareDialog debugShare = new GdxDebugShareDialog(
+            () -> playInterfaceSound(GdxSettingsContract.DIALOG_OPEN_SOUND_KEY));
     private BitmapFont smallFont;
     private BitmapFont languageOptionFont;
     private GdxAdaptiveFontQuality.Profile languageOptionFontProfile;
@@ -1290,6 +1292,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void activateSurface(Surface next) {
         Objects.requireNonNull(next, "next");
         if (surface != next) {
+            debugShare.close();
             if (surface == Surface.LOBBY) {
                 lobbyGallery.close();
                 stopLobbyTransientAudio();
@@ -1336,6 +1339,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         elapsed += frameDelta;
         menuDialogSlide.update(menuSlideTarget(), frameDelta,
                 settingsSession.dialogSlideDirection(initialProperties));
+        if (debugShare.isOpen() && frontendNoticeOwnsPointer()) debugShare.close();
+        debugShare.update(frameDelta);
         if (networkBlockCache != null) {
             networkBlockCache.update(frameDelta,
                     lobby != null && lobby.host());
@@ -1790,12 +1795,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 shapes.begin(ShapeRenderer.ShapeType.Filled);
                 drawNestedModalParent();
                 shapes.end();
-                batch.begin();
-                if (customBotManagerOpen) drawCustomBotManagerImages();
-                if (aboutOpen && (aboutCopyrightOpen || aboutEasterEggTexture != null)) drawAboutImages();
-                for (TextItem item : texts) drawTextItem(item);
-                batch.end();
-                if (customBotManagerOpen) drawCustomBotManagerListLayer();
+                drawNestedModalParentLayers();
             } finally {
                 pointer.set(parentPointerX, parentPointerY);
             }
@@ -1818,12 +1818,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             drawNestedModalParent();
             shapes.end();
 
-            batch.begin();
-            if (customBotManagerOpen) drawCustomBotManagerImages();
-            if (aboutOpen && (aboutCopyrightOpen || aboutEasterEggTexture != null)) drawAboutImages();
-            for (TextItem item : texts) drawTextItem(item);
-            batch.end();
-            if (customBotManagerOpen) drawCustomBotManagerListLayer();
+            drawNestedModalParentLayers();
         } finally {
             pointer.set(parentPointerX, parentPointerY);
         }
@@ -1838,6 +1833,10 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void drawNestedModalParent() {
+        if (debugShare.isOpen()) {
+            drawSettingsControls(this::drawSettingsScreen);
+            return;
+        }
         if (imagePreview.isOpen()) {
             drawSettingsScreen();
             return;
@@ -1879,8 +1878,25 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         }
     }
 
+    private void drawNestedModalParentLayers() {
+        batch.begin();
+        if (customBotManagerOpen) drawCustomBotManagerImages();
+        if (aboutOpen && (aboutCopyrightOpen || aboutEasterEggTexture != null)) drawAboutImages();
+        for (TextItem item : texts) drawTextItem(item);
+        batch.end();
+        if (customBotManagerOpen) drawCustomBotManagerListLayer();
+        if (debugShare.isOpen()) {
+            drawSettingsRowsTextLayer();
+            drawSettingsDebugLayer();
+        }
+    }
+
     private void drawNestedModalChild() {
         clearModalCompositionState();
+        if (debugShare.isOpen()) {
+            debugShare.render(shapes, batch, headingFont, uiFont, actionButtonFontTiers);
+            return;
+        }
         if (customBotManagerOpen && customBotDeleteConfirmation) {
             drawCustomBotDeleteConfirmationTopLayer();
             return;
@@ -2120,7 +2136,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private boolean hasNestedFrontendModal() {
         return pendingLanguage == null && !frontendNoticeOwnsPointer()
                 && (aboutOpen && (aboutCopyrightOpen || aboutEasterEggTexture != null)
-                || surface == Surface.SETTINGS && imagePreview.isOpen()
+                || surface == Surface.SETTINGS && (imagePreview.isOpen() || debugShare.isOpen())
                 || (surface == Surface.NEW_GAME || surface == Surface.SETTINGS)
                         && customBotManagerOpen
                         && customBotDeleteConfirmation
@@ -5734,6 +5750,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     void requestApplicationExit() {
         if (applicationExitConfirmation || fileChooserPending()) return;
+        debugShare.close();
         if (pendingLanguage != null) {
             pendingLanguage = null;
             fontRefresh.close();
@@ -11201,6 +11218,22 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         compactButton(copy.x, copy.y, copy.width, copy.height,
                 uppercase(gameText.translate("gdx.settings.debug.copy")),
                 false, this::copySettingsDebugLog);
+        Rectangle share = GdxSettingsLayout.debugShareButton(content);
+        compactButton(share.x, share.y, share.width, share.height, "", true, () -> {
+            // This press opened the child. Its release cannot complete a Settings hit.
+            clearPressedHit();
+            clearPointerRepeat();
+            debugShare.open(viewport, gameText, share,
+                    settingsSession.dialogSlideDirection(initialProperties));
+        });
+        Color shareColor = GdxUiButtonStyle.labelColor(GdxUiButtonStyle.Tone.FEATURED, true);
+        GdxUiButtonStyle.drawQrIcon(shapes, share, shareColor, 1f);
+        Rectangle label = GdxUiButtonStyle.qrLabelBounds(share);
+        GdxCrispButtonText.resolveWithinContentWidth(glyph,
+                uppercase(gameText.translate("gdx.debug_share.title")), label.width,
+                compactButtonFontTiers, crispButtonText);
+        pixelSnappedTextInBox(crispButtonText.font(), crispButtonText.text(),
+                label.x, label.y, label.width, label.height, shareColor);
 
         List<GdxDebugLogFormatter.Line> lines = settingsDebugVisualLines(
                 GdxSettingsLayout.debugTextWidth(console));
@@ -11656,6 +11689,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     void suspendForTable(boolean preserveBackgroundTrack) {
+        debugShare.close();
         volumeKeyRepeat.clear();
         tableAudioSuspended = true;
         stopLobbyTransientAudio();
@@ -15839,6 +15873,10 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void updateFrontendSystemCursor() {
+        if (debugShare.isOpen()) {
+            applyFrontendSystemCursor(debugShare.systemCursor());
+            return;
+        }
         Cursor.SystemCursor desired = Cursor.SystemCursor.Arrow;
         AvatarCropSession session = avatarCropSession;
         if (session != null) {
@@ -16588,6 +16626,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public boolean touchDown(int screenX, int screenY, int pointerIndex, int button) {
+        if (debugShare.isOpen()) return debugShare.touchDown(screenX, screenY, pointerIndex, button);
         if (pendingLanguage != null || fileChooserPending()
                 || menuDialogSlide.moving()) return true;
         if (settingsDiscardConfirmation && button != Input.Buttons.LEFT) return true;
@@ -16788,6 +16827,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public boolean touchDragged(int screenX, int screenY, int pointerIndex) {
+        if (debugShare.isOpen()) return true;
         if (pendingLanguage != null) return true;
         pointer.set(screenX, screenY);
         viewport.unproject(pointer);
@@ -16867,6 +16907,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public boolean touchUp(int screenX, int screenY, int pointerIndex, int button) {
+        if (debugShare.isOpen()) return debugShare.touchUp(screenX, screenY, pointerIndex, button);
         Hit released = null;
         if (hitPointer.release(pointerIndex, button)) {
             released = pressedHit;
@@ -17286,6 +17327,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public boolean keyDown(int keycode) {
+        if (debugShare.isOpen()) return debugShare.keyDown(keycode);
         if (pendingLanguage != null || fileChooserPending()
                 || menuDialogSlide.closing()) return true;
         if (imagePreview.isOpen()) {
@@ -17816,6 +17858,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public boolean keyTyped(char character) {
+        if (debugShare.isOpen()) return true;
         if (pendingLanguage != null) return true;
         if (settingsSlidersInteractive()
                 && fpsControl.keyTyped(character, settingsDraft())) return true;
@@ -18140,6 +18183,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public void dispose() {
+        debugShare.dispose();
         imagePreview.dispose();
         rulesWindow.close();
         disposed = true;
@@ -18237,6 +18281,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     @Override public boolean keyUp(int keycode) {
+        if (debugShare.isOpen()) return debugShare.keyUp(keycode);
         volumeKeyRepeat.release(keycode);
         textKeyRepeat.release(keycode);
         if (pendingLanguage != null) return true;
@@ -18258,6 +18303,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         return false;
     }
     @Override public boolean touchCancelled(int x, int y, int p, int b) {
+        if (debugShare.isOpen()) return debugShare.touchCancelled(x, y, p, b);
         if (hitPointer.release(p, b)) {
             pressedHit = null;
             clearPointerRepeat();
@@ -18305,6 +18351,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         return hasBlockingFrontendModal();
     }
     @Override public boolean mouseMoved(int x, int y) {
+        if (debugShare.isOpen()) return debugShare.mouseMoved(x, y);
         if (pendingLanguage != null) return true;
         pointer.set(x, y);
         viewport.unproject(pointer);
@@ -18326,6 +18373,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
     @Override
     public boolean scrolled(float amountX, float amountY) {
+        if (debugShare.isOpen()) return true;
         if (gameSlidersInteractive() && gameSliders.editing()) gameSliders.finishEditing();
         if (pendingLanguage != null || fileChooserPending()
                 || menuDialogSlide.moving()) return true;

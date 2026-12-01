@@ -14,6 +14,7 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Graphics;
 import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.PixmapIO;
+import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
 import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.ScreenUtils;
@@ -76,17 +77,11 @@ final class GdxFinalSummaryNoticeGpuTest {
             var field = CoronaPokerGdxTable.class.getDeclaredField("viewport");
             field.setAccessible(true);
             var viewport = (Viewport) field.get(table);
-            var share = CoronaPokerGdxTable.finalSummaryShareButton(viewport.getWorldWidth(), viewport.getWorldHeight());
-            var label = GdxUiButtonStyle.centeredQrLabelBounds(share, 240f);
-            var buttonCenter = share.getCenter(new Vector2());
-            var labelCenter = label.getCenter(new Vector2());
-            assertEquals(buttonCenter.y, labelCenter.y);
-            assertTrue(labelCenter.x > buttonCenter.x);
-            assertTrue(label.x + label.width < share.x + share.width);
-            assertTrue(share.y + share.height < CoronaPokerGdxTable.finalSummarySingleHeroCenterY(viewport.getWorldHeight()));
             var logShare = (GdxDebugShareDialog) field(table, "debugShare");
-            var menu = CoronaPokerGdxTable.finalSummaryHeaderLayout(
-                    viewport.getWorldWidth(), viewport.getWorldHeight()).navButton(0);
+            var header = CoronaPokerGdxTable.finalSummaryHeaderLayout(
+                    viewport.getWorldWidth(), viewport.getWorldHeight());
+            var menu = header.navButton(0);
+            var logButton = header.navButton(1).getCenter(new Vector2());
             var point = viewport.project(new Vector3(
                     menu.x + menu.width / 2f, menu.y + menu.height / 2f, 0f));
             int x = Math.round(point.x);
@@ -110,8 +105,9 @@ final class GdxFinalSummaryNoticeGpuTest {
                     "The center of the foreground notice should remain sharp");
             assertTrue(table.inputProcessor().touchDown(x, y, 0, Input.Buttons.LEFT));
             assertTrue(table.inputProcessor().touchUp(x, y, 0, Input.Buttons.LEFT));
-            click(table, viewport, share.getCenter(new Vector2()));
-            assertFalse(logShare.isOpen(), "the end-of-game notice shields the share button");
+            click(table, viewport, logButton);
+            assertEquals(CoronaPokerGdxTable.UI_NONE, field(table, "uiLayer"),
+                    "the end-of-game notice shields access to the log");
             assertFalse(barrier.isDone());
 
             assertTrue(table.resolveActiveDialogChoice(true));
@@ -119,6 +115,13 @@ final class GdxFinalSummaryNoticeGpuTest {
             table.render();
             assertFalse(Arrays.equals(sharpDialog, readDialogCenter()),
                     "Acknowledging the foreground notice should reveal the summary");
+            click(table, viewport, logButton);
+            assertEquals(CoronaPokerGdxTable.UI_GAME_LOG, field(table, "uiLayer"));
+            assertFalse(logShare.isOpen());
+            table.render();
+            var panel = (Rectangle) field(table, "gameLogPanelBounds");
+            var layout = GdxFloatingGameLogLayout.layout(panel, true);
+            var share = layout.shareButton();
             click(table, viewport, share.getCenter(new Vector2()));
             assertTrue(logShare.isOpen());
             var contentField = GdxDebugShareDialog.class.getDeclaredField("content");
@@ -128,20 +131,27 @@ final class GdxFinalSummaryNoticeGpuTest {
             var stageField = GdxDebugShareDialog.class.getDeclaredField("stage");
             stageField.setAccessible(true);
             assertEquals("PREPARING", stageField.get(logShare).toString(),
-                    "the final summary starts generating the QR on the first click");
+                    "the game log starts generating the QR on the first click");
             assertTrue(content.snapshot().startsWith("FIRST HAND\n"));
             assertTrue(content.snapshot().contains("local"));
             assertFalse(content.snapshot().contains("GPU (OpenGL renderer)"));
+            table.render();
+            assertTrue(logShare.isOpen(), "the open game log owns its QR dialog across frames");
             assertFalse(barrier.isDone());
             table.inputProcessor().keyDown(Input.Keys.ESCAPE);
             table.inputProcessor().keyUp(Input.Keys.ESCAPE);
             for (int frame = 0; frame < 6; frame++) logShare.update(.05f);
             table.render();
             assertFalse(logShare.isOpen());
+            assertEquals(CoronaPokerGdxTable.UI_GAME_LOG, field(table, "uiLayer"));
             click(table, viewport, share.getCenter(new Vector2()));
             assertTrue(logShare.isOpen());
             assertEquals("PREPARING", stageField.get(logShare).toString());
             logShare.close();
+            var close = CoronaPokerGdxTable.class.getDeclaredMethod("handleGameLogClick", float.class, float.class);
+            close.setAccessible(true);
+            var closePoint = layout.closeButton().getCenter(new Vector2());
+            close.invoke(table, closePoint.x, closePoint.y);
             table.render();
             table.inputProcessor().touchDown(x, y, 0, Input.Buttons.LEFT);
             table.inputProcessor().touchUp(x, y, 0, Input.Buttons.LEFT);
@@ -153,7 +163,7 @@ final class GdxFinalSummaryNoticeGpuTest {
     }
 
     private static void click(CoronaPokerGdxTable table, Viewport viewport, Vector2 world) {
-        var point = viewport.project(world);
+        var point = viewport.project(new Vector2(world));
         int x = Math.round(point.x);
         int y = Gdx.graphics.getHeight() - 1 - Math.round(point.y);
         table.inputProcessor().touchDown(x, y, 0, Input.Buttons.LEFT);

@@ -157,7 +157,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static final float FINAL_PAGE_BUTTON_RADIUS = 29f;
     static final float FINAL_SUMMARY_REVEAL_SECONDS = 1.32f;
     static final float FINAL_SUMMARY_TEXT_SHIFT_Y = -64f;
-    private static final int FINAL_SHARE_LOG_TARGET = 8;
     private static final float FINAL_TITLE_FONT_BORDER = 0.35f;
     private static final int FINAL_HERO_FONT_SIZE = 173;
     private static final int FINAL_HERO_MIN_FONT_SIZE = 18;
@@ -2399,6 +2398,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             pointer.set(screenX, screenY);
             viewport.unproject(pointer);
             GdxFloatingGameLogLayout.Layout layout = gameLogLayout();
+            Rectangle share = layout.shareButton();
+            if (share != null && share.contains(pointer)) {
+                debugShare.open(viewport, gameText, share,
+                        GdxAppearanceOptions.dialogSlideDirection(tableSettingsProperties()), CoronaPokerGdxTable.this::gameLogShareContent);
+                return true;
+            }
             GdxFloatingGameLogLayout.ResizeHandle resizeHandle =
                     GdxFloatingGameLogLayout.resizeHandleAt(layout.panel(),
                             pointer.x, pointer.y);
@@ -7397,7 +7402,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         updatePointerRepeat(delta);
         updateBetShortcutRepeat(delta);
         updateFastAccessBar(delta);
-        if (debugShare.isOpen() && (uiLayer != UI_SETTINGS && !finalSummaryNavigationAvailable()
+        if (debugShare.isOpen() && (uiLayer != UI_SETTINGS && !finalGameLogShareAvailable()
                 || activeDialog != null
                 || tableIdentityDialog != null || isClientTransportReconnecting()
                 || recoveryStopBarrier != null || terminationRequested && finalSummary == null)) {
@@ -23982,9 +23987,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return gameLogPanelBounds;
     }
 
+    private boolean finalGameLogShareAvailable() {
+        return uiLayer == UI_GAME_LOG && finalSummary != null && !finalExitPending;
+    }
+
     private GdxFloatingGameLogLayout.Layout gameLogLayout() {
         return GdxFloatingGameLogLayout.layout(
-                ensureGameLogPanelBounds());
+                ensureGameLogPanelBounds(), finalGameLogShareAvailable());
     }
 
     private boolean gameLogPanelContains(float x, float y) {
@@ -24032,6 +24041,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void closeGameLogWindow() {
+        debugShare.close();
         clearGameLogWindowDrag();
         if (tableScrollDrag == TableScrollDrag.GAME_LOG) {
             clearTableScrollDrag();
@@ -31402,6 +31412,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 uppercase(gameText.translate("log.registro_de_la_timba")),
                 layout.headerDrag(), viewport, alpha);
         batch.end();
+        if (layout.shareButton() != null) {
+            drawGameLogShareButton(layout.shareButton(), alpha);
+        }
 
         int screenX = Math.round(viewport.getScreenX()
                 + content.x * viewport.getScreenWidth()
@@ -31493,6 +31506,34 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         gameLogSuitFont.setColor(Color.WHITE);
         batch.end();
         Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
+    }
+
+    private void drawGameLogShareButton(Rectangle button, float alpha) {
+        boolean hover = !gameLogEditMenuOpen && button.contains(pointer);
+        tableActionHovered |= hover;
+        var tone = GdxUiButtonStyle.Tone.FEATURED;
+        Color color = GdxUiButtonStyle.labelColor(tone, true);
+        GdxCrispButtonText.resolveWithinContentWidth(glyph,
+                uppercase(gameText.translate("gdx.debug_share.title")),
+                GdxUiButtonStyle.qrLabelBounds(button).width,
+                settingsSmallButtonFontTiers, crispButtonText);
+        BitmapFont font = crispButtonText.font();
+        String text = crispButtonText.text();
+        glyph.setText(font, text);
+        Rectangle label = GdxUiButtonStyle.centeredQrLabelBounds(button, glyph.width);
+
+        shapes.begin(ShapeRenderer.ShapeType.Filled);
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        GdxUiButtonStyle.draw(shapes, button.x, button.y, button.width, button.height,
+                tone, true, hover ? 1f : 0f, false, alpha);
+        GdxUiButtonStyle.drawQrIconBeforeLabel(shapes, label.x,
+                label.y + label.height / 2f, color, alpha);
+        shapes.end();
+
+        batch.begin();
+        drawPixelSnappedCenteredInBox(font, text, label.x, label.y,
+                label.width, label.height, color, alpha);
+        batch.end();
     }
 
     private void drawGameLogCardBackgrounds(List<String> logLines,
@@ -32458,12 +32499,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (!finalSummaryNavigationAvailable()) return;
         if (handleFinalSummaryNavigationAction(target)) return;
         float width = viewport.getWorldWidth();
-        if (target == FINAL_SHARE_LOG_TARGET) {
-            debugShare.open(viewport, gameText,
-                    finalSummaryShareButton(width, viewport.getWorldHeight()),
-                    GdxAppearanceOptions.dialogSlideDirection(tableSettingsProperties()), this::gameLogShareContent);
-            return;
-        }
         int visible = finalSummaryVisibleCards(width);
         int maximum = Math.max(0, finalSummary.balances().size() - visible);
         if (target == 6 && finalSummaryPage > 0) {
@@ -32586,7 +32621,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float x, float y, int page, int balanceCount) {
         int action = finalSummaryActionAt(width, height, x, y);
         if (action >= 0) return action;
-        if (finalSummaryShareButton(width, height).contains(x, y)) return FINAL_SHARE_LOG_TARGET;
         int visible = finalSummaryVisibleCards(width);
         int maximum = Math.max(0, balanceCount - visible);
         if (page > 0 && finalPageButtonContains(x, y, FINAL_PAGE_BUTTON_INSET)) {
@@ -32597,12 +32631,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return 7;
         }
         return -1;
-    }
-
-    static Rectangle finalSummaryShareButton(float width, float height) {
-        float buttonWidth = 362f;
-        float y = Math.min(height - 756f, finalSummarySingleHeroCenterY(height) - 211f);
-        return new Rectangle((width - buttonWidth) / 2f, y, buttonWidth, 62f);
     }
 
     private static boolean finalPageButtonContains(float x, float y, float centerX) {
@@ -32687,17 +32715,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         boolean soundHover = outputAvailable
                 && header.soundButton().contains(pointer);
         boolean screenshotHover = header.screenshotButton().contains(pointer);
-        Rectangle shareLog = finalSummaryShareButton(width, height);
-        boolean shareEnabled = finalSummaryNavigationAvailable();
-        boolean shareHover = shareEnabled && shareLog.contains(pointer);
-        Color shareColor = GdxUiButtonStyle.labelColor(GdxUiButtonStyle.Tone.FEATURED, shareEnabled);
-        GdxCrispButtonText.resolveWithinContentWidth(glyph,
-                uppercase(gameText.translate("gdx.debug_share.title")),
-                GdxUiButtonStyle.qrLabelBounds(shareLog).width, finalButtonFontTiers, crispButtonText);
-        BitmapFont shareFont = crispButtonText.font();
-        String shareText = crispButtonText.text();
-        glyph.setText(shareFont, shareText);
-        Rectangle shareLabel = GdxUiButtonStyle.centeredQrLabelBounds(shareLog, glyph.width);
 
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         Gdx.gl.glEnable(GL20.GL_BLEND);
@@ -32729,11 +32746,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 soundButton.width, soundButton.height,
                 outputAvailable ? SEAT_RIM : LATENCY_RED, soundHover, false,
                 false, outputAvailable, outputAvailable ? 1f : 0.34f, reveal);
-        GdxUiButtonStyle.draw(shapes, shareLog.x, shareLog.y, shareLog.width, shareLog.height,
-                GdxUiButtonStyle.Tone.FEATURED, shareEnabled, shareHover ? 1f : 0f,
-                shareHover && Gdx.input.isButtonPressed(Input.Buttons.LEFT), reveal);
-        GdxUiButtonStyle.drawQrIconBeforeLabel(shapes, shareLabel.x,
-                shareLabel.y + shareLabel.height / 2f, shareColor, reveal);
 
         for (int offset = 0; offset < shown; offset++) {
             int index = finalSummaryPage + offset;
@@ -32833,8 +32845,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         resultColor, reveal);
             }
         }
-        drawPixelSnappedCenteredInBox(shareFont, shareText, shareLabel.x,
-                shareLabel.y, shareLabel.width, shareLabel.height, shareColor, reveal);
 
         for (int offset = 0; offset < shown; offset++) {
             int index = finalSummaryPage + offset;

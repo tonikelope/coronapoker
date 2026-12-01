@@ -123,6 +123,10 @@ final class GdxFloatingGameLogLayout {
     }
 
     static Layout layout(Rectangle panel) {
+        return layout(panel, false);
+    }
+
+    static Layout layout(Rectangle panel, boolean canShare) {
         Rectangle copy = new Rectangle(panel);
         Rectangle logFrame = new Rectangle(panel.x + 24f, panel.y + 24f,
                 Math.max(1f, panel.width - 48f),
@@ -135,8 +139,15 @@ final class GdxFloatingGameLogLayout {
         Rectangle scrollbar = new Rectangle(
                 logFrame.x + logFrame.width - 24f,
                 content.y, 14f, contentHeight);
-        return new Layout(copy, headerBounds(panel), closeBounds(panel), logFrame, content,
-                scrollbar);
+        Rectangle close = closeBounds(panel);
+        Rectangle header = headerBounds(panel);
+        Rectangle share = null;
+        if (canShare) {
+            float width = MathUtils.clamp(panel.width * 0.34f, 216f, 268f);
+            share = new Rectangle(close.x - width - 26f, close.y, width, close.height);
+            header.width = Math.max(1f, share.x - header.x - 12f);
+        }
+        return new Layout(copy, header, close, share, logFrame, content, scrollbar);
     }
 
     static Rectangle closeBounds(Rectangle panel) {
@@ -156,7 +167,7 @@ final class GdxFloatingGameLogLayout {
     }
 
     record Layout(Rectangle panel, Rectangle headerDrag,
-            Rectangle closeButton, Rectangle logFrame, Rectangle content,
+            Rectangle closeButton, Rectangle shareButton, Rectangle logFrame, Rectangle content,
             Rectangle scrollbarTrack) {
     }
 

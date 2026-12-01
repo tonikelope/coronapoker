@@ -2,6 +2,8 @@
 package com.tonikelope.coronapoker.gdx;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.badlogic.gdx.math.Rectangle;
@@ -69,6 +71,19 @@ final class GdxFloatingGameLogLayoutTest {
         assertTrue(panel.contains(layout.headerDrag()));
         assertTrue(panel.contains(layout.logFrame()));
         assertTrue(layout.logFrame().contains(layout.content()));
+    }
+
+    @Test
+    void finishedGameLogFitsTheShareButtonBetweenTheTitleAndCloseButton() {
+        var panel = new Rectangle(100f, 80f, GdxFloatingGameLogLayout.MIN_WIDTH, 430f);
+        assertNull(GdxFloatingGameLogLayout.layout(panel).shareButton());
+        var layout = GdxFloatingGameLogLayout.layout(panel, true);
+        var share = layout.shareButton();
+        assertTrue(panel.contains(share));
+        assertTrue(share.x > layout.headerDrag().x + layout.headerDrag().width);
+        assertTrue(layout.closeButton().x - (share.x + share.width) >= 24f);
+        assertEquals(layout.closeButton().y, share.y, EPSILON);
+        assertFalse(share.overlaps(layout.logFrame()));
     }
 
     @Test

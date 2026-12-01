@@ -65,7 +65,6 @@ import com.tonikelope.coronapoker.core.game.GameDialogSink;
 import com.tonikelope.coronapoker.core.network.UpnpPortReservation;
 import com.tonikelope.coronapoker.core.network.LobbyConnectionRefusedException;
 import com.tonikelope.coronapoker.BuyinRules;
-import com.tonikelope.coronapoker.DebugLog;
 import org.dosse.upnp.UPnP;
 import java.awt.Desktop;
 import java.awt.image.BufferedImage;
@@ -532,6 +531,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             new GdxProcessPerformanceSampler();
     private BitmapFont debugLogFont;
     private BitmapFont debugLogBoldFont;
+    private final GdxDebugHistory debugHistory = new GdxDebugHistory();
     private final GdxDebugShareDialog debugShare = new GdxDebugShareDialog(
             () -> playInterfaceSound(GdxSettingsContract.DIALOG_OPEN_SOUND_KEY));
     private BitmapFont smallFont;
@@ -1341,6 +1341,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 settingsSession.dialogSlideDirection(initialProperties));
         if (debugShare.isOpen() && frontendNoticeOwnsPointer()) debugShare.close();
         debugShare.update(frameDelta);
+        updateDebugHistory();
         if (networkBlockCache != null) {
             networkBlockCache.update(frameDelta,
                     lobby != null && lobby.host());
@@ -1944,7 +1945,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void drawCenteredFeedbackTopLayer() {
         if (elapsed < volumeOverlayUntil) {
             drawVolumeOverlayTopLayer();
-        } else if (System.currentTimeMillis() < toastUntil) {
+        } else if (!debugShare.isOpen() && System.currentTimeMillis() < toastUntil) {
             drawToastTopLayer();
         } else if (surface == Surface.SCREENSHOTS
                 && !screenshotDeleteConfirmation
@@ -9024,6 +9025,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         settingsShortcutScroll = 0f;
         settingsDebugScroll = 0;
         settingsDebugLineCount = 0;
+        debugHistory.reset();
         settingsShortcutCaptureId = null;
         settingsAutoCallDialog = null;
         settingsSession.initializeSound(audioControl.enabled());
@@ -9058,6 +9060,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             playSaveSound();
         }
         imagePreview.dispose();
+        debugHistory.reset();
         settingsShortcutCaptureId = null;
         if (save && settingsReturnSurface == Surface.LOBBY) {
             NewGameTableDraft.Settings requested = settingsTable == null
@@ -11209,6 +11212,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 draftPreference("gdx_show_cpu_memory", false), false,
                 () -> toggleDraftPreference("gdx_show_cpu_memory", false), true);
         settingsTooltip(performance, "gdx_show_cpu_memory");
+        drawDebugHistoryControls(content);
         Rectangle copy = GdxSettingsLayout.debugCopyButton(content);
         GdxSettingsLayout.DebugArea debug =
                 GdxSettingsLayout.debugArea(content);
@@ -11223,8 +11227,9 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             // This press opened the child. Its release cannot complete a Settings hit.
             clearPressedHit();
             clearPointerRepeat();
+            var log = debugHistory.shareContent();
             debugShare.open(viewport, gameText, share,
-                    settingsSession.dialogSlideDirection(initialProperties));
+                    settingsSession.dialogSlideDirection(initialProperties), () -> log);
         });
         Color shareColor = GdxUiButtonStyle.labelColor(GdxUiButtonStyle.Tone.FEATURED, true);
         GdxUiButtonStyle.drawQrIcon(shapes, share, shareColor, 1f);
@@ -11286,13 +11291,46 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 viewportBounds.y + travel * ratio, thumbH, 1f);
     }
 
-    private static List<String> debugLines() {
-        return DebugLog.snapshot().lines().toList();
+    private void drawDebugHistoryControls(Rectangle content) {
+        Rectangle selector = GdxSettingsLayout.debugHistorySelector(content);
+        compactButton(selector.x, selector.y, selector.width, selector.height,
+                debugHistory.labels(gameText).get(debugHistory.selection()), false,
+                () -> openDropdown(Dropdown.DEBUG_HISTORY, selector));
+        shapes.setColor(GOLD);
+        float cx = selector.x + selector.width - 26f;
+        float cy = selector.y + selector.height / 2f;
+        shapes.rectLine(cx - 9f, cy + 5f, cx, cy - 4f, 3f);
+        shapes.rectLine(cx, cy - 4f, cx + 9f, cy + 5f, 3f);
+    }
+
+    private void selectDebugHistory(int option) {
+        debugHistory.select(option);
+        if (option == GdxDebugHistory.CURRENT) {
+            settingsDebugScroll = 0f;
+            settingsDebugLineCount = 0;
+        }
+    }
+
+    private Rectangle settingsDebugContent() {
+        return GdxSettingsLayout.frame(viewport.getWorldWidth(), viewport.getWorldHeight(),
+                settingsSections().size(), 0).content();
+    }
+
+    private void updateDebugHistory() {
+        if (surface != Surface.SETTINGS || settingsSession.section() != GdxSettingsContract.Section.DEBUG) return;
+        switch (debugHistory.update()) {
+            case READ_FAILED -> showToast(gameText.translate("gdx.settings.debug.history.error"));
+            case ARCHIVE_LOADED -> {
+                settingsDebugScroll = Float.POSITIVE_INFINITY;
+                settingsDebugLineCount = 0;
+            }
+            case NONE -> { }
+        }
     }
 
     private List<GdxDebugLogFormatter.Line> settingsDebugVisualLines(
             float width) {
-        List<String> source = debugLines();
+        List<String> source = debugHistory.displayedLines();
         if (Math.abs(width - settingsDebugWrapWidth) > 0.5f
                 || !source.equals(settingsDebugSourceCache)) {
             settingsDebugSourceCache = List.copyOf(source);
@@ -11312,7 +11350,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void copySettingsDebugLog() {
-        Gdx.app.getClipboard().setContents(DebugLog.snapshot());
+        Gdx.app.getClipboard().setContents(debugHistory.displayedText());
         showToast(gameText.translate("gdx.settings.debug.copied"));
     }
 
@@ -14793,6 +14831,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                     settingsPresentation().felt());
             case HOST_ADDRESS -> selectedHostAddressOption();
             case SERVER_HISTORY -> selectedServerHistoryOption();
+            case DEBUG_HISTORY -> debugHistory.selection();
             case LANGUAGE -> gameText.languageIndex();
             case AUDIO_OUTPUT -> GdxAudioDevices.selectedOutputIndex(settingsDraft());
             case AUDIO_CAPTURE -> GdxAudioDevices.selectedCaptureIndex(settingsDraft());
@@ -14880,6 +14919,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private List<String> dropdownOptions(Dropdown target) {
         return switch (target) {
             case HOST_ADDRESS -> hostAddressOptions;
+            case DEBUG_HISTORY -> debugHistory.labels(gameText);
             case SERVER_HISTORY -> connection == null ? List.of()
                     : connection.serverHistory();
             case BLIND_LEVEL -> dropdownTableTarget().blindLevels().stream()
@@ -14970,6 +15010,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 }
             }
             case SERVER_HISTORY -> selectServerHistoryOption(option);
+            case DEBUG_HISTORY -> selectDebugHistory(option);
             case BLIND_STRUCTURE -> selectBlindStructureOption(option);
             case BLIND_LEVEL -> selectBlindLevelOption(option);
             case BLIND_STRUCTURE_EDITOR ->
@@ -15137,7 +15178,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             default -> 590f;
         };
         BitmapFont optionFont = dropdown == Dropdown.LANGUAGE ? languageOptionFont : smallFont;
-        if (dropdownAnchored) {
+        if (dropdownAnchored && dropdown != Dropdown.DEBUG_HISTORY) {
             float contentWidth = 0f;
             for (String option : options) {
                 contentWidth = Math.max(contentWidth,
@@ -15158,6 +15199,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         if (dropdownAnchored) {
             float lowerLimit = surface == Surface.NEW_GAME && dropdown == Dropdown.ANTE_MODE
                     ? BLINDS_PANEL_BOTTOM : 20f;
+            if (dropdown == Dropdown.DEBUG_HISTORY) lowerLimit = settingsDebugContent().y + 8f;
             top = GdxSettingsLayout.popupListTop(dropdownAnchor, listHeight,
                     lowerLimit, HEIGHT - 20f);
         }
@@ -18838,7 +18880,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private enum Dropdown {
         NONE, PROFILE, BLIND_STRUCTURE, BLIND_LEVEL, BLIND_STRUCTURE_EDITOR,
-        DECK, CARD_BACK, FELT, HOST_ADDRESS, SERVER_HISTORY, LANGUAGE,
+        DECK, CARD_BACK, FELT, HOST_ADDRESS, SERVER_HISTORY, DEBUG_HISTORY, LANGUAGE,
         AUDIO_OUTPUT, AUDIO_CAPTURE, VOICE_RETENTION, WINDOW_MODE, FPS_LIMIT,
         MSAA, CARD_RENDERING,
         APPEARANCE_CHOICE, BLIND_UNIT, ANTE_MODE, REBUY_CAP, BOT_DIFFICULTY, RABBIT,

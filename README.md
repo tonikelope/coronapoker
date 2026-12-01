@@ -293,6 +293,7 @@ can safely overlay the supported presentation assets:
 - **Rebindable keyboard shortcuts** for common table, audio, voice, screenshot and window actions, managed from the built-in controls editor.
 - **Fast screenshot capture and browsing.** Take full-resolution PNG screenshots with a rebindable shortcut. The viewer preloads nearby captures for quick navigation and keeps the original dimensions when copying. The in-game capture path uses asynchronous GPU readback where supported.
 - **Share logs by QR code.** Open **Share log** under **Settings > Debug** for system diagnostics, or use the share button below your result to get the complete game log. Scan the code from a phone on the same network to review and copy the log. The code expires after two minutes or when the dialog closes. Diagnostics include the operating system and Java versions, the active GPU renderer, the CPU model, and total system RAM.
+- **Browse previous debug logs.** Use the selector under **Settings > Debug** to open a saved log, copy it or share it by QR. The selector opens at the log you are viewing. Choose **Current log** to return to the live stream, which keeps recording while you browse.
 
 ![English Appearance settings showing the table display options](docs/screenshots/appearance-table-en.png)
 

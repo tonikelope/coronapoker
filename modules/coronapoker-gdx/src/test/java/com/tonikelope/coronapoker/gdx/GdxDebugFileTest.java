@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.tonikelope.coronapoker.DebugLog;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Level;
@@ -50,6 +52,64 @@ final class GdxDebugFileTest {
             assertTrue(completed.startsWith(panel));
             assertTrue(completed.endsWith("stderr\nWARNING: cierre sin salto de línea\n"));
         }
+    }
+
+    @Test
+    void browsesOlderLogsWithoutLosingTheLiveStream(@TempDir Path directory) throws Exception {
+        var current = Files.writeString(directory.resolve("coronapoker_debug_gdx_20261201_190000_100.log"),
+                "current file on disk");
+        var newer = Files.writeString(directory.resolve("coronapoker_debug_gdx_20261201_181000_300.log"),
+                "Último registro\r\nGPU áé ♠\r\n");
+        var older = Files.writeString(directory.resolve("coronapoker_debug_gdx_20261130_231248_099.log"),
+                "previous day\n");
+        Files.writeString(directory.resolve("other.log"), "unrelated");
+        Files.createDirectory(directory.resolve("coronapoker_debug_gdx_20261201_200000_999.log"));
+        var archives = GdxDebugFile.archives(directory, current);
+        assertEquals(List.of(newer, older), archives.stream().map(GdxDebugFile.Archive::file).toList());
+
+        var pending = new ArrayDeque<Runnable>();
+        var history = new GdxDebugHistory(() -> archives, pending::add);
+        var spanish = new GdxGameText("es");
+        assertEquals(0, history.selection());
+        assertEquals(List.of("REGISTRO ACTUAL"), history.labels(spanish));
+        assertEquals(GdxDebugHistory.Update.NONE, history.update());
+        pending.remove().run();
+        assertEquals(GdxDebugHistory.Update.NONE, history.update());
+        assertEquals(List.of("REGISTRO ACTUAL", "2026-12-01 18:10:00.300", "2026-11-30 23:12:48.099"),
+                history.labels(spanish));
+        history.select(1);
+        pending.remove().run();
+        assertEquals(GdxDebugHistory.Update.ARCHIVE_LOADED, history.update());
+        DebugLog.appendConsoleLine("history test", Level.INFO, "live marker while browsing");
+        assertEquals(List.of("Último registro", "GPU áé ♠"), history.displayedLines());
+        assertEquals(Files.readString(newer), history.displayedText());
+        assertEquals(history.displayedText(), history.shareContent().snapshot());
+        assertEquals(GdxDebugShareServer.LogKind.DEBUG, history.shareContent().kind());
+
+        history.select(2);
+        pending.remove().run();
+        history.select(GdxDebugHistory.CURRENT);
+        assertEquals(GdxDebugHistory.Update.NONE, history.update());
+        assertEquals(GdxDebugHistory.CURRENT, history.selection());
+        assertEquals(3, history.labels(spanish).size());
+        assertTrue(history.displayedText().contains("live marker while browsing"));
+        assertTrue(history.shareContent().snapshot().contains("live marker while browsing"));
+    }
+
+    @Test
+    void archiveReadFailureLeavesTheDisplayedLogAvailable(@TempDir Path directory) throws Exception {
+        var file = Files.writeString(directory.resolve("coronapoker_debug_gdx_20261130_231248_099.log"),
+                "saved log");
+        var archives = GdxDebugFile.archives(directory, null);
+        var history = new GdxDebugHistory(() -> archives, Runnable::run);
+        history.update();
+        history.select(1);
+        history.update();
+        Files.delete(file);
+        history.select(1);
+        assertEquals(GdxDebugHistory.Update.READ_FAILED, history.update());
+        assertEquals("saved log", history.displayedText());
+        assertEquals(1, history.selection());
     }
 
     public static final class LogProbe {

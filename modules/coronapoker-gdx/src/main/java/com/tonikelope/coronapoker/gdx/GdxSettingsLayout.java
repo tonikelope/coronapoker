@@ -586,6 +586,12 @@ final class GdxSettingsLayout {
         return new Rectangle(copy.x - width - 16f, copy.y, width, copy.height);
     }
 
+    static Rectangle debugHistorySelector(Rectangle content) {
+        Rectangle share = debugShareButton(content);
+        float x = content.x + 24f;
+        return new Rectangle(x, share.y, Math.min(460f, share.x - x - 16f), share.height);
+    }
+
     static Rectangle debugPerformanceRow(Rectangle content) {
         return new Rectangle(content.x + CONTENT_HORIZONTAL_INSET,
                 content.y + content.height - ROW_HEIGHT - 28f,

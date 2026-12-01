@@ -3,14 +3,19 @@ package com.tonikelope.coronapoker.gdx;
 
 import com.tonikelope.coronapoker.DebugLog;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Comparator;
+import java.util.List;
+import java.util.regex.Pattern;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -19,18 +24,23 @@ final class GdxDebugFile {
 
     private static final DateTimeFormatter FILE_TIME =
             DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS");
+    private static final String FILE_PREFIX = "coronapoker_debug_gdx_";
+    private static final Pattern ARCHIVE_NAME = Pattern.compile(
+            FILE_PREFIX + "([0-9]{4})([0-9]{2})([0-9]{2})_([0-9]{2})([0-9]{2})([0-9]{2})_([0-9]{3})\\.log");
+    private static volatile Path activeFile;
     private static PrintStream disk;
     private static CapturedConsole stdout;
     private static CapturedConsole stderr;
 
     static Path install() {
         Path directory = debugDirectory(System.getProperty("user.home"));
-        Path file = directory.resolve("coronapoker_debug_gdx_"
+        Path file = directory.resolve(FILE_PREFIX
                 + FILE_TIME.format(LocalDateTime.now()) + ".log");
         try {
             Files.createDirectories(directory);
             disk = new PrintStream(Files.newOutputStream(file,
                     StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE), true, StandardCharsets.UTF_8);
+            activeFile = file;
             DebugLog.install(disk::print);
         } catch (Exception failure) {
             DebugLog.install();
@@ -64,11 +74,37 @@ final class GdxDebugFile {
             disk.close();
             disk = null;
         }
+        activeFile = null;
     }
 
     static Path debugDirectory(String userHome) {
         return Path.of(userHome, ".coronapoker", "Debug")
                 .toAbsolutePath().normalize();
+    }
+
+    static List<Archive> archives() throws IOException {
+        return archives(debugDirectory(System.getProperty("user.home")), activeFile);
+    }
+
+    static List<Archive> archives(Path directory, Path current) throws IOException {
+        if (Files.notExists(directory)) return List.of();
+        try (var files = Files.find(directory, 1, (file, attributes) ->
+                attributes.isRegularFile() && !file.equals(current)
+                        && ARCHIVE_NAME.matcher(file.getFileName().toString()).matches())) {
+            return files.sorted(Comparator.reverseOrder())
+                    .map(file -> new Archive(file, ARCHIVE_NAME.matcher(file.getFileName().toString())
+                            .replaceFirst("$1-$2-$3 $4:$5:$6.$7")))
+                    .toList();
+        }
+    }
+
+    record Archive(Path file, String label) {
+
+        String read() throws IOException {
+            try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                return new String(input.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        }
     }
 
     private static final class CapturedConsole extends OutputStream {

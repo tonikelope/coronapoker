@@ -73,7 +73,6 @@ import com.tonikelope.coronapoker.core.game.GameText;
 import com.tonikelope.coronapoker.core.game.GameTiming;
 import com.tonikelope.coronapoker.core.game.MoneyMath;
 import com.tonikelope.coronapoker.core.audio.VoiceWavContract;
-import com.tonikelope.coronapoker.DebugLog;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -1126,6 +1125,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final GdxTextToSpeechPlayback textToSpeech;
     private final GdxGamePresentationSettings presentationSettings;
     private final GdxGameText gameText;
+    private final GdxDebugHistory debugHistory = new GdxDebugHistory();
     private final GdxDebugShareDialog debugShare = new GdxDebugShareDialog(
             () -> playInterfaceSound(GdxSettingsContract.DIALOG_OPEN_SOUND_KEY));
     private final GdxLocaleFonts localeFonts;
@@ -3403,6 +3403,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         settingsSelectionList = SettingsSelectionList.NONE;
         settingsSelectionScroll = 0;
         settingsDebugScroll = 0;
+        debugHistory.reset();
         shortcutScroll = 0f;
         shortcutCaptureId = null;
         shortcutBindings.beginEdit();
@@ -3542,6 +3543,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         audioPreview.stop();
         settingsSelectionList = SettingsSelectionList.NONE;
         settingsSelectionScroll = 0;
+        debugHistory.reset();
         settingsPerformanceTooltipDelay.clear();
         boolean restartNotice = save && presentationSettings != null
                 && GdxSettingsContract.requiresMsaaRestart(
@@ -7402,6 +7404,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             debugShare.close();
         }
         debugShare.update(delta);
+        updateDebugHistory();
         handleInput();
         settingsSliderPressedThisFrame = false;
         releasedTableClick = null;
@@ -7589,7 +7592,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     width - 80f, false);
         } else if (totalTime < volumeOverlayUntil) {
             drawVolumeOverlayTopLayer();
-        } else if (totalTime < tableToastUntil) {
+        } else if (!debugShare.isOpen() && totalTime < tableToastUntil) {
             float alpha = MathUtils.clamp((tableToastUntil - totalTime)
                     / GdxTransientNoticeLayout.FADE_SECONDS, 0f, 1f);
             GdxTransientNoticeLayout.drawCentered(shapes, batch, viewport, uiFont,
@@ -24682,8 +24685,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 return;
             }
         } else if (contentPage == 9) {
-            Rectangle performance = GdxSettingsLayout.debugPerformanceRow(
-                    currentSettingsContent());
+            if (GdxSettingsLayout.debugHistorySelector(content).contains(x, y)) {
+                openSettingsSelectionList(SettingsSelectionList.DEBUG_HISTORY);
+                return;
+            }
+            Rectangle performance = GdxSettingsLayout.debugPerformanceRow(content);
             if (performance.contains(x, y)) {
                 toggleDraftPreference("gdx_show_cpu_memory", false);
                 return;
@@ -24694,8 +24700,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             Rectangle share = GdxSettingsLayout.debugShareButton(currentSettingsContent());
             if (share.contains(x, y)) {
+                var log = debugHistory.shareContent();
                 debugShare.open(viewport, gameText, share,
-                        settingsSession.dialogSlideDirection(tableSettingsProperties()));
+                        settingsSession.dialogSlideDirection(tableSettingsProperties()), () -> log);
                 return;
             }
         }
@@ -27682,7 +27689,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         BLIND_UNIT,
         ANTE_MODE,
         BOT_DIFFICULTY,
-        RABBIT
+        RABBIT,
+        DEBUG_HISTORY
     }
 
     private SettingsRowAccess liveGameRuleAccess() {
@@ -28908,6 +28916,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         GdxSettingsStyle.drawDebugScrollbar(shapes, debug.scrollbarX(),
                 viewportBounds.y, viewportBounds.height,
                 viewportBounds.y + travel * ratio, thumbH, alpha);
+        Rectangle content = currentSettingsContent();
+        Rectangle selector = GdxSettingsLayout.debugHistorySelector(content);
+        drawDialogButton(selector.x, selector.y, selector.width, selector.height,
+                CYAN, selector.contains(pointer), alpha);
+        drawSettingsDropdownChevron(new Rectangle(selector.x + selector.width - 44f,
+                selector.y, 36f, selector.height), POT_GOLD, alpha);
         Rectangle copy = settingsDebugCopyButton();
         drawDialogButton(copy.x, copy.y, copy.width, copy.height,
                 CYAN, copy.contains(pointer), alpha);
@@ -29939,6 +29953,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     GdxSettingsContract.booleanStatusLabel(
                             draftPreference("gdx_show_cpu_memory", false),
                             false, gameText), true, alpha);
+            Rectangle content = currentSettingsContent();
+            Rectangle selector = GdxSettingsLayout.debugHistorySelector(content);
+            drawDialogButtonLabel(settingsSmallFont, debugHistory.labels(gameText).get(debugHistory.selection()),
+                    selector.x, selector.y, selector.width, selector.height, Color.WHITE, alpha);
             Rectangle copy = settingsDebugCopyButton();
             drawDialogButtonLabel(settingsSmallFont, uppercase(gameText.translate(
                     "gdx.settings.debug.copy")), copy.x, copy.y,
@@ -30033,14 +30051,30 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         / contentHeight);
     }
 
-    private static List<String> settingsDebugLines() {
-        return DebugLog.snapshot().lines().toList();
+    private void selectDebugHistory(int option) {
+        debugHistory.select(option);
+        if (option == GdxDebugHistory.CURRENT) {
+            settingsDebugScroll = 0f;
+            settingsDebugLineCount = 0;
+        }
+    }
+
+    private void updateDebugHistory() {
+        if (uiLayer != UI_SETTINGS || settingsSession.section() != GdxSettingsContract.Section.DEBUG) return;
+        switch (debugHistory.update()) {
+            case READ_FAILED -> showTableToast(gameText.translate("gdx.settings.debug.history.error"));
+            case ARCHIVE_LOADED -> {
+                settingsDebugScroll = Float.POSITIVE_INFINITY;
+                settingsDebugLineCount = 0;
+            }
+            case NONE -> { }
+        }
     }
 
     private List<GdxDebugLogFormatter.Line> settingsDebugVisualLines() {
         float width = GdxSettingsLayout.debugTextWidth(
                 settingsDebugArea().console());
-        List<String> source = settingsDebugLines();
+        List<String> source = debugHistory.displayedLines();
         if (Math.abs(width - settingsDebugWrapWidth) > 0.5f
                 || !source.equals(settingsDebugSourceCache)) {
             settingsDebugSourceCache = List.copyOf(source);
@@ -30065,7 +30099,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void copySettingsDebugLog() {
-        Gdx.app.getClipboard().setContents(DebugLog.snapshot());
+        Gdx.app.getClipboard().setContents(debugHistory.displayedText());
         postTableNotice(GdxTableChatFeed.Kind.SUCCESS, "",
                 gameText.translate("gdx.settings.debug.copied"));
     }
@@ -30424,8 +30458,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         settingsSelectionScroll = MathUtils.clamp(
                 selectedSettingsSelectionOption() - 2, 0,
-                Math.max(0, options.size()
-                        - GdxSettingsLayout.POPUP_MAX_VISIBLE_ROWS));
+                Math.max(0, options.size() - GdxSettingsLayout.POPUP_MAX_VISIBLE_ROWS));
     }
 
     private void openSettingsAppearanceSelectionList(
@@ -30513,6 +30546,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     NewGameTableDraft.RabbitHunting.values().length)
                     .mapToObj(index -> GdxLiveSettingsSummary
                             .rabbitHuntingLabel(index, gameText)).toList();
+            case DEBUG_HISTORY -> debugHistory.labels(gameText);
             case NONE -> List.of();
         };
     }
@@ -30558,6 +30592,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     : liveBotDifficultyDraft.ordinal();
             case RABBIT -> liveSettingsDraft == null ? -1
                     : liveSettingsDraft.rabbitHunting();
+            case DEBUG_HISTORY -> debugHistory.selection();
             case NONE -> -1;
         };
     }
@@ -30687,6 +30722,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         row, GdxSettingsContract.appearanceGroups(page, GdxAppearanceOptions.perspectiveTable(settingsDraft())),
                         options.size());
             }
+            case DEBUG_HISTORY -> settingsContentPage() == 9
+                    ? GdxSettingsLayout.debugHistorySelector(content) : null;
             case NONE -> null;
         };
     }
@@ -30713,11 +30750,16 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             contentClip = GdxSettingsLayout.contentClip(frame.content());
             boolean audioDevice = settingsSelectionList == SettingsSelectionList.AUDIO_OUTPUT
                     || settingsSelectionList == SettingsSelectionList.AUDIO_CAPTURE;
-            GdxSettingsLayout.ChoiceRow choice = audioDevice
-                    ? GdxSettingsLayout.audioDeviceChoiceRow(rowBounds.x, rowBounds.y, rowBounds.width, rowBounds.height)
-                    : GdxSettingsLayout.choiceRow(rowBounds.x, rowBounds.y, rowBounds.width, rowBounds.height);
-            x = choice.value().x;
-            width = choice.arrow().x + choice.arrow().width - x;
+            if (settingsSelectionList == SettingsSelectionList.DEBUG_HISTORY) {
+                x = rowBounds.x;
+                width = rowBounds.width;
+            } else {
+                GdxSettingsLayout.ChoiceRow choice = audioDevice
+                        ? GdxSettingsLayout.audioDeviceChoiceRow(rowBounds.x, rowBounds.y, rowBounds.width, rowBounds.height)
+                        : GdxSettingsLayout.choiceRow(rowBounds.x, rowBounds.y, rowBounds.width, rowBounds.height);
+                x = choice.value().x;
+                width = choice.arrow().x + choice.arrow().width - x;
+            }
         }
         int visible = Math.min(GdxSettingsLayout.POPUP_MAX_VISIBLE_ROWS,
                 optionCount);
@@ -30729,9 +30771,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         float top = GdxSettingsLayout.popupListTop(rowBounds, listHeight,
                 lowerLimit, upperLimit);
         float contentWidth = 0f;
-        for (String option : options) {
-            glyph.setText(settingsSmallFont, option);
-            contentWidth = Math.max(contentWidth, glyph.width);
+        if (settingsSelectionList != SettingsSelectionList.DEBUG_HISTORY) {
+            for (String option : options) {
+                glyph.setText(settingsSmallFont, option);
+                contentWidth = Math.max(contentWidth, glyph.width);
+            }
         }
         float desiredWidth = contentWidth + 40f
                 + (maximum > 0 ? 24f : 6f);
@@ -30968,6 +31012,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                             .withRabbitHunting(option);
                 }
             }
+            case DEBUG_HISTORY -> selectDebugHistory(option);
             case NONE -> { }
         }
     }

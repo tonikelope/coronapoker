@@ -1,0 +1,10 @@
+chip_drop_wood.wav is an edited excerpt of "Poker Chip Drop" by Za-Games.
+https://freesound.org/people/Za-Games/sounds/540369/
+
+chip_drop_felt.wav is an edited excerpt of "chip-lay-3" from Casino Audio by Kenney Vleugels.
+https://kenney.nl/assets/casino-audio
+
+Both source recordings are licensed under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/
+
+chip_stack_mix.wav uses the game's existing bet.wav in mono, retaining its recorded decay.

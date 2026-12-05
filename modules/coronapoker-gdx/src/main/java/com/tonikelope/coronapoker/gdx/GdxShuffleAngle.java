@@ -40,7 +40,7 @@ final class GdxShuffleAngle {
         if (enabled && top > bottom) hit.set(track.x - 8f, bottom, track.width + 16f, top - bottom);
         else hide();
         float progress = (angle + 180f) / 360f;
-        GdxSettingsStyle.drawAngleSlider(shapes, row, track, progress, enabled ? alpha : alpha * .42f);
+        GdxSettingsStyle.drawAngleSlider(shapes, row, track, progress, enabled, alpha);
     }
 
     static String labelValue(int angle) {

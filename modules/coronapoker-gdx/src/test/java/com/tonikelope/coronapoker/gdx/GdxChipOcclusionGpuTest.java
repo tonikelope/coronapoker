@@ -2,6 +2,7 @@ package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.ApplicationAdapter;
 import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.audio.Sound;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Graphics;
@@ -11,14 +12,17 @@ import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.tonikelope.coronapoker.core.PreferencesService;
+import com.tonikelope.coronapoker.core.media.ModMediaCatalog;
 import com.tonikelope.coronapoker.table.TableSnapshot;
 import com.tonikelope.coronapoker.table.TableVisualEvent;
+import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Tag;
@@ -49,11 +53,120 @@ class GdxChipOcclusionGpuTest {
                     assertEquals(GLFW.GLFW_FALSE, GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_VISIBLE));
                     for (int samples : new int[]{0, 4}) verify(samples);
                     verifyAllIns(dir);
+                    verifyLandingAudio(dir, "2d", "madera", "misc/chip_drop_wood.wav");
+                    verifyLandingAudio(dir, "3d", "verde", "misc/chip_drop_felt.wav");
                 } catch (Throwable t) { error.set(t); }
                 finally { Gdx.app.exit(); }
             }
         }, config);
         if (error.get() != null) throw new AssertionError(error.get());
+    }
+
+    private static void verifyLandingAudio(Path dir, String view, String material, String surfaceCue)
+            throws Exception {
+        try (var prefs = new PreferencesService(dir.resolve("impact-" + view + ".properties"))) {
+            var properties = prefs.properties();
+            properties.setProperty("gdx_table_view", view);
+            properties.setProperty("color_tapete", material);
+            properties.setProperty("musica", "false");
+            properties.setProperty("sonido_efectos", "true");
+            properties.setProperty("sonido_apostar", "true");
+            properties.setProperty("animacion_apuestas", "true");
+            var presentation = new GdxGamePresentationSettings(prefs, ModMediaCatalog.discover(dir));
+            var snapshot = new TableSnapshot(1L, "local", TableSnapshot.Street.PREFLOP, 0d, "", false,
+                    List.of(player("local", TableSnapshot.Position.DEALER),
+                            player("left", TableSnapshot.Position.SMALL_BLIND),
+                            player("right", TableSnapshot.Position.BIG_BLIND)), List.of());
+            var table = new CoronaPokerGdxTable(60, new GdxTableViewState(snapshot),
+                    command -> {}, () -> {}, new GdxGameLogSink(), prefs, null, presentation);
+            try {
+                table.create();
+                table.resize(W, H);
+                table.render();
+                assertEquals("3d".equals(view), field(table, "perspectiveActive"));
+                assertEquals(material, field(table, "loadedFelt"));
+                var denomination = CoronaPokerGdxTable.class.getDeclaredField("visualChipSmallBlind");
+                denomination.setAccessible(true);
+                denomination.setDouble(table, .10d);
+                ((GdxAudioControl) field(table, "audioControl")).setEnabled(true, false);
+
+                List<String> heard = new ArrayList<>();
+                List<Float> gains = new ArrayList<>();
+                @SuppressWarnings("unchecked")
+                var cues = (Map<String, Sound>) field(table, "liveAudioCueSounds");
+                String collision = "misc/chip_stack_mix.wav";
+                for (String cue : List.of("misc/chip_drop_wood.wav", "misc/chip_drop_felt.wav", collision)) {
+                    cues.put(cue, recordedSound(heard, gains, cue));
+                }
+
+                table.acceptEvent(new TableVisualEvent.PreparationStatus(1,
+                        TableVisualEvent.PreparationStatus.Phase.READY), new CompletableFuture<>());
+                sendBetAndLand(table, 2, .10d, .10d);
+                assertEquals(List.of(surfaceCue), heard, "first chip onto an empty pot");
+                sendBetAndLand(table, 3, .10d, .20d);
+                assertEquals(List.of(surfaceCue, collision), heard, "chip on the first pile");
+                sendBetAndLand(table, 4, .20d, .40d);
+                assertEquals(List.of(surfaceCue, collision, surfaceCue), heard,
+                        "another denomination lands beside the existing pile");
+                heard.clear();
+                sendChipAction(table, 5, "left", TableVisualEvent.PlayerAction.ActionKind.CALL, .10d, .50d);
+                sendChipAction(table, 6, "right", TableVisualEvent.PlayerAction.ActionKind.BET, .50d, .50d);
+                landBets(table);
+                assertEquals(List.of(surfaceCue, collision), heard,
+                        "one wave contains a surface hit and the same collision as an isolated bet");
+                heard.clear();
+                sendChipAction(table, 7, "left", TableVisualEvent.PlayerAction.ActionKind.BET, .40d, .90d);
+                var actions = (List<?>) field(table, "liveActionChips");
+                int chips = ((List<?>) field(actions.get(0), "chips")).size();
+                assertTrue(chips >= 2, "exercise a single payment made with several chips");
+                landBets(table);
+                assertEquals(chips, heard.size(), "every contact in the payment reaches playback");
+                assertEquals(1L, gains.stream().distinct().count(), "all contacts use the same gain");
+            } finally {
+                table.dispose();
+            }
+        }
+    }
+
+    private static Sound recordedSound(List<String> heard, List<Float> gains, String cue) {
+        return (Sound) Proxy.newProxyInstance(Sound.class.getClassLoader(),
+                new Class<?>[]{Sound.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("play")) {
+                        heard.add(cue);
+                        assertEquals(0f, (Float) args[2], "chip impacts are always centered");
+                        gains.add((Float) args[0]);
+                        assertEquals(1f, (Float) args[1], "the source pitch stays fixed");
+                    }
+                    return method.getReturnType() == long.class ? 0L : null;
+                });
+    }
+
+    private static void sendBetAndLand(CoronaPokerGdxTable table, int sequence,
+            double contribution, double total) throws Exception {
+        sendChipAction(table, sequence, "left", TableVisualEvent.PlayerAction.ActionKind.BET, contribution, total);
+        landBets(table);
+    }
+
+    private static void sendChipAction(CoronaPokerGdxTable table, int sequence,
+            String nickname, TableVisualEvent.PlayerAction.ActionKind kind, double contribution, double total) {
+        var barrier = new CompletableFuture<Void>();
+        table.acceptEvent(new TableVisualEvent.PlayerAction(sequence, nickname,
+                kind, kind.name(), contribution, contribution,
+                2.37d - total, total, total), barrier);
+        assertTrue(barrier.isDone());
+    }
+
+    private static void landBets(CoronaPokerGdxTable table) throws Exception {
+        var actions = (List<?>) field(table, "liveActionChips");
+        long start = (long) field(actions.get(actions.size() - 1), "startedAtNanos");
+        table.render();
+        var frame = CoronaPokerGdxTable.class.getDeclaredField("renderFrameNanos");
+        frame.setAccessible(true);
+        frame.setLong(table, start + 2_000_000_000L);
+        var update = CoronaPokerGdxTable.class.getDeclaredMethod("updateLiveActionChip");
+        update.setAccessible(true);
+        update.invoke(table);
+        assertTrue(actions.isEmpty());
     }
 
     private static void verifyAllIns(Path dir) throws Exception {
@@ -89,7 +202,7 @@ class GdxChipOcclusionGpuTest {
             assertEquals(3, actions.size());
             for (Object action : actions) {
                 String name = ((TableVisualEvent.PlayerAction) field(action, "event")).nickname();
-                for (Object chip : (List<?>) field(action, "chips")) owners.put(field(chip, "track"), name);
+                for (Object chip : (List<?>) field(action, "chips")) owners.put(chip, name);
             }
             var seen = new HashSet<String>();
             int peak = 0;
@@ -114,7 +227,7 @@ class GdxChipOcclusionGpuTest {
                     var current = GdxChipContactsTest.solid(scaled);
                     for (var other : solids) assertTrue(GdxChipContactsTest.separated(current, other));
                     solids.add(current);
-                    seen.add(owners.get(field(move, "track")));
+                    seen.add(owners.get(field(move, "landingChip")));
                 }
                 peak = Math.max(peak, solids.size());
             } while (!actions.isEmpty() && System.nanoTime() < deadline);

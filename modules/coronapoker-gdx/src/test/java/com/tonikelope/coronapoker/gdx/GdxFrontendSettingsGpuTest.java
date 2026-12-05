@@ -7,8 +7,11 @@ import com.badlogic.gdx.Input;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Graphics;
+import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.glutils.FrameBuffer;
+import com.badlogic.gdx.graphics.glutils.ShapeRenderer;
+import com.badlogic.gdx.math.Matrix4;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
@@ -65,6 +68,7 @@ final class GdxFrontendSettingsGpuTest {
                     assertEquals(GLFW.GLFW_FALSE,
                             GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_VISIBLE));
                     verifyStepperSignCenters();
+                    verifySliderThumbLayer();
                     verify(dir);
                 } catch (Throwable error) {
                     failure.set(error);
@@ -74,6 +78,49 @@ final class GdxFrontendSettingsGpuTest {
             }
         }, config);
         if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    private static void verifySliderThumbLayer() {
+        int width = Gdx.graphics.getBackBufferWidth(), height = Gdx.graphics.getBackBufferHeight();
+        Gdx.gl.glViewport(0, 0, width, height);
+        Gdx.gl.glClearColor(0f, 0f, 0f, 1f);
+        Gdx.gl.glClear(GL20.GL_COLOR_BUFFER_BIT);
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        var shapes = new ShapeRenderer();
+        try {
+            shapes.setProjectionMatrix(new Matrix4().setToOrtho2D(0, 0, width, height));
+            shapes.begin(ShapeRenderer.ShapeType.Filled);
+            for (int row = 0; row < 4; row++) {
+                boolean enabled = row < 2;
+                float alpha = row % 2 == 0 ? 1f : .45f;
+                for (int column = 0; column < 3; column++) {
+                    Rectangle track = new Rectangle(100f + 150f * column, 100f + 32f * row, 120f, 8f);
+                    GdxSettingsStyle.drawSliderTrack(shapes, track, column * .5f, enabled, alpha);
+                }
+            }
+            shapes.end();
+            for (int row = 0; row < 4; row++) {
+                int centerY = 104 + 32 * row;
+                for (int column = 0; column < 3; column++) {
+                    int thumbX = 100 + 210 * column;
+                    byte[] pixels = ScreenUtils.getFrameBufferPixels(thumbX - 10, centerY, 21, 7, false);
+                    int thumbBlue = sliderBlue(pixels, 10, 6);
+                    assertTrue(thumbBlue > 10);
+                    assertEquals(thumbBlue, sliderBlue(pixels, 7, 0), "No fill through the thumb");
+                    assertEquals(thumbBlue, sliderBlue(pixels, 13, 0), "No rail through the thumb");
+                    if (column > 0) assertTrue(sliderBlue(pixels, 0, 0) > 0, "Fill reaches the thumb");
+                    if (column < 2) assertTrue(sliderBlue(pixels, 20, 0) > 0, "Rail reaches the thumb");
+                }
+            }
+        } finally {
+            shapes.dispose();
+            Gdx.gl.glDisable(GL20.GL_BLEND);
+        }
+    }
+
+    private static int sliderBlue(byte[] pixels, int x, int y) {
+        return Byte.toUnsignedInt(pixels[4 * (21 * y + x) + 2]);
     }
 
     private static void verifyStepperSignCenters() {
@@ -530,6 +577,14 @@ final class GdxFrontendSettingsGpuTest {
         draft.setIncreaseBlinds(true);
         render.run();
         dragGameSlider(screen, screen, Control.BLIND_INTERVAL, draft::blindInterval, 1);
+        typeSliderExact(screen, screen, "gameSliders", Control.BLIND_INTERVAL, "110151590");
+        assertEquals(110_151_590, draft.blindInterval());
+        draft.setIncreaseBlinds(false);
+        render.run();
+        assertFalse(gameSliderTargets(screen).containsKey(Control.BLIND_INTERVAL));
+        assertEquals(110_151_590, draft.blindInterval());
+        draft.setIncreaseBlinds(true);
+        render.run();
         typeSliderExact(screen, screen, "gameSliders", Control.BLIND_INTERVAL, "245");
         assertEquals(245, draft.blindInterval());
         render.run();
@@ -722,9 +777,17 @@ final class GdxFrontendSettingsGpuTest {
         assertTrue(input.touchDown(Math.round(start.x), y, 0, Input.Buttons.LEFT), control.name());
         int first = value.getAsInt();
         assertTrue(input.touchDragged(Math.round(end.x), y, 0), control.name());
-        assertTrue(input.touchUp(Math.round(end.x), y, 0, Input.Buttons.LEFT), control.name());
         int last = value.getAsInt();
         assertTrue(last > first, control.name());
+        if (control == Control.BLIND_INTERVAL) {
+            int right = Math.round(viewport.project(new Vector2(track.x + track.width + 2f, height)).x);
+            var range = (GdxGameSettingsSliders.Range) field(target, "range");
+            assertTrue(input.touchDragged(right, y, 0), control.name());
+            assertEquals(range.valueAt(1d), value.getAsInt(), control.name());
+            assertTrue(input.touchDragged(Math.round(end.x), y, 0), control.name());
+            assertEquals(last, value.getAsInt(), control.name());
+        }
+        assertTrue(input.touchUp(Math.round(end.x), y, 0, Input.Buttons.LEFT), control.name());
         assertTrue(input.keyDown(Input.Keys.LEFT), control.name());
         input.keyUp(Input.Keys.LEFT);
         assertEquals(last - step, value.getAsInt(), control.name());

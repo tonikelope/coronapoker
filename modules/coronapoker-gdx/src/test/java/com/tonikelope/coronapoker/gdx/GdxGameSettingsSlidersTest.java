@@ -39,7 +39,7 @@ final class GdxGameSettingsSlidersTest {
     }
 
     @Test
-    void wideRangesGiveNormalCountsRoomWithoutChangingTheirLimits() {
+    void wideRangesKeepExactLimitsBeyondTheirDragEndpoint() {
         var interval = Control.BLIND_INTERVAL.range;
         var hands = Control.HAND_LIMIT.between(41, Integer.MAX_VALUE);
         var rebuys = Control.REBUYS.range;
@@ -47,11 +47,14 @@ final class GdxGameSettingsSlidersTest {
         assertEquals(41, hands.valueAt(0d));
         assertEquals(100, hands.valueAt(hands.progress(100)));
         assertEquals(3, rebuys.valueAt(rebuys.progress(3)));
-        assertTrue(rebuys.progress(10) > 0.3f);
-        assertEquals(Integer.MAX_VALUE, hands.valueAt(1d));
+        assertEquals(20, rebuys.valueAt(1d));
+        assertEquals(290, hands.valueAt(1.1d));
+        assertEquals(1f, hands.progress(Integer.MAX_VALUE));
+        assertEquals(Integer.MAX_VALUE, hands.parseExact("2147483647", false));
         assertEquals(Integer.MAX_VALUE, interval.adjust(Integer.MAX_VALUE, 1));
-        assertEquals(1_000_000,
-                Control.BLIND_INTERVAL.between(1, 1_000_000).valueAt(1d));
+        assertEquals(25, Control.BLIND_INTERVAL.between(1, 25).valueAt(1d));
+        assertEquals(Integer.MAX_VALUE,
+                Control.HAND_LIMIT.between(Integer.MAX_VALUE - 10, Integer.MAX_VALUE).valueAt(1d));
     }
 
     @Test
@@ -96,15 +99,34 @@ final class GdxGameSettingsSlidersTest {
     }
 
     @Test
-    void blindIntervalsStayLinearThroughSixHundredMinutesAndOneThousandHands() {
+    void blindIntervalsStayLinearThroughTheRightEndOfTheTrack() {
         var minutes = GdxGameSettingsSliders.blindIntervalRange(false, Integer.MAX_VALUE);
         var hands = GdxGameSettingsSliders.blindIntervalRange(true, 1_000_000);
-        assertEquals(600, minutes.valueAt(0.85d));
-        assertEquals(1_000, hands.valueAt(0.85d));
-        assertEquals(151, minutes.valueAt(0.85d / 4d));
-        assertEquals(251, hands.valueAt(0.85d / 4d));
-        assertEquals(Integer.MAX_VALUE, minutes.valueAt(1d));
-        assertEquals(1_000_000, hands.valueAt(1d));
+        assertEquals(151, minutes.valueAt(0.25d));
+        assertEquals(301, minutes.valueAt(0.50d));
+        assertEquals(450, minutes.valueAt(0.75d));
+        assertEquals(594, minutes.valueAt(0.99d));
+        assertEquals(600, minutes.valueAt(1d));
+        assertEquals(251, hands.valueAt(0.25d));
+        assertEquals(501, hands.valueAt(0.50d));
+        assertEquals(750, hands.valueAt(0.75d));
+        assertEquals(990, hands.valueAt(0.99d));
+        assertEquals(1_000, hands.valueAt(1d));
+        assertEquals(1f, minutes.progress(110_151_590));
+        assertEquals(110_151_590, minutes.parseExact("110151590", false));
+    }
+
+    @Test
+    void blindAmountsAndAutoCallKeepTheirStepsAndExactAmounts() {
+        var blind = Control.BIG_BLIND.between(20, 400_000_000);
+        assertEquals(520, blind.valueAt(0.5d));
+        assertEquals(1_015, blind.valueAt(1d));
+        assertEquals(50_000, blind.parseExact("500", true));
+        assertEquals(20, Control.SMALL_BLIND.between(5, 20).valueAt(1d));
+        var autoCall = Control.AUTO_CALL.range;
+        assertEquals(505, autoCall.valueAt(0.5d));
+        assertEquals(990, autoCall.valueAt(0.99d));
+        assertEquals(1_000, autoCall.valueAt(1d));
     }
 
     @Test
@@ -115,6 +137,8 @@ final class GdxGameSettingsSlidersTest {
         assertFalse(dialog.selectAutoCallExactText("0.02"));
         assertFalse(dialog.selectAutoCallExactText("1.234"));
         assertEquals(1.27d, dialog.autoCallAmount());
+        assertTrue(dialog.selectAutoCallExactText("123,47"));
+        assertEquals(123.47d, dialog.autoCallAmount());
         dialog.selectAutoCallSliderCents(250);
         assertEquals(2.50d, dialog.autoCallAmount());
         dialog.toggleNoLimit();

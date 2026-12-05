@@ -59,6 +59,7 @@ final class GdxSettingsStyle {
     private static final Color ROW_DISABLED_BORDER = new Color(
             DISABLED_LINE_RGBA);
     private static final Color ROW_HOVER_BORDER = new Color(CYAN_RGBA);
+    private static final Color SLIDER_DISABLED_THUMB = new Color(0x34829bff);
     private static final Color ROW_BORDER = new Color(LINE_RGBA);
     private static final Color ROW_DISABLED_FILL = new Color(
             DISABLED_FILL_RGBA);
@@ -216,18 +217,57 @@ final class GdxSettingsStyle {
                 bounds.width - 2f, bounds.height - 2f, 15f, 2f);
     }
 
-    static void drawAngleSlider(ShapeRenderer shapes, Rectangle row, Rectangle track, float progress, float alpha) {
-        drawRow(shapes, row.x, row.y, row.width, row.height, ROW_BORDER, ROW_FILL, alpha);
-        drawSliderTrack(shapes, track, progress, alpha);
+    static void drawAngleSlider(ShapeRenderer shapes, Rectangle row, Rectangle track, float progress,
+            boolean enabled, float alpha) {
+        drawRow(shapes, row.x, row.y, row.width, row.height, ROW_BORDER, ROW_FILL, enabled ? alpha : alpha * .42f);
+        drawSliderTrack(shapes, track, progress, enabled, alpha);
     }
 
-    static void drawSliderTrack(ShapeRenderer shapes, Rectangle track, float progress, float alpha) {
-        shapes.setColor(ROW_BORDER.r, ROW_BORDER.g, ROW_BORDER.b, alpha);
-        roundedRect(shapes, track.x, track.y, track.width, track.height, 4f);
-        shapes.setColor(ROW_HOVER_BORDER.r, ROW_HOVER_BORDER.g, ROW_HOVER_BORDER.b, alpha);
-        float fill = track.width * progress;
-        if (fill > 0f) shapes.rect(track.x, track.y, fill, track.height);
-        shapes.circle(track.x + fill, track.y + track.height * .5f, 9f, 24);
+    static void drawSliderTrack(ShapeRenderer shapes, Rectangle track, float progress, boolean enabled, float alpha) {
+        if (track.width <= 0f || track.height <= 0f || alpha <= 0f) return;
+        float thumbRadius = 9f;
+        float thumbX = track.x + track.width * progress;
+        float centerY = track.y + track.height * .5f;
+        drawSliderRail(shapes, track, thumbX, thumbRadius, enabled ? alpha : alpha * .42f);
+        Color thumb = enabled ? ROW_HOVER_BORDER : SLIDER_DISABLED_THUMB;
+        shapes.setColor(thumb.r, thumb.g, thumb.b, alpha);
+        shapes.circle(thumbX, centerY, thumbRadius, 24);
+    }
+
+    private static void drawSliderRail(ShapeRenderer shapes, Rectangle track,
+            float thumbX, float thumbRadius, float alpha) {
+        float halfHeight = track.height * .5f;
+        float end = track.x + track.width;
+        float corner = Math.min(4f, Math.min(halfHeight, track.width * .5f));
+        int strips = 12;
+        // End the rail at the edge of the disc so it cannot show through it during a fade.
+        for (int i = 0; i < strips; i++) {
+            float lower = track.height * i / strips;
+            float upper = track.height * (i + 1) / strips;
+            float lowerChord = sliderChord(thumbRadius, lower - halfHeight);
+            float upperChord = sliderChord(thumbRadius, upper - halfHeight);
+            float lowerEnd = end - corner + sliderChord(corner, Math.abs(lower - halfHeight) - (halfHeight - corner));
+            float upperEnd = end - corner + sliderChord(corner, Math.abs(upper - halfHeight) - (halfHeight - corner));
+            float y = track.y + lower;
+            float top = track.y + upper;
+
+            shapes.setColor(ROW_HOVER_BORDER.r, ROW_HOVER_BORDER.g, ROW_HOVER_BORDER.b, alpha);
+            drawSliderStrip(shapes, track.x, Math.max(track.x, thumbX - lowerChord),
+                    track.x, Math.max(track.x, thumbX - upperChord), y, top);
+            shapes.setColor(ROW_BORDER.r, ROW_BORDER.g, ROW_BORDER.b, alpha);
+            drawSliderStrip(shapes, Math.min(lowerEnd, thumbX + lowerChord), lowerEnd,
+                    Math.min(upperEnd, thumbX + upperChord), upperEnd, y, top);
+        }
+    }
+
+    private static float sliderChord(float radius, float offset) {
+        return (float) Math.sqrt(Math.max(0f, radius * radius - offset * offset));
+    }
+
+    private static void drawSliderStrip(ShapeRenderer shapes, float left, float right,
+            float topLeft, float topRight, float y, float top) {
+        shapes.triangle(left, y, right, y, topRight, top);
+        shapes.triangle(left, y, topRight, top, topLeft, top);
     }
 
     private static void drawRow(ShapeRenderer shapes, float x, float y,

@@ -119,6 +119,8 @@ public final class GdxLauncher {
         config.setTitle("CoronaPoker // GDX");
         // --silent starts the shared master control muted, but keeps the audio
         // backend available so the in-game volume button can re-enable it.
+        // Request more voices than LWJGL's default 16 for overlapping chip contacts.
+        config.setAudioConfig(256, 512, 9);
         config.useVsync(presentationSettings.vsyncEnabled());
         // The foreground cap paces the render loop independently from VSync.
         // "Monitor refresh" resolves to this initial display rate; when

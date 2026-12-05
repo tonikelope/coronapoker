@@ -29,13 +29,13 @@ final class GdxGameSettingsSliders {
         MIN_BUYIN(new Range(NewGameTableDraft.MIN_BUYIN_BB, NewGameTableDraft.MAX_BUYIN_BB, 5, 0)),
         MAX_BUYIN(MIN_BUYIN.range),
         INITIAL_BUYIN(null),
-        REBUYS(new Range(1, Integer.MAX_VALUE, 1, 20)),
-        HAND_LIMIT(new Range(1, Integer.MAX_VALUE, 1, 250)),
+        REBUYS(new Range(1, Integer.MAX_VALUE, 1, 19)),
+        HAND_LIMIT(new Range(1, Integer.MAX_VALUE, 1, 249)),
         THINK_TIME(new Range(NewGameTableDraft.MIN_THINK_SECONDS, NewGameTableDraft.MAX_THINK_SECONDS, 1, 0)),
         SHOWDOWN(new Range(NewGameTableDraft.MIN_SHOWDOWN_SECONDS, NewGameTableDraft.MAX_SHOWDOWN_SECONDS, 1, 0)),
-        SMALL_BLIND(new Range(5, 400_000_000, 5, 1_000)),
+        SMALL_BLIND(new Range(5, 400_000_000, 5, 995)),
         BIG_BLIND(SMALL_BLIND.range),
-        AUTO_CALL(new Range(5, Integer.MAX_VALUE, 5, 1_000));
+        AUTO_CALL(new Range(5, Integer.MAX_VALUE, 5, 995));
 
         final Range range;
 
@@ -44,7 +44,7 @@ final class GdxGameSettingsSliders {
         }
 
         Range between(int min, int max) {
-            return new Range(min, max, range.step(), range.fineSpan());
+            return new Range(min, max, range.step(), range.dragSpan());
         }
 
         boolean isBlind() {
@@ -53,37 +53,29 @@ final class GdxGameSettingsSliders {
     }
 
     static Range blindIntervalRange(boolean hands, int max) {
-        int lastLinearValue = hands ? 1_000 : 600;
-        return new Range(1, max, 1, lastLinearValue - 1);
+        return new Range(1, max, 1, (hands ? 1_000 : 600) - 1);
     }
 
-    record Range(int min, int max, int step, int fineSpan) {
-        // For counts with very high limits, keep ordinary values easy to
-        // select and compress the remaining range into the right end.
-        private static final double FINE_TRACK_SHARE = 0.85d;
+    record Range(int min, int max, int step, int dragSpan) {
+        // The text field and keyboard can reach the full range.
+        private int dragMax() {
+            return dragSpan == 0 ? max : (int) Math.min(max, (long) min + dragSpan);
+        }
 
         float progress(int value) {
-            double span = (double) max - min;
+            int end = dragMax();
+            double span = (double) end - min;
             if (span <= 0d) return 0f;
-            double offset = (double) MathUtils.clamp(value, min, max) - min;
-            if (fineSpan == 0 || span <= fineSpan) return (float) (offset / span);
-            if (offset <= fineSpan) return (float) (offset / fineSpan * FINE_TRACK_SHARE);
-            return (float) (FINE_TRACK_SHARE + (1d - FINE_TRACK_SHARE)
-                    * Math.log(offset / fineSpan) / Math.log(span / fineSpan));
+            double offset = (double) MathUtils.clamp(value, min, end) - min;
+            return (float) (offset / span);
         }
 
         int valueAt(double progress) {
-            if (progress <= 0d || max <= min) return min;
-            if (progress >= 1d) return max;
-            double span = (double) max - min;
-            double offset = progress * span;
-            if (fineSpan > 0 && span > fineSpan) {
-                offset = progress <= FINE_TRACK_SHARE
-                        ? progress / FINE_TRACK_SHARE * fineSpan
-                        : fineSpan * Math.pow(span / fineSpan,
-                                (progress - FINE_TRACK_SHARE) / (1d - FINE_TRACK_SHARE));
-            }
-            return (int) Math.min(max, min + Math.round(offset / step) * step);
+            int end = dragMax();
+            if (progress <= 0d || end <= min) return min;
+            if (progress >= 1d) return end;
+            double offset = progress * ((double) end - min);
+            return (int) Math.min(end, min + Math.round(offset / step) * step);
         }
 
         int adjust(int value, int direction) {
@@ -186,8 +178,7 @@ final class GdxGameSettingsSliders {
         float bottom = Math.max(row.bounds().y, viewportBottom);
         float top = Math.min(row.bounds().y + row.bounds().height, viewportTop);
         boolean enabled = select != null && range.max() > range.min();
-        GdxSettingsStyle.drawSliderTrack(shapes, track, range.progress(value),
-                enabled ? alpha : alpha * 0.42f);
+        GdxSettingsStyle.drawSliderTrack(shapes, track, range.progress(value), enabled, alpha);
         Rectangle boxHit = drawValueField(shapes, row.value(), bottom, top, control, enabled, alpha, valueFont);
         float center = track.y + track.height / 2f;
         if (enabled && track.width > 0f && center > bottom && center < top) {
@@ -268,11 +259,14 @@ final class GdxGameSettingsSliders {
         }
         finishEditing();
         for (var entry : visible.entrySet()) {
-            Rectangle hit = entry.getValue().hit;
+            Target target = entry.getValue();
+            Rectangle hit = target.hit;
             if (hit == null || !hit.contains(x, y)) continue;
             focused = pressed = entry.getKey();
             pointer = id;
-            drag(x, id);
+            // Clicking the thumb alone keeps exact values, including those above the drag range.
+            float thumb = target.track.x + target.track.width * target.range.progress(target.value);
+            if (Math.abs(x - thumb) > 0.5f) drag(x, id);
             return true;
         }
         return false;
@@ -284,10 +278,7 @@ final class GdxGameSettingsSliders {
         Target target = visible.get(pressed);
         if (target != null) {
             double progress = (x - target.track.x) / (double) target.track.width;
-            // Keep exact saved values when pressing their current thumb,
-            // including values between steps and large values in the tail.
-            float thumb = target.track.x + target.track.width * target.range.progress(target.value);
-            if (Math.abs(x - thumb) > 0.5f) target.select(target.range.valueAt(progress));
+            target.select(target.range.valueAt(progress));
         }
         return true;
     }

@@ -1,6 +1,5 @@
 package com.tonikelope.coronapoker.gdx;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -132,56 +131,30 @@ class GdxChipFlightScalingTest {
     }
 
     @Test
-    void landingSoundsScaleWithTheVisualChipCount() {
-        assertEquals(0, CoronaPokerGdxTable.landingImpactCount(0));
-        assertEquals(1, CoronaPokerGdxTable.landingImpactCount(1));
-        assertEquals(2, CoronaPokerGdxTable.landingImpactCount(5));
-        assertEquals(3, CoronaPokerGdxTable.landingImpactCount(8));
-        assertEquals(6, CoronaPokerGdxTable.landingImpactCount(18));
-        assertEquals(12, CoronaPokerGdxTable.landingImpactCount(36));
+    void surfaceImpactUsesTheLandingPileLevel() {
+        int column = 0;
+        int capacity = GdxTableChipRack.CHIPS_PER_PILE;
+        var rack = GdxTableChipSlots.pot();
+        int[] counts = new int[GdxChipDenominations.COLUMN_COUNT];
+        counts[column] = capacity + 2;
+        rack.arrange(counts);
+        assertTrue(CoronaPokerGdxTable.chipLandingOnSurface(rack, column, 0));
+        assertFalse(CoronaPokerGdxTable.chipLandingOnSurface(rack, column, 1));
+        assertTrue(CoronaPokerGdxTable.chipLandingOnSurface(rack, column, capacity));
+        assertFalse(CoronaPokerGdxTable.chipLandingOnSurface(rack, column, capacity + 1));
+        assertTrue(CoronaPokerGdxTable.chipLandingOnSurface(null, column, 0));
+        assertFalse(CoronaPokerGdxTable.chipLandingOnSurface(null, column, capacity));
     }
 
     @Test
-    void simultaneousRebuyPackUsesOneCoherentLandingImpact() {
-        assertEquals(0, CoronaPokerGdxTable.rebuyLandingImpactCount(0));
-        assertEquals(1, CoronaPokerGdxTable.rebuyLandingImpactCount(1));
-        assertEquals(1, CoronaPokerGdxTable.rebuyLandingImpactCount(21));
-        assertEquals(1, CoronaPokerGdxTable.rebuyLandingImpactCount(100));
-    }
-
-    @Test
-    void impactVariationIsSubtleDeterministicAndSafelyBounded() {
-        Set<Float> volumes = new HashSet<>();
-        Set<Float> pitches = new HashSet<>();
-        for (long seed = 0; seed < 32; seed++) {
-            float volume = CoronaPokerGdxTable.variedChipImpactVolume(
-                    0.24f, seed);
-            float pitch = CoronaPokerGdxTable.variedChipImpactPitch(1f, seed);
-            volumes.add(volume);
-            pitches.add(pitch);
-            assertTrue(volume >= 0.223f && volume <= 0.257f);
-            assertTrue(pitch >= 0.985f && pitch <= 1.015f);
-            assertEquals(volume, CoronaPokerGdxTable.variedChipImpactVolume(
-                    0.24f, seed));
-            assertEquals(pitch, CoronaPokerGdxTable.variedChipImpactPitch(
-                    1f, seed));
-        }
-        assertTrue(volumes.size() > 1);
-        assertTrue(pitches.size() > 1);
-    }
-
-    @Test
-    void eighteenChipsPreserveTheExistingSixImpactCadence() {
-        List<Integer> soundingRanks = new ArrayList<>();
-        for (int rank = 0; rank < 18; rank++) {
-            if (CoronaPokerGdxTable.landingImpactAtRank(rank, 18)) {
-                soundingRanks.add(rank);
-            }
-        }
-        assertEquals(List.of(0, 3, 6, 9, 12, 15), soundingRanks);
-        assertFalse(CoronaPokerGdxTable.landingImpactAtRank(-1, 18));
-        assertFalse(CoronaPokerGdxTable.landingImpactAtRank(18, 18));
-        assertTrue(CoronaPokerGdxTable.landingImpactAtRank(0, 1));
+    void eachTableMaterialHasABundledImpact() {
+        String wood = CoronaPokerGdxTable.chipSurfaceImpactResource("madera", false);
+        String felt = CoronaPokerGdxTable.chipSurfaceImpactResource("verde", false);
+        assertEquals("misc/chip_drop_wood.wav", wood);
+        assertEquals("misc/chip_drop_felt.wav", felt);
+        assertEquals(felt, CoronaPokerGdxTable.chipSurfaceImpactResource("madera", true));
+        assertTrue(GdxGameAudioResources.available(null, wood));
+        assertTrue(GdxGameAudioResources.available(null, felt));
     }
 
     @Test
@@ -221,7 +194,7 @@ class GdxChipFlightScalingTest {
     }
 
     @Test
-    void densePayoutsRemainShortAndUseOneImpactCadencePerWave() {
+    void densePayoutsRemainShort() {
         assertEquals(1.23f,
                 CoronaPokerGdxTable.payoutFlowDurationSeconds(1), 0.000_01f);
         assertEquals(1.72f,
@@ -233,10 +206,6 @@ class GdxChipFlightScalingTest {
         assertEquals(2.945f,
                 CoronaPokerGdxTable.payoutFlowDurationSeconds(200), 0.000_01f);
 
-        assertEquals(5, CoronaPokerGdxTable.payoutLandingImpactCount(30));
-        assertEquals(7, CoronaPokerGdxTable.payoutLandingImpactCount(60));
-        assertEquals(8, CoronaPokerGdxTable.payoutLandingImpactCount(100));
-        assertEquals(17, CoronaPokerGdxTable.payoutLandingImpactCount(200));
     }
 
     @Test

@@ -35,9 +35,8 @@ final class GdxSettingsSlider {
         hit.set(track.x - 8f, bottom, track.width + 16f,
                 Math.max(0f, top - bottom));
         visible = enabled && track.width > 0f && top > bottom ? setting : null;
-        float opacity = enabled ? alpha : alpha * .42f;
         float progress = (float) (value - setting.min()) / (setting.max() - setting.min());
-        GdxSettingsStyle.drawAngleSlider(shapes, row, track, progress, opacity);
+        GdxSettingsStyle.drawAngleSlider(shapes, row, track, progress, enabled, alpha);
     }
 
     boolean begin(float x, float y, int id, Properties settings) {

@@ -123,7 +123,7 @@ final class GdxSettingsNavigationContractTest {
         assertTrue(table.contains(
                 "drawFittedLeft(settingsSmallFont, uppercase(label)"));
         assertTrue(frontend.contains(
-                "textFit(smallFont, uppercase(label), row.label().x"));
+                "textFit(buttonCompactFont, uppercase(label), row.label().x"));
         assertTrue(frontend.contains(
                 "toggle(x, y, w, uppercase(label),"));
     }

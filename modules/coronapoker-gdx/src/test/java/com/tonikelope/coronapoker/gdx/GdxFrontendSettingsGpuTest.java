@@ -195,6 +195,7 @@ final class GdxFrontendSettingsGpuTest {
                 verifyImageViewer(screen);
                 try (var lobby = lobby()) {
                     screen.openLobby(lobby);
+                    verifyEmojiScrollbar(screen);
                     verifySettings(screen, presentation, GdxSettingsSession.Context.WAITING_ROOM);
                     verifyMsaaRestartNotice(screen, presentation, false);
                 }
@@ -441,6 +442,7 @@ final class GdxFrontendSettingsGpuTest {
         invoke(screen, "openSettings", new Class<?>[]{GdxSettingsContract.Section.class},
                 GdxSettingsContract.Section.APPEARANCE);
         Runnable renderSettings = settledSettingsRender(screen, screen::render);
+        verifyVoiceNotesScrollbar(screen, screen, renderSettings);
         verifyDiscardFromEveryPage(screen, context, (Properties) field(screen, "initialProperties"),
                 renderSettings, point -> click(screen, point));
         var session = (GdxSettingsSession) field(screen, "settingsSession");
@@ -571,6 +573,7 @@ final class GdxFrontendSettingsGpuTest {
         Runnable render = settledSettingsRender(screen, screen::render);
         verifyCenteredPort(screen, render);
         invoke(screen, "selectNewGamePage", new Class<?>[]{int.class}, 1);
+        verifyBlindLevelTypography(screen, draft, render);
         draft.setIncreaseBlinds(false);
         render.run();
         assertFalse(gameSliderTargets(screen).containsKey(Control.BLIND_INTERVAL));
@@ -632,6 +635,39 @@ final class GdxFrontendSettingsGpuTest {
         assertFalse(gameSliderTargets(screen).containsKey(Control.THINK_TIME));
         invoke(screen, "cancelOrReturnToMenu", new Class<?>[0]);
         render.run();
+    }
+
+    private static void verifyBlindLevelTypography(GdxFrontendScreen screen,
+            NewGameTableDraft draft, Runnable render) throws Exception {
+        int originalLevel = draft.blindLevelIndex();
+        draft.setBlindLevelIndex(draft.blindLevels().size() - 1);
+        String level = (String) invoke(screen, "blindLevelLabel",
+                new Class<?>[]{NewGameTableDraft.BlindLevel.class}, draft.blindLevel());
+        var bodyFont = field(screen, "uiFont");
+        render.run();
+        assertSame(field(screen, "buttonCompactFont"),
+                renderedTextFont(screen, "CIEGAS INICIALES", false),
+                "The full caption fits at the standard control-label size");
+        assertSame(bodyFont, renderedTextFont(screen, level, true),
+                "The selected blind level uses the same font as the other dropdown values");
+        click(screen, new Vector2(750f, 558f));
+        render.run();
+        assertEquals("BLIND_LEVEL", field(screen, "dropdown").toString());
+        assertSame(bodyFont, renderedTextFont(screen, level, false),
+                "The blind level in the open list also fits at the standard size");
+        screen.keyDown(Input.Keys.ESCAPE);
+        draft.setBlindLevelIndex(originalLevel);
+    }
+
+    private static Object renderedTextFont(GdxFrontendScreen screen,
+            String text, boolean centered) throws Exception {
+        for (Object item : (List<?>) field(screen, "texts")) {
+            if (text.equals(field(item, "text"))
+                    && Boolean.valueOf(centered).equals(field(item, "centered"))) {
+                return field(item, "font");
+            }
+        }
+        throw new AssertionError("Rendered text missing: " + text);
     }
 
     private static void verifyFrontendGameSettingsSliders(GdxFrontendScreen screen,
@@ -947,6 +983,65 @@ final class GdxFrontendSettingsGpuTest {
             }
         }
         verifySettingsKeyboardAndSave(owner, context, props, render, click);
+    }
+
+    private static void verifyEmojiScrollbar(GdxFrontendScreen screen) throws Exception {
+        setField(screen, "lobbyEmojiPickerOpen", true);
+        try {
+            screen.render();
+            verifyNativeListScrollbar(screen, screen, (GdxListScroll) field(screen, "lobbyEmojiScroll"));
+        } finally {
+            setField(screen, "lobbyEmojiPickerOpen", false);
+            screen.render();
+        }
+    }
+
+    private static void verifyVoiceNotesScrollbar(Object owner, com.badlogic.gdx.InputProcessor input,
+            Runnable render) throws Exception {
+        Object original = field(owner, "voiceNotes");
+        var notes = java.util.stream.IntStream.range(0, 13)
+                .mapToObj(index -> new GdxVoiceNoteLibrary.Entry(Path.of("note-" + index),
+                        index * 1000L, "Note " + index, 1000L))
+                .toList();
+        setField(owner, "voiceNotes", notes);
+        setField(owner, "voiceNotesOpen", true);
+        try {
+            render.run();
+            verifyNativeListScrollbar(owner, input, (GdxListScroll) field(owner, "voiceNotesScroll"));
+        } finally {
+            setField(owner, "voiceNotesOpen", false);
+            setField(owner, "voiceNotes", original);
+            render.run();
+        }
+    }
+
+    private static void verifyNativeListScrollbar(Object owner, com.badlogic.gdx.InputProcessor input,
+            GdxListScroll list) throws Exception {
+        assertTrue(list.maximum() > 0);
+        assertEquals(0, list.first());
+        var viewport = (Viewport) field(owner, "viewport");
+        Rectangle track = list.track();
+        float center = track.x + track.width / 2f;
+        Vector2 top = viewport.project(new Vector2(center, track.y + track.height - list.thumbHeight() / 2f));
+        Vector2 bottom = viewport.project(new Vector2(center, track.y + list.thumbHeight() / 2f));
+        int x = Math.round(top.x);
+        int yTop = HEIGHT - Math.round(top.y);
+        int yBottom = HEIGHT - Math.round(bottom.y);
+
+        assertTrue(input.touchDown(x, yTop, 0, Input.Buttons.LEFT));
+        assertEquals(0, list.first(), "Grabbing the thumb preserves its position");
+        assertTrue(input.touchDragged(x - 70, yBottom + 10, 0));
+        assertEquals(list.maximum(), list.first(), "Dragging outside the track reaches the last row");
+        input.touchUp(x - 70, yBottom + 10, 0, Input.Buttons.LEFT);
+        input.touchDragged(x, yTop, 0);
+        assertEquals(list.maximum(), list.first(), "Release ends capture");
+
+        assertTrue(input.touchDown(x, yBottom, 0, Input.Buttons.LEFT));
+        assertTrue(input.touchDragged(x, yTop - 10, 0));
+        assertEquals(0, list.first());
+        assertTrue(input.touchCancelled(x, yTop, 0, Input.Buttons.LEFT));
+        input.touchDragged(x, yBottom, 0);
+        assertEquals(0, list.first(), "Cancellation ends capture");
     }
 
     private static void verifyScrollableSettingsRows(Object owner, Runnable render) throws Exception {
@@ -1508,6 +1603,7 @@ final class GdxFrontendSettingsGpuTest {
             restoreKey(properties, saved, choice.key());
             invoke(table, "openSettings", new Class<?>[0]);
             Runnable renderSettings = settledSettingsRender(table, table::render);
+            verifyVoiceNotesScrollbar(table, table.inputProcessor(), renderSettings);
             verifyDiscardFromEveryPage(table, GdxSettingsSession.Context.LIVE_TABLE, preferences.properties(),
                     renderSettings, point -> tableGesture(table, point, Input.Keys.UNKNOWN));
             renderSettings.run();
@@ -1894,6 +1990,12 @@ final class GdxFrontendSettingsGpuTest {
                 List.of(new LobbyParticipant("human", null, true, true,
                         false, true, false, true, 0, 0)),
                 List.of(), null, false), command -> CompletableFuture.completedFuture(null));
+    }
+
+    private static void setField(Object receiver, String name, Object value) throws Exception {
+        var field = receiver.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        field.set(receiver, value);
     }
 
     private static Object field(Object receiver, String name) throws Exception {

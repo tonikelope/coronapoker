@@ -22,6 +22,7 @@ final class GdxSettingsStyle {
     static final int ACTION_FONT_SIZE = 26;
     static final int BODY_FONT_SIZE = 24;
     static final int NUMERIC_FONT_SIZE = 22;
+    static final int CONTROL_LABEL_FONT_SIZE = 20;
     static final int SMALL_FONT_SIZE = 18;
     static final int TINY_FONT_SIZE = 15;
 

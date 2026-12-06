@@ -181,7 +181,7 @@ These aren't the fold-everything-and-wait kind. CoronaPoker bots play like real 
 ## 💬 Chat, voice & social
 
 ### Waiting room chat
-Full chat while the game is being set up, with a built-in **emoji picker (~1.800 emojis with recent-use history)**, inline **GIF support** and **automatic image previews** for URLs pasted into the chat.
+Full chat while the game is being set up, with a built-in **emoji picker (~1.800 emojis with recent-use history)**, inline **GIF support** and **automatic image previews** for URLs pasted into the chat. Browse saved images and search results in continuously scrolling grids from the waiting room or the table.
 
 ![Waiting room with the digital clock, table setup, game chat and connected participants](docs/screenshots/waiting-room-en.png)
 
@@ -237,6 +237,7 @@ platform requirements and troubleshooting.
 ## 📊 Statistics & history
 
 - **Offline dashboard.** Review net profit, profit per hour when session duration is recorded, hands played, and bankroll history. Explore VPIP, PFR, 3-bet, AF, WTSD and W$SD, compare players and sessions, or inspect heatmaps for positions and starting hands. The dashboard uses bundled Apache ECharts and runs offline.
+- **Continuous results.** Scroll through the complete session history and Classic results in one list. The tables render only the rows near the visible area.
 - **Filters and hand history.** Choose a game, player, or session date range. Use the previous and next hand buttons to inspect recorded cards, positions, actions and showdown results in order. The **Exclude bots** checkbox removes bot results while retaining hands and results recorded for human players.
 - **Classic statistics and chart controls.** The original profit, performance, response time, betting and winning hand views are available in the dashboard. Zoom the interface, resize individual charts, and restore their original sizes. The native statistics screen opens automatically if Chromium cannot load the dashboard.
 - **Local SQLite history.** The database records hand timestamps, actions by street, community cards, stacks, winners and pots. The live in-game log highlights player names, actions, amounts and hand verification, with aligned balance tables.

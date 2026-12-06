@@ -152,9 +152,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     static final float FINAL_CARD_BUYIN_ROW_Y = 14f;
     static final float FINAL_CARD_CHIPS_ROW_Y = 39f;
     static final float FINAL_CARD_DETAIL_ROW_HEIGHT = 25f;
-    private static final float FINAL_PAGE_BUTTON_INSET = 41f;
-    private static final float FINAL_PAGE_BUTTON_Y = 158f;
-    private static final float FINAL_PAGE_BUTTON_RADIUS = 29f;
+    private static final float FINAL_CARD_SCROLL_Y = 7f;
+    private static final float FINAL_CARD_SCROLL_HEIGHT = 14f;
     static final float FINAL_SUMMARY_REVEAL_SECONDS = 1.32f;
     static final float FINAL_SUMMARY_TEXT_SHIFT_Y = -64f;
     private static final float FINAL_TITLE_FONT_BORDER = 0.35f;
@@ -1222,7 +1221,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private TableSessionSummary finalSummary;
     private CompletableFuture<Void> finalSummaryBarrier;
     private float finalSummaryOpenedAt;
-    private int finalSummaryPage;
+    private float finalSummaryScroll;
+    private float finalSummaryScrollGrab;
     private boolean finalSummaryScreenshotTaken;
     private boolean finalContinueRequested;
     private boolean finalStatsRequested;
@@ -1343,7 +1343,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private boolean voiceNotesOpen;
     private boolean voiceNotesLoading;
     private List<GdxVoiceNoteLibrary.Entry> voiceNotes = List.of();
-    private int voiceNotesPage;
+    private final GdxListScroll voiceNotesScroll = new GdxListScroll();
     private GdxVoiceNoteLibrary.Entry voiceNotePlaying;
     private GdxVoicePlayback.Request voiceNotePreview;
     private GdxVoiceNoteLibrary.Entry voiceNoteDeleteConfirmation;
@@ -1842,7 +1842,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final GdxGameSettingsSliders gameSliders = new GdxGameSettingsSliders();
     private final GdxGameSettingsSliders amountSliders = new GdxGameSettingsSliders();
     private final GdxMasterVolumeSetting masterVolumeSetting;
-    private boolean settingsSliderPressedThisFrame;
+    private boolean settingsControlPressedThisFrame;
     private final GdxFrameRateControl fpsControl = new GdxFrameRateControl();
     private final Matrix4 shuffleProjection = new Matrix4();
     private final GdxShuffleOverlayCamera tiltedShuffleCamera = new GdxShuffleOverlayCamera();
@@ -2150,11 +2150,31 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         position.x, position.y, amountY)) return true;
             }
             if (tableVoiceConfirmationVisible()) return true;
+            if (voiceNotesOpen) {
+                pointer.set(Gdx.input.getX(), Gdx.input.getY());
+                viewport.unproject(pointer);
+                Rectangle panel = tableVoiceNotesPanel();
+                if (panel.contains(pointer)) {
+                    voiceNotesScroll.wheel(amountY, voiceNotes.size(), tableVoiceVisibleRows(panel.height));
+                }
+                return true;
+            }
             if (chipCatalogVisible) return true;
             if (activeDialog != null) {
                 return true;
             }
-            if (finalSummary != null && uiLayer != UI_GAME_LOG) return true;
+            if (finalSummary != null && uiLayer != UI_GAME_LOG) {
+                if (finalSummaryNavigationAvailable()) {
+                    pointer.set(Gdx.input.getX(), Gdx.input.getY());
+                    viewport.unproject(pointer);
+                    if (pointer.y <= 310f) {
+                        int maximum = finalCardsLayout(viewport.getWorldWidth(), finalSummary.balances().size()).maximum();
+                        finalSummaryScroll = MathUtils.clamp(finalSummaryScroll
+                                + (amountX == 0f ? amountY : amountX), 0f, maximum);
+                    }
+                }
+                return true;
+            }
             if (uiLayer == UI_NETWORK_BLOCKS && amountY != 0f) {
                 GdxNetworkBlockDialogLayout.Layout layout
                         = GdxNetworkBlockDialogLayout.layout(
@@ -2246,6 +2266,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (tableScrollPointer.active()
                     || gameLogWindowPointer.active()
                     || voicePointer.active() || mediaPointer.active()) return true;
+            if (uiLayer == UI_SETTINGS && voiceNotesOpen && button == Input.Buttons.LEFT) {
+                pointer.set(screenX, screenY);
+                viewport.unproject(pointer);
+                if (voiceNotesScroll.contains(pointer.x, pointer.y)) {
+                    return beginTableScrollDrag(TableScrollDrag.VOICE_NOTES, pointer.y,
+                            pointerIndex, button);
+                }
+            }
             if (tableRulesVisible() || tableGalleryInteractive()) {
                 pointer.set(screenX, screenY);
                 viewport.unproject(pointer);
@@ -2333,9 +2361,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     finalSummaryPointerTarget = finalSummaryPointerTargetAt(
                             viewport.getWorldWidth(),
                             viewport.getWorldHeight(), pointer.x, pointer.y,
-                            finalSummaryPage, finalSummary.balances().size());
+                            finalSummary.balances().size());
                     finalSummaryPointerDownX = pointer.x;
                     finalSummaryPointerDownY = pointer.y;
+                    if (finalSummaryPointerTarget == 6) beginFinalCardScroll(pointer.x);
                 }
                 return true;
             }
@@ -2355,7 +2384,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     && beginSettingsSelectionScroll(screenX, screenY, pointerIndex, button)) {
                 return true;
             }
-            if (uiLayer == UI_SETTINGS
+            if (uiLayer == UI_SETTINGS && !voiceNotesOpen
                     && settingsSelectionList == SettingsSelectionList.NONE
                     && button == Input.Buttons.LEFT) {
                 pointer.set(screenX, screenY);
@@ -2365,7 +2394,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         || percentageSlider.begin(pointer.x, pointer.y, pointerIndex, settingsDraft())
                         || (liveShuffle == null && shuffleAngleSlider.begin(pointer.x, pointer.y, pointerIndex, settingsDraft()))
                         || cardZoomSlider.begin(pointer.x, pointer.y, pointerIndex, settingsDraft())) {
-                    settingsSliderPressedThisFrame = true;
+                    settingsControlPressedThisFrame = true;
                     capturePrimaryPointerGesture();
                     return true;
                 }
@@ -2484,6 +2513,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (finalSummaryPointer.owns(pointerIndex, Input.Buttons.LEFT)) {
                     pointer.set(screenX, screenY);
                     viewport.unproject(pointer);
+                    if (finalSummaryPointerTarget == 6) {
+                        dragFinalCardScroll(pointer.x);
+                        return true;
+                    }
                     if (Vector2.dst(finalSummaryPointerDownX,
                             finalSummaryPointerDownY, pointer.x, pointer.y)
                             > FINAL_SUMMARY_CLICK_DRIFT) {
@@ -2618,7 +2651,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     int releasedTarget = finalSummaryPointerTargetAt(
                             viewport.getWorldWidth(),
                             viewport.getWorldHeight(), pointer.x, pointer.y,
-                            finalSummaryPage, finalSummary.balances().size());
+                            finalSummary.balances().size());
                     if (pressedTarget == releasedTarget) {
                         handleFinalSummaryTarget(releasedTarget);
                     }
@@ -5770,7 +5803,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             gameLog.appendFinalSummary(finalSummary, gameText);
             finalSummaryBarrier = barrier;
             finalSummaryOpenedAt = totalTime;
-            finalSummaryPage = 0;
+            finalSummaryScroll = 0f;
             finalSummaryScreenshotTaken = false;
             finalExitPending = false;
             if (close.serverEnded()) {
@@ -7410,7 +7443,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         debugShare.update(delta);
         updateDebugHistory();
         handleInput();
-        settingsSliderPressedThisFrame = false;
+        settingsControlPressedThisFrame = false;
         releasedTableClick = null;
         pocketPeekInputThisFrame = false;
         mediaPressedThisFrame = false;
@@ -8163,7 +8196,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (Gdx.input.isButtonJustPressed(Input.Buttons.LEFT)) {
                 capturePrimaryPointerGesture();
                 if (uiLayer == UI_SETTINGS
-                        && (settingsSliderPressedThisFrame
+                        && (settingsControlPressedThisFrame
                         || (settingsSelectionList == SettingsSelectionList.NONE
                         && beginPointerRepeat(RepeatOwner.SETTINGS)))) {
                     return;
@@ -24016,7 +24049,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (finalSummary != null) {
             return uiLayer == UI_NONE && !finalExitPending
                     && finalSummaryPointerTargetAt(width, viewport.getWorldHeight(), x, y,
-                            finalSummaryPage, finalSummary.balances().size()) >= 0;
+                            finalSummary.balances().size()) >= 0;
         }
         if (fastAccessSurfaceContains(x, y) || liveState.snapshot().paused()) return false;
         return pocketPeekSurfaceContains(x, y) || pocketPeekDragContains(x, y)
@@ -24959,6 +24992,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         tableScrollDrag = type;
         tableScrollGrabOffset = capture.grabOffset();
         applyTableScrollRatio(capture.ratio(), geometry.maximum());
+        if (uiLayer == UI_SETTINGS) settingsControlPressedThisFrame = true;
         return true;
     }
 
@@ -25039,6 +25073,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                                 activeNetworkBlocks().size()),
                         maximum, true);
             }
+            case VOICE_NOTES -> {
+                if (uiLayer != UI_SETTINGS || !voiceNotesOpen || tableVoiceConfirmationVisible()) yield null;
+                Rectangle track = voiceNotesScroll.track();
+                yield new TableScrollGeometry(track.y, track.height,
+                        voiceNotesScroll.thumbHeight(), voiceNotesScroll.maximum(), true);
+            }
             case NONE -> null;
         };
     }
@@ -25051,6 +25091,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case SETTINGS_DEBUG -> settingsDebugScroll;
             case QUICK_CHAT -> quickChatScroll;
             case NETWORK_BLOCKS -> networkBlocksScroll;
+            case VOICE_NOTES -> voiceNotesScroll.first();
             case NONE -> 0f;
         };
     }
@@ -25066,6 +25107,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case SETTINGS_DEBUG -> settingsDebugScroll = value;
             case QUICK_CHAT -> quickChatScroll = value;
             case NETWORK_BLOCKS -> networkBlocksScroll = value;
+            case VOICE_NOTES -> voiceNotesScroll.setRatio(ratio);
             case NONE -> { }
         }
     }
@@ -28005,7 +28047,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         voiceNotesOpen = true;
         voiceNotesPurgeConfirmation = purgeConfirmation;
         voiceNoteDeleteConfirmation = null;
-        voiceNotesPage = 0;
+        voiceNotesScroll.reset();
         reloadTableVoiceNotes();
     }
 
@@ -28034,6 +28076,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         voiceNoteDeleteConfirmation = null;
         voiceNotesPurgeConfirmation = false;
         voiceNotesOpen = false;
+        if (tableScrollDrag == TableScrollDrag.VOICE_NOTES) clearTableScrollDrag();
     }
 
     private Rectangle tableVoiceNotesPanel() {
@@ -28063,17 +28106,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             closeTableVoiceNotes();
             return;
         }
-        int pageCount = Math.max(1, (voiceNotes.size() + 4) / 5);
-        if (contains(px, py, panel.x + 48f, panel.y + 42f, 80f, 58f)) {
-            voiceNotesPage = Math.max(0, voiceNotesPage - 1);
-            return;
-        }
-        if (contains(px, py, panel.x + 232f, panel.y + 42f, 80f, 58f)) {
-            voiceNotesPage = Math.min(pageCount - 1, voiceNotesPage + 1);
-            return;
-        }
-        int start = MathUtils.clamp(voiceNotesPage, 0, pageCount - 1) * 5;
-        int end = Math.min(voiceNotes.size(), start + 5);
+        int visible = tableVoiceVisibleRows(panel.height);
+        int start = voiceNotesScroll.first(voiceNotes.size(), visible);
+        int end = Math.min(voiceNotes.size(), start + visible);
         float rowY = panel.y + panel.height - 178f;
         for (int index = start; index < end; index++) {
             GdxVoiceNoteLibrary.Entry entry = voiceNotes.get(index);
@@ -28091,12 +28126,19 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
+    private static int tableVoiceVisibleRows(float height) {
+        return MathUtils.clamp((int) ((height - 280f) / 102f), 1, 5);
+    }
+
     private void drawTableVoiceNotesDialog() {
         Rectangle panel = tableVoiceNotesPanel();
         float x = panel.x;
         float y = panel.y;
         float w = panel.width;
         float h = panel.height;
+        int visible = tableVoiceVisibleRows(h);
+        int start = voiceNotesScroll.first(voiceNotes.size(), visible);
+        int end = Math.min(voiceNotes.size(), start + visible);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         Gdx.gl.glEnable(GL20.GL_BLEND);
         GdxUiDialogStyle.drawPanel(shapes, x, y, w, h, CYAN, 1f);
@@ -28110,11 +28152,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     FOLD_RED, contains(pointer.x, pointer.y,
                             x + w - 610f, y + 300f, 360f, 74f), 1f);
         } else {
-            int pageCount = Math.max(1, (voiceNotes.size() + 4) / 5);
-            voiceNotesPage = MathUtils.clamp(voiceNotesPage, 0,
-                    pageCount - 1);
-            int start = voiceNotesPage * 5;
-            int end = Math.min(voiceNotes.size(), start + 5);
             float rowY = y + h - 178f;
             for (int index = start; index < end; index++) {
                 GdxVoiceNoteLibrary.Entry entry = voiceNotes.get(index);
@@ -28130,14 +28167,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                                 x + w - 240f, rowY - 42f, 160f, 64f), 1f);
                 rowY -= 102f;
             }
-            if (pageCount > 1) {
-                drawDialogButton(x + 48f, y + 42f, 80f, 58f, BUTTON_LINE,
-                        contains(pointer.x, pointer.y,
-                                x + 48f, y + 42f, 80f, 58f), 1f);
-                drawDialogButton(x + 232f, y + 42f, 80f, 58f, BUTTON_LINE,
-                        contains(pointer.x, pointer.y,
-                                x + 232f, y + 42f, 80f, 58f), 1f);
-            }
+            float trackHeight = visible * 102f - 16f;
+            voiceNotesScroll.draw(shapes, x + w - 31f,
+                    y + h - 144f - trackHeight, trackHeight,
+                    voiceNotes.size(), visible, 1f);
             drawDialogButton(x + w - 260f, y + 36f, 210f, 68f,
                     POT_GOLD, contains(pointer.x, pointer.y,
                             x + w - 260f, y + 36f, 210f, 68f), 1f);
@@ -28174,9 +28207,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     x + 80f, y + 420f, w - 160f, 70f,
                     Color.LIGHT_GRAY, 1f);
         } else {
-            int pageCount = Math.max(1, (voiceNotes.size() + 4) / 5);
-            int start = voiceNotesPage * 5;
-            int end = Math.min(voiceNotes.size(), start + 5);
             float rowY = y + h - 178f;
             for (int index = start; index < end; index++) {
                 GdxVoiceNoteLibrary.Entry entry = voiceNotes.get(index);
@@ -28203,16 +28233,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         Color.WHITE, 1f);
                 rowY -= 102f;
             }
-            if (pageCount > 1) {
-                drawDialogButtonLabel(actionFont, "‹", x + 48f,
-                        y + 42f, 80f, 58f, Color.WHITE, 1f);
-                drawFittedCenteredInBox(smallFont,
-                        (voiceNotesPage + 1) + " / " + pageCount,
-                        x + 138f, y + 42f, 84f, 58f,
-                        Color.LIGHT_GRAY, 1f);
-                drawDialogButtonLabel(actionFont, "›", x + 232f,
-                        y + 42f, 80f, 58f, Color.WHITE, 1f);
-            }
+
         }
         if (voiceNoteDeleteConfirmation == null
                 && !voiceNotesPurgeConfirmation) {
@@ -31695,7 +31716,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         float slide = Interpolation.fade.apply(MathUtils.clamp(
                 (totalTime - feedSlideStartedAt) / 0.16f, 0f, 1f));
-        clipChatText(x, bottom, width, viewport.getWorldHeight() - bottom);
+        clipTableRegion(x, bottom, width, viewport.getWorldHeight() - bottom);
         batch.begin();
         float rowBottom = bottom;
         float textWidth = Math.max(1f, width - 2f * CHAT_FEED_PADDING_X);
@@ -31765,7 +31786,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 chatLineTint.set(1f, 1f, 1f, alpha), viewport);
     }
 
-    private void clipChatText(float x, float y, float width, float height) {
+    private void clipTableRegion(float x, float y, float width, float height) {
         float sx = viewport.getScreenWidth() / viewport.getWorldWidth();
         float sy = viewport.getScreenHeight() / viewport.getWorldHeight();
         Gdx.gl.glEnable(GL20.GL_SCISSOR_TEST);
@@ -31893,7 +31914,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         shapes.end();
 
-        clipChatText(historyX + 8f, historyY + 8f, historyW - 36f,
+        clipTableRegion(historyX + 8f, historyY + 8f, historyW - 36f,
                 historyViewportH);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         for (int line = first; line < end; line++) {
@@ -32386,17 +32407,21 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void handleFinalSummaryTarget(int target) {
-        if (!finalSummaryNavigationAvailable()) return;
-        if (handleFinalSummaryNavigationAction(target)) return;
-        float width = viewport.getWorldWidth();
-        int visible = finalSummaryVisibleCards(width);
-        int maximum = Math.max(0, finalSummary.balances().size() - visible);
-        if (target == 6 && finalSummaryPage > 0) {
-            finalSummaryPage = Math.max(0, finalSummaryPage - visible);
-        } else if (target == 7 && finalSummaryPage < maximum) {
-            finalSummaryPage = Math.min(maximum,
-                    finalSummaryPage + visible);
-        }
+        if (finalSummaryNavigationAvailable()) handleFinalSummaryNavigationAction(target);
+    }
+
+    private void beginFinalCardScroll(float x) {
+        var layout = finalCardsLayout(viewport.getWorldWidth(), finalSummary.balances().size());
+        var capture = GdxScrollbarDrag.begin(x, layout.left(), layout.width(), layout.thumbWidth(),
+                finalSummaryScroll / layout.maximum(), false);
+        finalSummaryScrollGrab = capture.grabOffset();
+        finalSummaryScroll = capture.ratio() * layout.maximum();
+    }
+
+    private void dragFinalCardScroll(float x) {
+        var layout = finalCardsLayout(viewport.getWorldWidth(), finalSummary.balances().size());
+        finalSummaryScroll = GdxScrollbarDrag.ratio(x, layout.left(), layout.width(),
+                layout.thumbWidth(), finalSummaryScrollGrab, false) * layout.maximum();
     }
 
     private boolean finalSummaryNavigationAvailable() {
@@ -32508,45 +32533,28 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     static int finalSummaryPointerTargetAt(float width, float height,
-            float x, float y, int page, int balanceCount) {
+            float x, float y, int balanceCount) {
         int action = finalSummaryActionAt(width, height, x, y);
         if (action >= 0) return action;
-        int visible = finalSummaryVisibleCards(width);
-        int maximum = Math.max(0, balanceCount - visible);
-        if (page > 0 && finalPageButtonContains(x, y, FINAL_PAGE_BUTTON_INSET)) {
-            return 6;
-        }
-        if (page < maximum
-                && finalPageButtonContains(x, y, width - FINAL_PAGE_BUTTON_INSET)) {
-            return 7;
-        }
-        return -1;
+        var layout = finalCardsLayout(width, balanceCount);
+        return layout.maximum() > 0 && contains(x, y, layout.left(), 0f,
+                layout.width(), FINAL_CARD_SCROLL_Y + FINAL_CARD_SCROLL_HEIGHT + 3f) ? 6 : -1;
     }
 
-    private static boolean finalPageButtonContains(float x, float y, float centerX) {
-        return Vector2.dst2(x, y, centerX, FINAL_PAGE_BUTTON_Y)
-                <= FINAL_PAGE_BUTTON_RADIUS * FINAL_PAGE_BUTTON_RADIUS;
+    private static FinalCardsLayout finalCardsLayout(float width, int count) {
+        int visible = Math.max(1, Math.min(9, (int) ((width - 154f) / 178f)));
+        int maximum = Math.max(0, count - visible);
+        float gap = 12f;
+        float cardWidth = Math.min(218f, (width - 154f - gap * (visible - 1)) / visible);
+        float stride = cardWidth + gap;
+        float rowWidth = Math.max(0f, Math.min(count, visible) * stride - gap);
+        float thumbWidth = maximum == 0 ? rowWidth : rowWidth * visible / count;
+        return new FinalCardsLayout((width - rowWidth) / 2f, rowWidth, cardWidth,
+                stride, visible, maximum, thumbWidth);
     }
 
-    private void drawFinalPageButton(float x, boolean next, float alpha) {
-        float y = FINAL_PAGE_BUTTON_Y;
-        boolean hovered = !finalExitPending && uiLayer == UI_NONE
-                && finalPageButtonContains(pointer.x, pointer.y, x);
-        tableActionHovered |= hovered;
-        shapes.setColor(0f, 0f, 0f, (hovered ? 0.76f : 0.58f) * alpha);
-        shapes.circle(x, y, FINAL_PAGE_BUTTON_RADIUS, 40);
-
-        // Mirror the chevrons around the center of each circle.
-        float direction = next ? 1f : -1f;
-        float tail = x - direction * 6f;
-        float tip = x + direction * 6f;
-        float notch = x + direction * 1f;
-        shapes.setColor(1f, 1f, 1f, alpha);
-        shapes.triangle(tail, y + 10f, tip, y, notch, y);
-        shapes.triangle(tail, y + 10f, notch, y, tail, y + 5f);
-        shapes.triangle(tail, y - 10f, notch, y, tip, y);
-        shapes.triangle(tail, y - 10f, tail, y - 5f, notch, y);
-    }
+    private record FinalCardsLayout(float left, float width, float cardWidth,
+            float stride, int visible, int maximum, float thumbWidth) {}
 
     private void drawFinalSummary() {
         TableSessionSummary summary = finalSummary;
@@ -32577,17 +32585,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         BitmapFont heroFont = fittedFinalHero(hero, width - 100f,
                 Float.POSITIVE_INFINITY);
 
-        int capacity = finalSummaryVisibleCards(width);
-        int maximum = Math.max(0, summary.balances().size() - capacity);
-        finalSummaryPage = MathUtils.clamp(finalSummaryPage, 0, maximum);
-        int shown = Math.min(capacity,
-                summary.balances().size() - finalSummaryPage);
-        float gap = 12f;
-        float cardsAreaW = width - 154f;
-        float cardW = Math.min(218f,
-                (cardsAreaW - gap * Math.max(0, capacity - 1)) / capacity);
-        float rowW = shown * cardW + Math.max(0, shown - 1) * gap;
-        float firstX = centerX - rowW / 2f;
+        var cards = finalCardsLayout(width, summary.balances().size());
+        finalSummaryScroll = MathUtils.clamp(finalSummaryScroll, 0f, cards.maximum());
+        int first = MathUtils.floor(finalSummaryScroll);
+        int last = Math.min(summary.balances().size(), MathUtils.ceil(finalSummaryScroll + cards.visible()));
+        float cardW = cards.cardWidth();
         float cardY = 28f;
         float cardH = MathUtils.clamp(cardW * 1.36f, 228f, 250f);
 
@@ -32637,13 +32639,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 outputAvailable ? SEAT_RIM : LATENCY_RED, soundHover, false,
                 false, outputAvailable, outputAvailable ? 1f : 0.34f, reveal);
 
-        for (int offset = 0; offset < shown; offset++) {
-            int index = finalSummaryPage + offset;
-            if (index >= summary.balances().size()) break;
-            TableSessionSummary.PlayerBalance balance
-                    = summary.balances().get(index);
-            float targetX = firstX + offset * (cardW + gap);
-            FinalCardMotion motion = finalSummaryCardMotion(elapsed, offset,
+        if (cards.maximum() > 0) {
+            shapes.flush();
+            clipTableRegion(cards.left() - 3f, 0f, cards.width() + 6f, cardY + cardH + 55f);
+        }
+        for (int index = first; index < last; index++) {
+            TableSessionSummary.PlayerBalance balance = summary.balances().get(index);
+            float targetX = cards.left() + (index - finalSummaryScroll) * cards.stride();
+            FinalCardMotion motion = finalSummaryCardMotion(elapsed, index - first,
                     targetX, cardY, cardW, cardH, centerX, animateCards);
             if (motion.glow() > 0f) {
                 shapes.setColor(POT_GOLD.r, POT_GOLD.g, POT_GOLD.b,
@@ -32661,11 +32664,19 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             roundedRect(motion.x(), motion.y(), motion.width(),
                     motion.height(), 10f);
         }
-        if (finalSummaryPage > 0) {
-            drawFinalPageButton(FINAL_PAGE_BUTTON_INSET, false, cardsReveal);
-        }
-        if (finalSummaryPage < maximum) {
-            drawFinalPageButton(width - FINAL_PAGE_BUTTON_INSET, true, cardsReveal);
+        if (cards.maximum() > 0) {
+            shapes.flush();
+            Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
+            boolean hovered = finalSummaryNavigationAvailable()
+                    && finalSummaryPointerTargetAt(width, height, pointer.x, pointer.y,
+                            summary.balances().size()) == 6;
+            tableActionHovered |= hovered;
+            shapes.setColor(0.06f, 0.09f, 0.14f, 0.90f * cardsReveal);
+            roundedRect(cards.left(), FINAL_CARD_SCROLL_Y, cards.width(), FINAL_CARD_SCROLL_HEIGHT, 7f);
+            float thumbX = cards.left() + (cards.width() - cards.thumbWidth())
+                    * finalSummaryScroll / cards.maximum();
+            shapes.setColor(CYAN.r, CYAN.g, CYAN.b, (hovered ? 1f : 0.73f) * cardsReveal);
+            roundedRect(thumbX, FINAL_CARD_SCROLL_Y, cards.thumbWidth(), FINAL_CARD_SCROLL_HEIGHT, 7f);
         }
         shapes.end();
 
@@ -32736,13 +32747,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
         }
 
-        for (int offset = 0; offset < shown; offset++) {
-            int index = finalSummaryPage + offset;
-            if (index >= summary.balances().size()) break;
-            TableSessionSummary.PlayerBalance balance
-                    = summary.balances().get(index);
-            float targetX = firstX + offset * (cardW + gap);
-            FinalCardMotion motion = finalSummaryCardMotion(elapsed, offset,
+        if (cards.maximum() > 0) {
+            batch.flush();
+            clipTableRegion(cards.left() - 3f, 0f, cards.width() + 6f, cardY + cardH + 55f);
+        }
+        for (int index = first; index < last; index++) {
+            TableSessionSummary.PlayerBalance balance = summary.balances().get(index);
+            float targetX = cards.left() + (index - finalSummaryScroll) * cards.stride();
+            FinalCardMotion motion = finalSummaryCardMotion(elapsed, index - first,
                     targetX, cardY, cardW, cardH, centerX, animateCards);
             float x = motion.x();
             float animatedCardY = motion.y();
@@ -32809,6 +32821,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         batch.setColor(Color.WHITE);
         batch.end();
+        if (cards.maximum() > 0) Gdx.gl.glDisable(GL20.GL_SCISSOR_TEST);
 
         if (showFinalClosingOverlay(finalExitPending,
                 totalTime - finalExitPendingAt)) {
@@ -32925,10 +32938,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxUiButtonStyle.Tone.NEUTRAL, enabled, hover ? 1f : 0f,
                 enabled && hover
                 && Gdx.input.isButtonPressed(Input.Buttons.LEFT), alpha);
-    }
-
-    private static int finalSummaryVisibleCards(float width) {
-        return Math.max(1, Math.min(9, (int) ((width - 154f) / 178f)));
     }
 
     /** Exact numeric route used by Swing's BalanceScreen. */
@@ -33417,6 +33426,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     @Override
     public void resize(int width, int height) {
         cancelTableClick();
+        clearTableScrollDrag();
         chipCatalogPointer.clear();
         pressedChipCatalogClick = null;
         finalSummaryPointer.clear();
@@ -34098,7 +34108,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private enum TableScrollDrag {
         NONE, GAME_LOG, SETTINGS_ROWS, SETTINGS_SELECTION, SETTINGS_DEBUG,
-        QUICK_CHAT, NETWORK_BLOCKS
+        QUICK_CHAT, NETWORK_BLOCKS, VOICE_NOTES
     }
 
     private enum GameLogWindowDrag {

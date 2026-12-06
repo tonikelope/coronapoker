@@ -9,8 +9,6 @@
     receive: on => format(labels.receive, on ? labels.yes : labels.no),
     confirmPurge: size => format(labels.confirmPurge, size),
     cachePurged: size => format(labels.cachePurged, size),
-    page: (n, total) => format(labels.page, number.format(n), number.format(total)),
-    searchPage: n => format(labels.searchPage, number.format(n)),
     removeSearch: term => format(labels.removeSearch, term),
     retryAfter: seconds => format(labels.retryAfter, number.format(seconds))
   };
@@ -24,16 +22,13 @@
   const localTab = el('local-tab');
   const clearSearch = el('clear-search');
   const searchView = el('search-view');
-  const searchPrevious = el('search-previous');
-  const searchNext = el('search-next');
   const historyTabs = el('search-history');
   const purgeCache = el('purge-search-cache');
   const purgeConfirm = el('search-cache-confirm');
   const purgeConfirmButton = el('confirm-search-cache');
   const purgeStatus = el('search-cache-status');
   const sizeFormat = new Intl.NumberFormat(locale, {maximumFractionDigits: 2});
-  const pageSize = 12;
-  const searchPages = new Map();
+  const searchPositions = new Map();
   let searchTabs = [];
   let searching = false;
   let loadingMore = null;
@@ -42,7 +37,7 @@
   let searchSequence = 0;
   let viewVersion = -1;
   let searchResult = null;
-  let page = 0;
+  let searchLoadError = null;
   let gallery;
   let drawnRevision;
   let refreshSequence = 0;
@@ -89,6 +84,7 @@
     if (show) {
       input.focus();
       refreshSavedResults();
+      requestAnimationFrame(loadIfNearEnd);
     } else refreshLocalGallery();
   }
 
@@ -97,7 +93,7 @@
     el('status-detail').textContent = detail;
     el('status').hidden = false;
     results.hidden = true;
-    el('search-pages').hidden = true;
+    el('search-more-status').hidden = true;
   }
 
   function closePurgeConfirmation() {
@@ -260,18 +256,21 @@
     const current = searchResult;
     if (!current?.images.length) return;
     try {
-      const states = JSON.parse(await query('saved\t' + current.batch + '\t' + current.page));
+      const states = JSON.parse(await query('saved\t' + current.batch));
       if (searchResult !== current) return;
-      updateSavedCards(searchPages.get(current.batch + ':' + current.page), states);
+      states.forEach((saved, index) => {
+        if (current.images[index]) current.images[index].saved = saved;
+      });
+      updateVisibleSavedCards();
     } catch {
       // The query can finish after the result grid has been replaced.
     }
   }
 
-  function updateSavedCards(grid, states) {
-    states.forEach((saved, index) => {
-      const card = grid?.children[index];
-      if (card && !card.classList.contains('saving') && !card.classList.contains('sending') &&
+  function updateVisibleSavedCards() {
+    searchCards.forEach((card, index) => {
+      const saved = searchResult?.images[index]?.saved;
+      if (saved !== undefined && !card.classList.contains('saving') && !card.classList.contains('sending') &&
           card.classList.contains('saved') !== saved) setSaved(card, saved);
     });
   }
@@ -299,9 +298,11 @@
       card.classList.add('saving');
       favoriteLabel(button, copy.saving);
       try {
-        const response = await query('save' + key);
-        if (response === 'added') {
-          page = 0;
+        await query('save' + key);
+        result.saved = true;
+        if (searchResult?.batch === batch && searchResult.images[index]?.thumbnail === result.thumbnail) {
+          searchResult.images[index].saved = true;
+          updateVisibleSavedCards();
         }
         setSaved(card, true);
       } catch {
@@ -386,33 +387,114 @@
     return item;
   }
 
-  let previewObserver;
+  function virtualCardGrid(viewport, grid, createCard, detachCard) {
+    const cards = new Map();
+    let identity, count = 0, first = -1, last = -1, frame = 0;
+
+    function spacer(height) {
+      const node = document.createElement('div');
+      node.className = 'grid-spacer';
+      node.setAttribute('aria-hidden', 'true');
+      node.style.height = height + 'px';
+      return node;
+    }
+
+    function draw() {
+      if (!grid.getClientRects().length) return;
+      const style = getComputedStyle(grid);
+      const measured = style.gridTemplateColumns.split(' ');
+      const columns = measured.length;
+      const height = parseFloat(measured[0]) / parseFloat(style.getPropertyValue('--tile-ratio'));
+      if (!(height > 0)) return;
+      const gap = parseFloat(style.rowGap);
+      const stride = height + gap;
+      const rows = Math.ceil(count / columns);
+      const offset = grid.getBoundingClientRect().top - viewport.getBoundingClientRect().top
+        + viewport.scrollTop + parseFloat(style.paddingTop);
+      const startRow = Math.max(0, Math.min(rows, Math.floor((viewport.scrollTop - offset) / stride)) - 2);
+      const endRow = Math.min(rows, Math.ceil((viewport.scrollTop - offset + viewport.clientHeight) / stride) + 2);
+      const start = startRow * columns;
+      const end = Math.min(count, endRow * columns);
+      const leading = startRow * stride - gap;
+      const trailing = (rows - endRow) * stride - gap;
+      // Changing window width moves the spacers even if the same cards happen to be visible.
+      const windowKey = start + ':' + end + ':' + leading + ':' + trailing;
+      if (first === start && last === windowKey) return;
+      first = start;
+      last = windowKey;
+
+      for (const [index, card] of cards) {
+        if (index >= start && index < end) continue;
+        detachCard(card);
+        cards.delete(index);
+      }
+      const nodes = [];
+      if (leading > 0) nodes.push(spacer(leading));
+      for (let index = start; index < end; index++) {
+        let card = cards.get(index);
+        if (!card) {
+          card = createCard(index);
+          cards.set(index, card);
+        }
+        nodes.push(card);
+      }
+      if (trailing > 0) nodes.push(spacer(trailing));
+      grid.replaceChildren(...nodes);
+    }
+
+    function redraw() {
+      if (frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; draw(); });
+    }
+
+    viewport.addEventListener('scroll', redraw, {passive:true});
+    new ResizeObserver(redraw).observe(viewport);
+    return {
+      show(nextIdentity, nextCount) {
+        if (identity !== nextIdentity) {
+          for (const card of cards.values()) detachCard(card);
+          cards.clear();
+          grid.replaceChildren();
+          first = last = -1;
+        }
+        identity = nextIdentity;
+        count = nextCount;
+        draw();
+      },
+      forEach(visitor) { cards.forEach(visitor); }
+    };
+  }
+
+  const localContent = el('local-content');
+  const previewObserver = new IntersectionObserver((entries, observer) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      observer.unobserve(entry.target);
+      entry.target.loadPreview();
+    }
+  }, {root: localContent});
+  const localCards = virtualCardGrid(localContent, localResults,
+    index => localCard(gallery.revision, index, previewObserver),
+    card => previewObserver.unobserve(card));
+  const content = el('content');
+  const searchCards = virtualCardGrid(content, results, index => {
+    const card = searchCard(searchResult.images[index], searchResult.batch, index);
+    if (card.querySelector('img[data-thumbnail]')) searchPreviews.observe(card);
+    if (card.showAnimation) searchAnimations.observe(card);
+    return card;
+  }, card => {
+    searchPreviews.unobserve(card);
+    searchAnimations.unobserve(card);
+    card.disposeAnimation?.();
+  });
+
   function drawLocal() {
-    if (!gallery) return;
     drawnRevision = gallery.revision;
-    const total = Math.max(1, Math.ceil(gallery.size / pageSize));
-    page = Math.min(total - 1, page);
-    const start = page * pageSize;
     drawReceiveSwitch(gallery.autoReceive);
     el('clear').disabled = !gallery.size;
     el('local-empty').hidden = !!gallery.size;
     localResults.hidden = !gallery.size;
-    el('pages').hidden = total < 2;
-    el('page').textContent = copy.page(page + 1, total);
-    el('previous').disabled = page === 0;
-    el('next').disabled = page + 1 === total;
-    previewObserver?.disconnect();
-    previewObserver = new IntersectionObserver((entries, observer) => {
-      for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        observer.unobserve(entry.target);
-        entry.target.loadPreview();
-      }
-    }, {root: el('local-content')});
-    const visible = Math.min(pageSize, gallery.size - start);
-    localResults.replaceChildren(...Array.from({length: visible}, (_, i) =>
-      localCard(gallery.revision, start + i, previewObserver)));
-    el('local-content').scrollTop = 0;
+    localCards.show(gallery.revision, gallery.size);
   }
 
   async function refreshLocalGallery() {
@@ -436,19 +518,6 @@
   function drawReceiveSwitch(enabled) {
     el('receive-label').textContent = copy.receive(enabled);
     el('receive').setAttribute('aria-checked', enabled);
-  }
-
-  function detachSearchGrid() {
-    searchPreviews.disconnect();
-    searchAnimations.disconnect();
-    for (const card of results.firstElementChild?.children ?? []) card.showAnimation?.(false);
-    results.replaceChildren();
-  }
-
-  function releaseSearchGrid(key, grid) {
-    if (results.firstElementChild === grid) detachSearchGrid();
-    for (const card of grid.children) card.disposeAnimation?.();
-    searchPages.delete(key);
   }
 
   function drawSearchTabs(tabs, active, changed) {
@@ -495,22 +564,30 @@
     if (view.version < viewVersion) return;
     viewVersion = view.version;
     const oldBatch = searchResult?.batch;
-    searchResult = view.result ?? null;
+    const next = view.result ?? null;
+    const batchChanged = oldBatch !== next?.batch;
+    if (batchChanged && oldBatch !== undefined) searchPositions.set(oldBatch, content.scrollTop);
+    if (batchChanged) searchLoadError = null;
+    searchResult = next;
     if (restoreInput) {
       input.value = searchResult?.term ?? '';
       clearSearch.hidden = !input.value;
     }
     const open = new Set(view.tabs.map(tab => tab.batch));
-    for (const [key, grid] of searchPages) {
-      if (!open.has(Number(grid.dataset.batch))) releaseSearchGrid(key, grid);
+    for (const batch of searchPositions.keys()) {
+      if (!open.has(batch)) searchPositions.delete(batch);
     }
-    drawSearchTabs(view.tabs, searchResult?.batch, oldBatch !== searchResult?.batch);
+    drawSearchTabs(view.tabs, searchResult?.batch, batchChanged);
     if (searchResult?.images.length) {
       el('status').hidden = true;
       results.hidden = false;
-      drawSearchPage();
+      searchCards.show(searchResult.batch, searchResult.images.length);
+      updateVisibleSavedCards();
+      if (batchChanged) content.scrollTop = searchPositions.get(searchResult.batch) ?? 0;
+      updateSearchProgress();
+      requestAnimationFrame(loadIfNearEnd);
     } else {
-      detachSearchGrid();
+      searchCards.show(null, 0);
       if (!searchResult) searchStatus(copy.initial);
       else if (searchResult.hasMore) searchStatus(copy.error, copy.errorDetail);
       else searchStatus(copy.empty, copy.emptyDetail);
@@ -525,50 +602,19 @@
     }
   }
 
-  function drawSearchPage() {
-    const {batch, page: index, images, firstIndex} = searchResult;
-    const key = batch + ':' + index;
-    let grid = searchPages.get(key);
-    if (!grid) {
-      grid = document.createElement('div');
-      grid.className = 'grid';
-      grid.dataset.batch = batch;
-      grid.append(...images.map((image, offset) => searchCard(image, batch, firstIndex + offset)));
-    } else updateSavedCards(grid, images.map(image => image.saved));
-
-    if (results.firstElementChild !== grid) {
-      detachSearchGrid();
-      results.replaceChildren(grid);
-      el('content').scrollTop = 0;
-      for (const card of grid.children) {
-        if (card.querySelector('img[data-thumbnail]')) searchPreviews.observe(card);
-        if (card.showAnimation) searchAnimations.observe(card);
-      }
-    }
-    // Keep recent page elements while leaving the full search history on disk.
-    searchPages.delete(key);
-    searchPages.set(key, grid);
-    if (searchPages.size > 3) {
-      const [oldest, visited] = searchPages.entries().next().value;
-      releaseSearchGrid(oldest, visited);
-    }
-    updateSearchPager();
+  function updateSearchProgress() {
+    const status = el('search-more-status');
+    const loading = searchResult != null && loadingMore === searchResult.batch;
+    status.hidden = !loading && !searchLoadError;
+    el('search-more-message').textContent = loading ? copy.loadingMore : (searchLoadError ?? '');
+    const retry = el('search-more-retry');
+    retry.hidden = loading || !searchLoadError;
+    retry.disabled = providerWait() > 0;
   }
 
-  function updateSearchPager() {
-    const {batch, page: index, pageCount, hasMore} = searchResult;
-    const loading = loadingMore === batch;
-    const cachedNext = index + 1 < pageCount;
-    const focused = document.activeElement;
-    el('search-pages').hidden = pageCount < 2 && !hasMore;
-    el('search-page').textContent = loading ? copy.loadingMore
-      : hasMore ? copy.searchPage(index + 1) : copy.page(index + 1, pageCount);
-    searchPrevious.disabled = loading || index === 0;
-    searchNext.disabled = loading || (!cachedNext
-      && (!hasMore || searching || loadingMore !== null || providerWait() > 0));
-    if (loading) return;
-    if (focused === searchPrevious && searchPrevious.disabled) searchNext.focus();
-    else if (focused === searchNext && searchNext.disabled) searchPrevious.focus();
+  function loadIfNearEnd() {
+    if (searchView.hidden || results.hidden || searchLoadError) return;
+    if (content.scrollHeight - content.scrollTop - content.clientHeight < 120) loadMoreResults();
   }
 
   function updateSearchControls() {
@@ -582,34 +628,25 @@
       clearInterval(providerWaitTimer);
       providerWaitTimer = null;
     }
-    if (searchResult?.images.length && !results.hidden) updateSearchPager();
+    updateSearchProgress();
+    if (!seconds) requestAnimationFrame(loadIfNearEnd);
   }
 
-  async function moveSearchPage(offset) {
+  async function loadMoreResults() {
     const current = searchResult;
-    if (!current || loadingMore === current.batch) return;
-    const next = current.page + offset;
-    if (next < 0) return;
-    if (next < current.pageCount) {
-      searchSequence++;
-      return readSearchView('search-page\t' + current.batch + '\t' + next);
-    }
-    if (!current.hasMore || searching || loadingMore !== null || providerWait() > 0) return;
+    if (!current?.hasMore || searching || loadingMore !== null || providerWait() > 0) return;
     loadingMore = current.batch;
+    searchLoadError = null;
     updateSearchControls();
-    let error;
     try {
-      const view = JSON.parse(await query('search-more\t' + current.batch + '\t' + current.page));
+      const view = JSON.parse(await query('search-more\t' + current.batch));
       applySearchView(view, false);
-    } catch (failure) {
-      error = failure;
+    } catch (error) {
+      const message = providerMessage(error);
+      if (searchResult?.batch === current.batch) searchLoadError = message?.[0] ?? copy.moreError;
     } finally {
       loadingMore = null;
-      const message = providerMessage(error);
       updateSearchControls();
-      if (searchResult?.batch === current.batch && error !== undefined && error.code !== 499) {
-        el('search-page').textContent = message?.[0] ?? copy.moreError;
-      }
     }
   }
 
@@ -638,7 +675,7 @@
     'clear-question': copy.question, 'confirm-clear': copy.clear, 'cancel-clear': copy.cancel,
     'purge-search-cache': copy.purgeCache, 'search-cache-question': copy.purgeQuestion,
     'confirm-search-cache': copy.cacheSizing, 'cancel-search-cache': copy.cancel,
-    previous: copy.previous, next: copy.next, 'search-previous': copy.previous, 'search-next': copy.next,
+    'search-more-retry': copy.next,
     'local-title': copy.localEmpty,
     'local-help': copy.localHelp, instructions: copy.instructions, submit: copy.search
   })) el(id).textContent = label;
@@ -657,10 +694,9 @@
   });
   localTab.addEventListener('click', () => showSearch(false));
   el('search-tab').addEventListener('click', () => showSearch(true));
-  el('previous').addEventListener('click', () => { page--; drawLocal(); });
-  el('next').addEventListener('click', () => { page++; drawLocal(); });
-  searchPrevious.addEventListener('click', () => moveSearchPage(-1));
-  searchNext.addEventListener('click', () => moveSearchPage(1));
+  content.addEventListener('scroll', loadIfNearEnd, {passive:true});
+  new ResizeObserver(loadIfNearEnd).observe(content);
+  el('search-more-retry').addEventListener('click', loadMoreResults);
   purgeCache.addEventListener('click', async () => {
     const request = ++purgeSizeRequest;
     setPurgeStatus('');

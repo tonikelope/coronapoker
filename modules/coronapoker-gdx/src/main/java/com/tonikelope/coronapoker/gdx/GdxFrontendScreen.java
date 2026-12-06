@@ -297,7 +297,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private static final int EMOJI_COUNT = GdxEmojiAtlas.COUNT;
     private static final int EMOJI_COLUMNS = 12;
     private static final int EMOJI_ROWS = 6;
-    static final int EMOJI_PAGE_SIZE = EMOJI_COLUMNS * EMOJI_ROWS;
+    static final int EMOJI_VISIBLE_COUNT = EMOJI_COLUMNS * EMOJI_ROWS;
     static final float LOBBY_EMOJI_PICKER_CELL_SIZE = 40f;
     static final float LOBBY_EMOJI_PICKER_IMAGE_SIZE = 38f;
     private static final Pattern EMOJI_TOKEN = Pattern.compile("#([0-9]{1,4})#");
@@ -634,7 +634,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private float lobbyChatScrollMaximum;
     private float lobbyImageSendAllowedAt;
     private boolean lobbyEmojiPickerOpen;
-    private int lobbyEmojiPage;
+    private final GdxListScroll lobbyEmojiScroll = new GdxListScroll();
+    private static final Rectangle LOBBY_EMOJI_PICKER = new Rectangle(525f, 315f, 840f, 390f);
     private final GdxVoiceCapture lobbyVoiceCapture = new GdxVoiceCapture();
     private final GdxPointerHold lobbyVoicePointer = new GdxPointerHold();
     private int lobbyVoiceKey = Input.Keys.UNKNOWN;
@@ -754,7 +755,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private boolean voiceNotesOpen;
     private boolean voiceNotesLoading;
     private List<GdxVoiceNoteLibrary.Entry> voiceNotes = List.of();
-    private int voiceNotesPage;
+    private final GdxListScroll voiceNotesScroll = new GdxListScroll();
+    private static final int VOICE_NOTES_VISIBLE = 5;
     private GdxVoiceNoteLibrary.Entry voiceNotePlaying;
     private GdxVoicePlayback.Request voiceNotePreview;
     private GdxVoiceNoteLibrary.Entry voiceNoteDeleteConfirmation;
@@ -1121,7 +1123,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                         border, characters,
                         font -> buttonMediumFont = replaceFont(buttonMediumFont, font)),
                 new GdxFontRefresh.Font(mclaren,
-                        20, 0f,
+                        GdxSettingsStyle.CONTROL_LABEL_FONT_SIZE, 0f,
                         border, characters,
                         font -> buttonCompactFont = replaceFont(buttonCompactFont, font)),
                 new GdxFontRefresh.Font(mclaren,
@@ -6427,6 +6429,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         drawLobbyComposer(lobbyComposerInputBounds());
         Runnable toggleEmoji = () -> {
             lobbyEmojiPickerOpen = !lobbyEmojiPickerOpen;
+            if (!lobbyEmojiPickerOpen && scrollDrag == ScrollDrag.EMOJIS) clearScrollDrag();
             activateField("lobbyChat");
         };
         compactIconButton(emojiBounds, emojiAtlas.emoji(1),
@@ -6455,7 +6458,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 !lobbyCommandPending && lobbyTextSendReady(
                         elapsed, lobbyTextSendAllowedAt, lobbyChatDraft));
         if (lobbyEmojiPickerOpen) {
-            drawLobbyEmojiPicker(525f, 315f, 840f, 390f);
+            drawLobbyEmojiPicker(LOBBY_EMOJI_PICKER.x, LOBBY_EMOJI_PICKER.y,
+                    LOBBY_EMOJI_PICKER.width, LOBBY_EMOJI_PICKER.height);
 
         }
 
@@ -8107,7 +8111,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void openVoiceNotes() {
         voiceNotesOpen = true;
         voiceNotesLoading = true;
-        voiceNotesPage = 0;
+        voiceNotesScroll.reset();
         CompletableFuture.supplyAsync(() -> {
             try {
                 return voiceNoteLibrary.list();
@@ -8133,6 +8137,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         voiceNoteDeleteConfirmation = null;
         voiceNotesPurgeConfirmation = false;
         voiceNotesOpen = false;
+        if (scrollDrag == ScrollDrag.VOICE_NOTES) clearScrollDrag();
     }
 
     private void drawVoiceNotesDialog() {
@@ -8173,13 +8178,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             textFit(actionFont, gameText.translate("audio.no_notas_voz"),
                     x + w / 2f, y + 460f, MUTED, true, w - 140f);
         } else {
-            final int rowsPerPage = 5;
-            int pageCount = Math.max(1,
-                    (voiceNotes.size() + rowsPerPage - 1) / rowsPerPage);
-            voiceNotesPage = MathUtils.clamp(voiceNotesPage, 0,
-                    pageCount - 1);
-            int start = voiceNotesPage * rowsPerPage;
-            int end = Math.min(voiceNotes.size(), start + rowsPerPage);
+            int start = voiceNotesScroll.first(voiceNotes.size(), VOICE_NOTES_VISIBLE);
+            int end = Math.min(voiceNotes.size(), start + VOICE_NOTES_VISIBLE);
             float rowY = y + h - 178f;
             for (int index = start; index < end; index++) {
                 GdxVoiceNoteLibrary.Entry entry = voiceNotes.get(index);
@@ -8207,19 +8207,9 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                         () -> voiceNoteDeleteConfirmation = entry, true);
                 rowY -= 102f;
             }
-            if (pageCount > 1) {
-                themedButton(x + 48f, y + 42f, 80f, 58f, "‹",
-                        ButtonTone.NEUTRAL,
-                        () -> voiceNotesPage = Math.max(0,
-                                voiceNotesPage - 1), voiceNotesPage > 0);
-                textFit(smallFont, (voiceNotesPage + 1) + " / " + pageCount,
-                        x + 180f, y + 78f, MUTED, true, 90f);
-                themedButton(x + 232f, y + 42f, 80f, 58f, "›",
-                        ButtonTone.NEUTRAL,
-                        () -> voiceNotesPage = Math.min(pageCount - 1,
-                                voiceNotesPage + 1),
-                        voiceNotesPage + 1 < pageCount);
-            }
+            float trackHeight = VOICE_NOTES_VISIBLE * 102f - 16f;
+            voiceNotesScroll.draw(shapes, x + w - 31f, y + h - 144f - trackHeight,
+                    trackHeight, voiceNotes.size(), VOICE_NOTES_VISIBLE, 1f);
         }
         themedButton(x + w - 260f, y + 36f, 210f, 68f,
                 uppercase(gameText.translate("ui.cerrar")),
@@ -8507,21 +8497,18 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void drawLobbyEmojiPicker(float x, float y, float w, float h) {
         GdxUiDialogStyle.drawPanel(shapes, x, y, w, h, CYAN_DARK, 1f);
-        int first = lobbyEmojiPage * EMOJI_PAGE_SIZE + 1;
-        int last = Math.min(EMOJI_COUNT, first + EMOJI_PAGE_SIZE - 1);
-        int pageCount = (EMOJI_COUNT + EMOJI_PAGE_SIZE - 1) / EMOJI_PAGE_SIZE;
+        int totalRows = (EMOJI_COUNT + EMOJI_COLUMNS - 1) / EMOJI_COLUMNS;
+        int first = lobbyEmojiScroll.first(totalRows, EMOJI_ROWS) * EMOJI_COLUMNS + 1;
+        int last = Math.min(EMOJI_COUNT, first + EMOJI_VISIBLE_COUNT - 1);
         textFit(smallFont, "EMOJIS " + first + " - " + last,
                 x + 28f, y + h - 30f, GOLD, false, 350f);
-        textFitRight(tinyFont, uppercase(gameText.translate("gdx.lobby.page",
-                lobbyEmojiPage + 1, pageCount)),
-                x + w - 28f, y + h - 30f, MUTED, 300f);
         float cellW = 62f;
         float cellH = 43f;
         float gridWidth = (EMOJI_COLUMNS - 1) * cellW
                 + LOBBY_EMOJI_PICKER_CELL_SIZE;
         float startX = x + (w - gridWidth) / 2f;
         float startY = y + h - 100f;
-        for (int slot = 0; slot < EMOJI_PAGE_SIZE; slot++) {
+        for (int slot = 0; slot < EMOJI_VISIBLE_COUNT; slot++) {
             int number = first + slot;
             if (number > EMOJI_COUNT) break;
             int column = slot % EMOJI_COLUMNS;
@@ -8545,17 +8532,16 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 replaceActiveSelection(" #" + number + "# ");
             });
         }
-        compactButton(x + 30f, y + 18f, 155f, 52f,
-                uppercase(gameText.translate("gdx.lobby.previous")), false,
-                () -> lobbyEmojiPage = Math.max(0, lobbyEmojiPage - 1),
-                lobbyEmojiPage > 0);
-        compactButton(x + w - 185f, y + 18f, 155f, 52f,
-                uppercase(gameText.translate("gdx.lobby.next")), false,
-                () -> lobbyEmojiPage = Math.min(pageCount - 1,
-                        lobbyEmojiPage + 1), lobbyEmojiPage + 1 < pageCount);
+        float trackY = startY - (EMOJI_ROWS - 1) * cellH;
+        float trackH = (EMOJI_ROWS - 1) * cellH + LOBBY_EMOJI_PICKER_CELL_SIZE;
+        lobbyEmojiScroll.draw(shapes, x + w - 33f, trackY, trackH,
+                totalRows, EMOJI_ROWS, 1f);
         compactButton(x + w / 2f - 80f, y + 18f, 160f, 52f,
                 uppercase(gameText.translate("ui.cerrar")), false,
-                () -> lobbyEmojiPickerOpen = false);
+                () -> {
+                    lobbyEmojiPickerOpen = false;
+                    if (scrollDrag == ScrollDrag.EMOJIS) clearScrollDrag();
+                });
     }
 
     static Rectangle lobbyComposerInputBounds() {
@@ -9897,7 +9883,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 row.x, row.y, row.width, GdxSettingsLayout.ROW_HEIGHT, 0f);
         Color color = GdxSettingsStyle.lockedText();
         float baseline = GdxSettingsLayout.rowTextBaseline(row.y);
-        textFit(smallFont, uppercase(option.label(gameText)), layout.label().x,
+        textFit(buttonCompactFont, uppercase(option.label(gameText)), layout.label().x,
                 baseline, color, false, layout.label().width);
         textFit(uiFont, GdxSettingsContract.booleanStatusLabel(false,
                         GdxSettingsContract.displayedFallback(option), gameText),
@@ -9948,7 +9934,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         boolean enabled = setting.enabled(settingsDraft());
         percentageSlider.draw(shapes, row.bounds(), rows, setting,
                 value, enabled, 1f);
-        textFit(smallFont, uppercase(gameText.translate(labelKey)), label.x,
+        textFit(buttonCompactFont, uppercase(gameText.translate(labelKey)), label.x,
                 GdxSettingsLayout.sliderTextBaseline(row),
                 enabled ? Color.WHITE : DISABLED,
                 false, label.width);
@@ -10250,7 +10236,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 value -> textWidth(settingsNumericFont, value));
         boolean enabled = GdxFrameRateLimit.CUSTOM.enabled(frameRate);
         float baseline = row.y + row.height * .5f + 9f;
-        textFit(smallFont, "FPS", row.x + 18f, baseline,
+        textFit(buttonCompactFont, "FPS", row.x + 18f, baseline,
                 enabled ? Color.WHITE : DISABLED, false, row.width * .42f - 30f);
         drawSliderValue(GdxSettingsLayout.sliderRow(row).value(), fpsControl.text(frameRate), enabled);
     }
@@ -10303,7 +10289,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 enabled && pressed(x, y, w, h), 1f);
         embeddedButtonSurface(row.arrow().x, row.arrow().y,
                 row.arrow().width, row.arrow().height, enabled);
-        textFit(smallFont, uppercase(label), row.label().x,
+        textFit(buttonCompactFont, uppercase(label), row.label().x,
                 y + h / 2f + 10f,
                 enabled ? Color.WHITE : DISABLED, false, row.label().width);
         if (label.equals(settingsGameText("row.auto_call"))) {
@@ -10358,8 +10344,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         String caption = uppercase(label);
         float labelWidth = hasStatus
                 ? GdxSettingsLayout.labelWidthWithStatus(row.label().width,
-                        textWidth(smallFont, caption)) : row.label().width;
-        textFit(smallFont, caption, row.label().x,
+                        textWidth(buttonCompactFont, caption)) : row.label().width;
+        textFit(buttonCompactFont, caption, row.label().x,
                 GdxSettingsLayout.rowTextBaseline(y),
                 enabled ? Color.WHITE : DISABLED, false, labelWidth);
         boolean modOverrideValue = GdxModSettingsIndicator.marked(value)
@@ -10376,7 +10362,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         }
         float valueX = row.value().x + row.value().width / 2f;
         if (label.equals(settingsGameText("row.initial_blinds"))) {
-            drawNumericMoneyValue(row.value(), value, valueColor);
+            drawMoneyValue(row.value(), value, valueColor);
         } else if (numeric) {
             drawNumericValue(row.value(), value, valueColor);
         } else {
@@ -10406,7 +10392,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         GdxSettingsStyle.drawRow(shapes, x, y, w, h, enabled,
                 enabled && hovered(x, y, w, h),
                 enabled && pressed(x, y, w, h), 1f);
-        textFit(smallFont, uppercase(label), row.label().x,
+        textFit(buttonCompactFont, uppercase(label), row.label().x,
                 GdxSettingsLayout.rowTextBaseline(y),
                 enabled ? Color.WHITE : DISABLED, false, row.label().width);
         textFitRight(uiFont, value, row.value().x + row.value().width,
@@ -10513,7 +10499,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         boolean hasStatus = status != null && !status.isBlank();
         float labelWidth = hasStatus
                 ? row.label().width * 0.38f : row.label().width;
-        textFit(smallFont, uppercase(label), row.label().x,
+        textFit(buttonCompactFont, uppercase(label), row.label().x,
                 GdxSettingsLayout.stepperLabelBaseline(y),
                 enabled ? Color.WHITE : DISABLED, false,
                 labelWidth);
@@ -10534,7 +10520,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         float valueX = valueBounds.x + valueBounds.width / 2f;
         float valueBaseline = GdxSettingsLayout.stepperValueBaseline(y);
         if (label.equals(settingsGameText("row.cap"))) {
-            drawNumericMoneyValue(valueBounds, value, valueColor);
+            drawMoneyValue(valueBounds, value, valueColor);
         } else {
             textFit(uiFont, value, valueX, valueBaseline,
                     valueColor, true, valueBounds.width - 12f);
@@ -10558,7 +10544,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         GdxSettingsStyle.drawRow(shapes, x, y, w, h,
                 true, false, false, 1f);
         float valueWidth = GdxSettingsLayout.infoValueWidth(w);
-        textFit(smallFont, uppercase(label), x + 20f,
+        textFit(buttonCompactFont, uppercase(label), x + 20f,
                 GdxSettingsLayout.infoLabelBaseline(y),
                 Color.WHITE, false, w - valueWidth - 52f);
         textFitRight(uiFont, value,
@@ -11186,7 +11172,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 editable ? dialog::selectAutoCallSliderCents : null,
                 new GdxGameSettingsSliders.ExactValue(dialog.amountText(), true, dialog::selectAutoCallExactText),
                 1f, this::fitGameSliderFont);
-        textFit(smallFont, uppercase(settingsGameText("value.maximum")), amount.label().x,
+        textFit(buttonCompactFont, uppercase(settingsGameText("value.maximum")), amount.label().x,
                 GdxSettingsLayout.sliderTextBaseline(amount), editable ? Color.WHITE : DISABLED,
                 false, amount.label().width);
         drawGameSliderValue(amount, amountSliders.text(Control.AUTO_CALL, dialog.amountText()), editable);
@@ -12842,7 +12828,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void blindAmountSlider(float x, float y, float width,
             String label, double value, boolean small) {
-        textFit(smallFont, uppercase(label), x, y + 99f, MUTED, false, width);
+        textFit(buttonCompactFont, uppercase(label), x, y + 99f, MUTED, false, width);
         var row = GdxSettingsLayout.gameSliderRow(new Rectangle(x, y, width, 72f), false);
         var range = blindStructureEditor.sliderRange(small);
         boolean editable = range.max() > range.min();
@@ -12963,7 +12949,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 text -> selectInitialBuyin(draft, text));
         gameSliders.drawField(shapes, row.value(), bottom, top, Control.INITIAL_BUYIN,
                 exact, enabled, 1f, this::fitGameSliderFont);
-        textFit(smallFont, uppercase(settingsGameText("row.initial_buyin")), row.label().x,
+        textFit(buttonCompactFont, uppercase(settingsGameText("row.initial_buyin")), row.label().x,
                 GdxSettingsLayout.sliderTextBaseline(row), enabled ? Color.WHITE : DISABLED,
                 false, row.label().width);
         drawGameSliderValue(row, gameSliders.text(Control.INITIAL_BUYIN,
@@ -13660,7 +13646,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                     customBotScrollThumbHeight, 1f);
         }
 
-        compactToggle(rowX, 157f, 360f,
+        customBotToggle(rowX, 157f, 360f,
                 gameText.translate("gdx.custom_bots.random_selection"),
                 customBotRandomSelection,
                 this::toggleCustomBotRandomSelection, true);
@@ -13738,7 +13724,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 "tooltip.cfg.custom_bots.personality");
 
         boolean globalBotRebuy = customBotGlobalRebuyEnabled();
-        compactToggle(editX + 42f, 235f, editW - 84f,
+        customBotToggle(editX + 42f, 235f, editW - 84f,
                 gameText.translate("gdx.custom_bots.automatic_rebuy"),
                 globalBotRebuy && customBotAutomaticRebuyDraft,
                 this::toggleCustomBotAutomaticRebuy, globalBotRebuy);
@@ -14171,6 +14157,11 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 color, true, w - 18f);
     }
 
+    private BitmapFont configurationLabelFont() {
+        return surface == Surface.NEW_GAME || surface == Surface.SETTINGS
+                ? buttonCompactFont : smallFont;
+    }
+
     private void field(float x, float y, float w, String label, String value,
             String id, boolean secret) {
         field(x, y, w, label, value, id, secret, true);
@@ -14180,7 +14171,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             String id, boolean secret, boolean valid) {
         boolean focused = id.equals(activeField);
         boolean revealed = secret && id.equals(revealedPasswordField);
-        textFit(smallFont, uppercase(label), x, y + 98f, MUTED, false,
+        textFit(configurationLabelFont(), uppercase(label), x, y + 98f, MUTED, false,
                 Math.max(0f, w));
         Color border = !valid ? ORANGE
                 : focused || hovered(x, y, w, 70f) ? CYAN : LINE;
@@ -14481,14 +14472,14 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void toggle(float x, float y, float w, String label,
             boolean value, Runnable action, boolean enabled) {
-        toggle(x, y, w, label, value, action, enabled, smallFont);
+        toggle(x, y, w, label, value, action, enabled, buttonCompactFont);
     }
 
     private void settingsValueToggle(float x, float y, float w, String label,
             String valueLabel, boolean value, Runnable action,
             boolean enabled) {
         toggle(x, y, w, uppercase(label), valueLabel, value, action, enabled,
-                smallFont, false, 0f);
+                buttonCompactFont, false, 0f);
     }
 
     private void settingsBooleanToggle(float x, float y, float w,
@@ -14512,13 +14503,24 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         toggle(x, y, w, uppercase(label),
                 GdxSettingsContract.booleanStatusLabel(value,
                         factoryDefault, gameText),
-                value, action, enabled, smallFont, false,
+                value, action, enabled, buttonCompactFont, false,
                 reserveAudioPreview ? 94f : 0f, semanticAnimationKey);
     }
 
     private void compactToggle(float x, float y, float w, String label,
             boolean value, Runnable action, boolean enabled) {
         toggle(x, y, w, label, value, action, enabled, tinyFont, true);
+    }
+
+    private void customBotToggle(float x, float y, float w, String label,
+            boolean value, Runnable action, boolean enabled) {
+        float labelWidth = Math.max(0f, w - 132f);
+        String caption = uppercase(label);
+        BitmapFont font = fits(buttonCompactFont, caption, labelWidth)
+                ? buttonCompactFont : smallFont;
+        boolean wrap = !fits(font, caption, labelWidth);
+        toggle(x, y, w, label, value, action, enabled,
+                wrap ? tinyFont : font, wrap);
     }
 
     private void toggle(float x, float y, float w, String label,
@@ -14632,7 +14634,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void stepper(float x, float y, float w, String label, String value,
             Runnable minus, Runnable plus, boolean enabled) {
-        textFit(smallFont, uppercase(label), x, y + 99f,
+        textFit(buttonCompactFont, uppercase(label), x, y + 99f,
                 enabled ? MUTED : DISABLED, false, Math.max(0f, w));
         GdxSettingsStyle.drawRow(shapes, x, y, w, 72f, enabled,
                 enabled && hovered(x, y, w, 72f),
@@ -14645,8 +14647,12 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         GdxUiButtonStyle.drawStepperSign(shapes, x, y, side + 3f, 72f, false, signColor, 1f);
         GdxUiButtonStyle.drawStepperSign(shapes, x + w - side - 3f, y,
                 side + 3f, 72f, true, signColor, 1f);
-        drawSliderValue(new Rectangle(x + side + 8f, y, Math.max(0f, w - 2f * side - 16f), 72f),
-                value, enabled);
+        Rectangle valueBounds = new Rectangle(x + side + 8f, y,
+                Math.max(0f, w - 2f * side - 16f), 72f);
+        GdxCrispButtonText.resolveWithinContentWidth(glyph, value,
+                valueBounds.width - 8f, nativeTextTiers(uiFont), crispButtonText);
+        queueNumericText(valueBounds, crispButtonText.font(), crispButtonText.text(),
+                enabled ? GOLD : DISABLED);
         if (enabled) {
             repeatHit(x, y, side + 6f, 72f, minus);
             repeatHit(x + w - side - 6f, y, side + 6f, 72f, plus);
@@ -14658,7 +14664,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             boolean enabled, IntConsumer select) {
         enabled &= range.max() > range.min();
         if (labelKey != null) {
-            textFit(smallFont, uppercase(settingsGameText(labelKey)), x, y + 99f,
+            textFit(buttonCompactFont, uppercase(settingsGameText(labelKey)), x, y + 99f,
                     enabled ? MUTED : DISABLED, false, width);
         }
         Rectangle bounds = new Rectangle(x, y, width,
@@ -14673,7 +14679,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         enabled &= range.max() > range.min();
         var row = GdxSettingsLayout.gameSliderRow(bounds, true);
         drawGameSlider(row, control, range, value, enabled, select);
-        textFit(smallFont, uppercase(settingsGameText(labelKey)), row.label().x,
+        textFit(buttonCompactFont, uppercase(settingsGameText(labelKey)), row.label().x,
                 GdxSettingsLayout.sliderTextBaseline(row), enabled ? Color.WHITE : DISABLED,
                 false, row.label().width);
     }
@@ -14703,9 +14709,9 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         queueNumericText(box, fitGameSliderFont(value, box.width - 8f), value, color);
     }
 
-    private void drawNumericMoneyValue(Rectangle box, String value, Color color) {
+    private void drawMoneyValue(Rectangle box, String value, Color color) {
         GdxCrispButtonText.resolveAmountWithinBox(glyph, value, box.width - 8f,
-                Float.POSITIVE_INFINITY, nativeTextTiers(settingsNumericFont),
+                box.height, nativeTextTiers(uiFont),
                 crispButtonText, amountZeroMode());
         queueNumericText(box, crispButtonText.font(), crispButtonText.text(), color);
     }
@@ -14740,7 +14746,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void choice(float x, float y, float w, float h, String label,
             String value, Runnable action, boolean enabled) {
-        textFit(smallFont, uppercase(label), x, y + 99f,
+        textFit(configurationLabelFont(), uppercase(label), x, y + 99f,
                 enabled ? MUTED : DISABLED, false, Math.max(0f, w));
         GdxSettingsStyle.drawRow(shapes, x, y, w, h, enabled,
                 enabled && hovered(x, y, w, h),
@@ -14762,14 +14768,14 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void dropdownChoice(float x, float y, float w, String label,
             String value, Runnable action, boolean enabled) {
         float h = 72f;
-        textFit(smallFont, uppercase(label), x, y + 99f,
+        textFit(buttonCompactFont, uppercase(label), x, y + 99f,
                 enabled ? MUTED : DISABLED, false, Math.max(0f, w));
         GdxSettingsStyle.drawRow(shapes, x, y, w, h, enabled,
                 enabled && hovered(x, y, w, h),
                 enabled && pressed(x, y, w, h), 1f);
         Color valueColor = enabled ? Color.WHITE : DISABLED;
         if (label.equals(gameText.translate("gdx.settings.game.row.initial_blinds"))) {
-            drawNumericMoneyValue(new Rectangle(x + 16f, y, w - 88f, h), value, valueColor);
+            drawMoneyValue(new Rectangle(x + 16f, y, w - 88f, h), value, valueColor);
         } else {
             textFit(uiFont, value, x + 22f, y + 46f, valueColor, false, w - 92f);
         }
@@ -15177,12 +15183,13 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             case HOST_ADDRESS -> 430f;
             default -> 590f;
         };
-        BitmapFont optionFont = dropdown == Dropdown.LANGUAGE ? languageOptionFont : smallFont;
+        BitmapFont optionFont = dropdown == Dropdown.LANGUAGE ? languageOptionFont : uiFont;
         if (dropdownAnchored && dropdown != Dropdown.DEBUG_HISTORY) {
+            BitmapFont widthFont = dropdown == Dropdown.LANGUAGE ? optionFont : smallFont;
             float contentWidth = 0f;
             for (String option : options) {
                 contentWidth = Math.max(contentWidth,
-                        textWidth(optionFont, option));
+                        textWidth(widthFont, option));
             }
             float desiredWidth = contentWidth + 40f
                     + (scrollable ? 24f : 6f);
@@ -15231,7 +15238,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 float baseline = rowY + GdxSettingsLayout.POPUP_TEXT_BASELINE;
                 Color optionColor = active ? GOLD : Color.WHITE;
                 if (dropdown == Dropdown.BLIND_LEVEL) {
-                    moneyTextFit(smallFont, options.get(option), x + 28f,
+                    moneyTextFit(optionFont, options.get(option), x + 28f,
                             baseline, optionColor, false, w - 34f - rowRightInset);
                 } else {
                     textFit(optionFont, options.get(option), x + 28f,
@@ -15312,7 +15319,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void bidirectionalChoice(float x, float y, float w, String label,
             String value, Runnable previous, Runnable next, boolean enabled) {
         float h = 72f;
-        textFit(smallFont, uppercase(label), x, y + 99f,
+        textFit(buttonCompactFont, uppercase(label), x, y + 99f,
                 enabled ? MUTED : DISABLED, false, Math.max(0f, w));
         Color border = enabled && hovered(x, y, w, h)
                 ? CYAN : enabled ? LINE : new Color(0x253044ff);
@@ -16654,6 +16661,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     @Override
     public void resize(int width, int height) {
         clearPressedHit();
+        clearScrollDrag();
         viewport.update(width, height, true);
         lobbyGallery.resize(viewport);
         rulesWindow.resize();
@@ -16797,7 +16805,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 && dropdown == Dropdown.NONE
                 && (!blockingModal || rootSurfaceOwnsPointer
                 || statsPicker != StatsPicker.NONE || networkBlocksOpen
-                || customBotManagerOpen || statsEvidenceOpen)
+                || customBotManagerOpen || statsEvidenceOpen || voiceNotesOpen)
                 && button == Input.Buttons.LEFT
                 && beginScrollDrag(pointer.x, pointer.y,
                         pointerIndex, button)) {
@@ -17053,6 +17061,13 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             }
             return false;
         }
+        if (voiceNotesOpen) {
+            return voiceNoteDeleteConfirmation == null && !voiceNotesPurgeConfirmation
+                    && captureListScroll(voiceNotesScroll, ScrollDrag.VOICE_NOTES, x, y, pointerIndex, button);
+        }
+        if (surface == Surface.LOBBY && lobbyEmojiPickerOpen) {
+            return captureListScroll(lobbyEmojiScroll, ScrollDrag.EMOJIS, x, y, pointerIndex, button);
+        }
         if (statsEvidenceOpen) {
             GdxFloatingGameLogLayout.Layout layout = statsEvidenceLayout();
             Rectangle track = layout.scrollbarTrack();
@@ -17196,6 +17211,23 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         return false;
     }
 
+    private boolean captureListScroll(GdxListScroll list, ScrollDrag type, float x,
+            float y, int pointerIndex, int button) {
+        if (!list.contains(x, y)) return false;
+        Rectangle track = list.track();
+        return captureScrollDrag(type, pointerIndex, button, y, track.y,
+                track.height, list.thumbHeight(), list.first() / (float) list.maximum(), true);
+    }
+
+    private GdxListScroll draggedList() {
+        return switch (scrollDrag) {
+            case VOICE_NOTES -> voiceNotesOpen && voiceNoteDeleteConfirmation == null
+                    && !voiceNotesPurgeConfirmation ? voiceNotesScroll : null;
+            case EMOJIS -> surface == Surface.LOBBY && lobbyEmojiPickerOpen ? lobbyEmojiScroll : null;
+            default -> null;
+        };
+    }
+
     private boolean captureScrollDrag(ScrollDrag type, int pointerIndex,
             int button, float coordinate, float trackStart, float trackLength,
             float thumbLength, float currentRatio, boolean inverted) {
@@ -17209,6 +17241,15 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void updateScrollDrag(float x, float y) {
+        if (scrollDrag == ScrollDrag.VOICE_NOTES || scrollDrag == ScrollDrag.EMOJIS) {
+            GdxListScroll list = draggedList();
+            if (list != null && list.maximum() > 0) {
+                Rectangle track = list.track();
+                list.setRatio(GdxScrollbarDrag.ratio(y, track.y, track.height,
+                        list.thumbHeight(), scrollDragGrabOffset, true));
+            }
+            return;
+        }
         float progress;
         if (scrollDrag == ScrollDrag.DROPDOWN) {
             progress = GdxScrollbarDrag.ratio(y,
@@ -17287,6 +17328,11 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void applyScrollRatio(float progress) {
+        GdxListScroll list = draggedList();
+        if (list != null) {
+            list.setRatio(progress);
+            return;
+        }
         if (scrollDrag == ScrollDrag.DROPDOWN) {
             dropdownScroll = MathUtils.clamp(Math.round(progress
                     * dropdownScrollMaximum), 0, dropdownScrollMaximum);
@@ -17612,6 +17658,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             if (surface == Surface.LOBBY
                     && (lobbyEmojiPickerOpen || lobbyGallery.isOpen())) {
                 lobbyEmojiPickerOpen = false;
+                if (scrollDrag == ScrollDrag.EMOJIS) clearScrollDrag();
                 lobbyGallery.close();
                 activateField("lobbyChat");
                 return true;
@@ -18426,6 +18473,21 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             return true;
         }
         if (lobbyGalleryInteractive() && lobbyGallery.scrolled(pointer.x, pointer.y, amountY)) return true;
+        if (voiceNotesOpen) {
+            if (voiceNoteDeleteConfirmation == null && !voiceNotesPurgeConfirmation
+                    && pointer.x >= 310f && pointer.x <= 1610f
+                    && pointer.y >= 130f && pointer.y <= 950f) {
+                voiceNotesScroll.wheel(amountY, voiceNotes.size(), VOICE_NOTES_VISIBLE);
+            }
+            return true;
+        }
+        if (surface == Surface.LOBBY && lobbyEmojiPickerOpen && !childModalOwnsInput()) {
+            if (LOBBY_EMOJI_PICKER.contains(pointer)) {
+                int totalRows = (EMOJI_COUNT + EMOJI_COLUMNS - 1) / EMOJI_COLUMNS;
+                lobbyEmojiScroll.wheel(amountY, totalRows, EMOJI_ROWS);
+            }
+            return true;
+        }
         if (statsOwnsPointer()) {
             Rectangle bounds = STATS_WEB_BOUNDS;
             if (statsBrowserInput() && bounds.contains(pointer)) {
@@ -18807,7 +18869,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private enum ScrollDrag {
         NONE, DROPDOWN, LOBBY_CHAT, SETTINGS_ROWS, SETTINGS_DEBUG, STATS_PICKER,
         STATS_EVIDENCE, STATS_RESULTS, STATS_SUMMARY_PLAYERS, STATS_CHART_HORIZONTAL,
-        STATS_CHART_VERTICAL, NETWORK_BLOCKS, CUSTOM_BOTS
+        STATS_CHART_VERTICAL, NETWORK_BLOCKS, CUSTOM_BOTS, VOICE_NOTES, EMOJIS
     }
 
     private enum StatsEvidenceWindowDrag {

@@ -1954,34 +1954,25 @@ final class GdxTableViewStateTest {
     }
 
     @Test
-    void finalSummaryPointerTargetsOnlyEnabledButtonsAndAvailablePages() {
+    void finalSummaryPointerTargetsOnlyEnabledButtonsAndScrollableBalanceRail() {
         float width = 1920f;
         float height = 1080f;
-        CoronaPokerGdxTable.FinalSummaryHeaderLayout layout
-                = CoronaPokerGdxTable.finalSummaryHeaderLayout(width, height);
+        var layout = CoronaPokerGdxTable.finalSummaryHeaderLayout(width, height);
         Rectangle first = layout.navButton(0);
         Rectangle stats = layout.navButton(2);
 
         assertEquals(0, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, first.x + first.width / 2f,
-                first.y + first.height / 2f, 0, 12));
+                width, height, first.x + first.width / 2f, first.y + first.height / 2f, 10));
         assertEquals(2, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, stats.x + stats.width / 2f,
-                stats.y + stats.height / 2f, 0, 12));
-        assertEquals(-1, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, 41f, 158f, 0, 12));
-        assertEquals(7, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, width - 41f, 158f, 0, 12));
+                width, height, stats.x + stats.width / 2f, stats.y + stats.height / 2f, 10));
         assertEquals(6, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, 41f, 158f, 3, 12));
+                width, height, width / 2f, 14f, 10));
         assertEquals(-1, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, width - 41f, 158f, 3, 12));
-        assertEquals(6, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, 41f, 186f, 3, 12));
+                width, height, width / 2f, 14f, 9));
         assertEquals(-1, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, 41f, 188f, 3, 12));
+                width, height, width / 2f, 150f, 10));
         assertEquals(-1, CoronaPokerGdxTable.finalSummaryPointerTargetAt(
-                width, height, width - 64f, 182f, 0, 12));
+                width, height, 41f, 14f, 10));
     }
 
     @Test

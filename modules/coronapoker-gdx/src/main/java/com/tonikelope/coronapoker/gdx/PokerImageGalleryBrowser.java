@@ -616,15 +616,8 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
             switch (fields[0]) {
                 case "search-select" -> selectSearch(id);
                 case "search-delete" -> deleteSearch(id);
-                case "search-page" -> {
-                    int page = Integer.parseInt(fields[2]);
-                    if (page < 0 || page >= current.pageCount() || id != selectedSearch) {
-                        throw new IllegalArgumentException("Unknown search page");
-                    }
-                    selectSearchPage(id, current, page);
-                }
                 case "search-more" -> {
-                    beginMoreResults(id, current, Integer.parseInt(fields[2]), reply);
+                    beginMoreResults(id, current, reply);
                     return;
                 }
                 default -> throw new IllegalArgumentException("Unknown search action");
@@ -642,13 +635,6 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
         persistSearches();
     }
 
-    private void selectSearchPage(int id, Snapshot search, int page) {
-        selectionVersion++;
-        if (search.page() == page) return;
-        searches.put(id, search.withPage(page));
-        persistSearches();
-    }
-
     private void deleteSearch(int id) {
         List<Integer> remaining = orderedSearchIds();
         int previous = remaining.indexOf(id);
@@ -663,13 +649,8 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
         persistSearches();
     }
 
-    private void beginMoreResults(int id, Snapshot current, int page, CefQueryCallback reply) {
-        if (id != selectedSearch || page != current.page()) {
-            reply.success(json(searchView()));
-            return;
-        }
-        if (page + 1 < current.pageCount()) {
-            selectSearchPage(id, current, page + 1);
+    private void beginMoreResults(int id, Snapshot current, CefQueryCallback reply) {
+        if (id != selectedSearch) {
             reply.success(json(searchView()));
             return;
         }
@@ -817,11 +798,10 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
     }
 
     private Response response(int id, Snapshot snapshot) {
-        List<String> local = gallery.urls();
-        var cards = snapshot.pageImages().stream()
+        Set<String> local = new HashSet<>(gallery.urls());
+        var cards = snapshot.images().stream()
                 .map(image -> new Card(image.thumbnail(), isSaved(image, local), image.animated())).toList();
-        return new Response(id, snapshot.term(), snapshot.page(), snapshot.pageCount(),
-                snapshot.firstIndex(), cards, snapshot.nextOffset() >= 0);
+        return new Response(id, snapshot.term(), cards, snapshot.nextOffset() >= 0);
     }
 
     private void persistSearches() {
@@ -835,16 +815,13 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
         List<GoogleImageResults.Image> images;
         try {
             Snapshot snapshot = searches.get(Integer.parseInt(fields[1]));
-            int page = Integer.parseInt(fields[2]);
-            if (snapshot == null || page < 0 || page >= snapshot.pageCount()) {
-                throw new IllegalArgumentException("Unknown search page");
-            }
-            images = snapshot.withPage(page).pageImages();
+            if (snapshot == null) throw new IllegalArgumentException("Unknown search");
+            images = snapshot.images();
         } catch (IllegalArgumentException | IndexOutOfBoundsException invalid) {
             reply.failure(409, "Search has changed");
             return;
         }
-        List<String> local = gallery.urls();
+        Set<String> local = new HashSet<>(gallery.urls());
         boolean[] saved = new boolean[images.size()];
         for (int index = 0; index < saved.length; index++) {
             saved[index] = isSaved(images.get(index), local);
@@ -852,7 +829,7 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
         reply.success(json(saved));
     }
 
-    private static boolean isSaved(GoogleImageResults.Image image, List<String> urls) {
+    private static boolean isSaved(GoogleImageResults.Image image, java.util.Collection<String> urls) {
         return urls.contains(image.original()) || urls.contains(image.thumbnail());
     }
 
@@ -936,8 +913,7 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
     private record Search(int id, String term, int offset, boolean append, int selectionVersion,
             CefQueryCallback reply, long deadline, AtomicLong retryAt) { }
     private record Card(String thumbnail, boolean saved, boolean animated) { }
-    private record Response(int batch, String term, int page, int pageCount, int firstIndex,
-            List<Card> images, boolean hasMore) { }
+    private record Response(int batch, String term, List<Card> images, boolean hasMore) { }
     private record SearchTab(int batch, String term) { }
     private record SearchView(int version, List<SearchTab> tabs, Response result, long retryAfter) { }
     private record Gallery(int revision, List<String> urls, boolean autoReceive) { }

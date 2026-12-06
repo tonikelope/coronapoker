@@ -7,7 +7,7 @@ const classicModes = new Map([
   ['RESPONSE','classicResponse'], ['BEST_HANDS','classicBest'],
   ['PREFLOP','classicPreflop'], ['FLOP','classicFlop'], ['TURN','classicTurn'], ['RIVER','classicRiver']
 ]);
-const pageSize = 14;
+const virtualTableOverscan = 5;
 const rank = [...'AKQJT98765432'];
 const paint = {mint:'#71e7a8', gain:'#3f9a75', loss:'#f08596', muted:'#bdcbdd',
   axis:'#395673', grid:'#29415b', cyan:'#36d9ff', amber:'#ffe07a', violet:'#b7a3ff'};
@@ -39,12 +39,12 @@ const decimal = new Intl.NumberFormat(locale).formatToParts(1.5)
   .find(part => part.type === 'decimal').value;
 const trailingZero = new RegExp('[' + decimal + ']([0-9]*?)0\\b', 'g');
 let number, amount, integer, date, shortDate;
-let activeTab = 'overview', view, page = 0, requestNumber = 0, ready = false;
+let activeTab = 'overview', view, requestNumber = 0, ready = false;
 let hasPlayers = false, scope = 0, zoom = 100;
 let excludeBots = false;
 let catalogueLoaded = false, hasGames = false, handOptions = [], selectedHand = 0;
 let handView, tabBeforeHand = 'overview';
-let appliedRange = ['', ''], classic, classicKey = '', classicRequest = 0, classicPage = 0;
+let appliedRange = ['', ''], classic, classicKey = '', classicRequest = 0;
 const reducedMotion = query.get('motion') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 function translate() {
@@ -425,22 +425,100 @@ function emptyRow(columns, message) {
   return tr;
 }
 
+function virtualTable(prefix, bodyId = prefix + '-rows') {
+  const scroller = $(prefix + '-scroll');
+  const table = $(prefix + '-table');
+  const head = $(prefix + '-head');
+  const body = $(bodyId);
+  let count = 0, columns = 0, buildRow;
+  let previous, frame = 0;
+
+  function spacer(height) {
+    const tr = create('tr', null, 'virtual-spacer');
+    tr.setAttribute('aria-hidden', 'true');
+    const cell = tr.insertCell();
+    cell.colSpan = columns;
+    cell.style.height = height + 'px';
+    return tr;
+  }
+
+  function renderRows() {
+    if (!scroller.getClientRects().length) return;
+    if (!count) {
+      body.replaceChildren(...(columns ? [emptyRow(columns, t('noChart'))] : []));
+      return;
+    }
+    const rowHeight = Math.round(2 * parseFloat(getComputedStyle(document.documentElement).fontSize));
+    const visibleHeight = Math.max(0, scroller.clientHeight - head.offsetHeight);
+    const resized = previous && previous.rowHeight !== rowHeight;
+    const top = Math.min(scroller.scrollTop * (resized ? rowHeight / previous.rowHeight : 1),
+      Math.max(0, count * rowHeight - visibleHeight));
+    const start = Math.max(0, Math.floor(top / rowHeight) - virtualTableOverscan);
+    const end = Math.min(count, Math.ceil((top + visibleHeight) / rowHeight) + virtualTableOverscan);
+    if (!resized && previous?.start === start && previous.end === end) return;
+    previous = {rowHeight, start, end};
+    body.style.setProperty('--virtual-row-height', rowHeight + 'px');
+
+    const rows = [];
+    if (start > 0) rows.push(spacer(start * rowHeight));
+    for (let index = start; index < end; index++) {
+      const tr = buildRow(index);
+      tr.classList.add('virtual-row');
+      if (index % 2) tr.classList.add('virtual-row-alt');
+      tr.setAttribute('aria-rowindex', String(index + 2));
+      rows.push(tr);
+    }
+    if (end < count) rows.push(spacer((count - end) * rowHeight));
+    body.replaceChildren(...rows);
+    if (resized) scroller.scrollTop = top;
+  }
+
+  function scheduleRows() {
+    if (frame || !count) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      renderRows();
+    });
+  }
+  scroller.addEventListener('scroll', scheduleRows, {passive:true});
+  scroller.addEventListener('keydown', event => {
+    if (event.key !== 'Home' && event.key !== 'End') return;
+    event.preventDefault();
+    scroller.scrollTop = event.key === 'Home' ? 0 : scroller.scrollHeight;
+  });
+  new ResizeObserver(scheduleRows).observe(scroller);
+
+  return {
+    show(length, columnCount, makeRow, resetScroll = false) {
+      if (resetScroll) scroller.scrollTop = 0;
+      count = length;
+      columns = columnCount;
+      buildRow = makeRow;
+      previous = undefined;
+      table.setAttribute('aria-rowcount', String(Math.max(1, count) + 1));
+      renderRows();
+    }
+  };
+}
+
+const sessionTable = virtualTable('sessions', 'session-rows');
+const classicTable = virtualTable('classic');
+let displayedSessions, displayedClassic, displayedClassicMode;
+
 function showSessions() {
-  const sessions = view?.sessions ?? [];
-  const last = Math.max(0, Math.ceil(sessions.length / pageSize) - 1);
-  const upper = sessions.length - page * pageSize;
-  const rows = sessions.slice(Math.max(0, upper - pageSize), upper).reverse().map(session => {
+  const sessions = view?.sessions;
+  const count = sessions?.length ?? 0;
+  $('session-count').textContent = integer.format(count) + ' ' + t('sessions').toLowerCase();
+  sessionTable.show(count, 6, index => {
+    // The statistics payload is chronological. Display the newest session first.
+    const session = sessions[count - 1 - index];
     const tr = row([[date.format(session.startedAt)], [session.closed ? t('closed') : t('live')],
       [integer.format(session.hands)], [duration(session.seconds)], [signed(session.net, money), tone(session.net)],
       [signed(session.running, money), tone(session.running)]]);
     tr.children[1].append(create('span', session.imported ? t('imported') : t('local'), 'session-status'));
     return tr;
-  });
-  $('session-rows').replaceChildren(...(rows.length ? rows : [emptyRow(6, t('noChart'))]));
-  $('session-count').textContent = integer.format(sessions.length) + ' ' + t('sessions').toLowerCase();
-  $('page-label').textContent = sessions.length ? t('page') + ' ' + (page + 1) + ' / ' + (last + 1) : '';
-  $('prev').disabled = page === 0;
-  $('next').disabled = page === last;
+  }, displayedSessions !== sessions);
+  displayedSessions = sessions;
 }
 
 function heatColor(value, magnitude) {
@@ -738,29 +816,26 @@ function showClassic() {
     $('classic-note').textContent = '';
     $('classic-count').textContent = '';
     headings('classic-head', []);
-    $('classic-rows').replaceChildren();
-    $('classic-page').textContent = '';
-    $('classic-prev').disabled = $('classic-next').disabled = true;
+    classicTable.show(0, 0, null, true);
+    displayedClassic = undefined;
     draw('classic-chart', {}, classicKey ? t('loading') : t('noChart'));
     return;
   }
   const display = classicPresentation(classic, mode);
   const player = $('player').selectedOptions[0]?.textContent;
   const entries = display.entries;
-  const last = Math.max(0, Math.ceil(entries.length / pageSize) - 1);
-  const rows = entries.slice(classicPage * pageSize, (classicPage + 1) * pageSize).map(entry => {
-    const tr = row(display.cells(entry), entry.player === player);
-    if (mode === 'BEST_HANDS') renderCards(tr.children[1], entry.holeCards);
-    return tr;
-  });
   $('classic-chart-title').textContent = display.title;
   $('classic-note').textContent = display.note;
   $('classic-count').textContent = integer.format(entries.length) + ' ' + t('items');
   headings('classic-head', display.columns);
-  $('classic-rows').replaceChildren(...(rows.length ? rows : [emptyRow(display.columns.length, t('noChart'))]));
-  $('classic-page').textContent = entries.length ? t('page') + ' ' + (classicPage + 1) + ' / ' + (last + 1) : '';
-  $('classic-prev').disabled = classicPage === 0;
-  $('classic-next').disabled = classicPage === last;
+  classicTable.show(entries.length, display.columns.length, index => {
+    const entry = entries[index];
+    const tr = row(display.cells(entry), entry.player === player);
+    if (mode === 'BEST_HANDS') renderCards(tr.children[1], entry.holeCards);
+    return tr;
+  }, displayedClassic !== classic || displayedClassicMode !== mode);
+  displayedClassic = classic;
+  displayedClassicMode = mode;
   draw('classic-chart', {...display.options, aria:{enabled:true, label:{description:display.title}},
     animation:!reducedMotion}, !entries.length || display.empty ? t('noChart') : '');
 }
@@ -772,7 +847,6 @@ async function refreshClassic() {
   const sequence = ++classicRequest;
   classicKey = request;
   classic = undefined;
-  classicPage = 0;
   showClassic();
   try {
     const result = JSON.parse(await send(request));
@@ -834,7 +908,8 @@ async function applyFilters() {
     const response = await send(['view', scope, $('player').value, from, through].join('\t'));
     if (sequence !== requestNumber) return;
     view = JSON.parse(response);
-    page = 0;
+    displayedSessions = undefined;
+    sessionTable.show(0, 6, null, true);
     render();
     if (activeTab !== 'classics') notice(view.sessionCount ? '' : t('emptyFilter'));
   } catch (failure) {
@@ -892,8 +967,9 @@ async function loadScope(gameId, handId, hideBots = excludeBots) {
     const data = JSON.parse(await send(['select', gameId, handId, hideBots ? 1 : 0].join('\t')));
     if (sequence !== requestNumber) return;
     view = undefined;
+    displayedSessions = undefined;
+    sessionTable.show(0, 6, null, true);
     handView = data.detail;
-    page = 0;
     classic = undefined;
     classicKey = '';
     const gameChanged = scope !== data.scope;
@@ -1027,12 +1103,8 @@ $('game').addEventListener('change', () => loadScope(Number($('game').value), 0)
 $('hand-select').addEventListener('change', () => loadScope(scope, Number($('hand-select').value)));
 $('previous-hand').addEventListener('click', () => navigateHand(1));
 $('next-hand').addEventListener('click', () => navigateHand(-1));
-$('prev').addEventListener('click', () => { page--; showSessions(); });
-$('next').addEventListener('click', () => { page++; showSessions(); });
 $('trend-metric').addEventListener('change', showCompare);
 $('classic-metric').addEventListener('change', refreshClassic);
-$('classic-prev').addEventListener('click', () => { classicPage--; showClassic(); });
-$('classic-next').addEventListener('click', () => { classicPage++; showClassic(); });
 for (const id of ['from','through']) $(id).addEventListener('keydown', event => {
   if (event.key === 'Enter') applyFilters();
 });

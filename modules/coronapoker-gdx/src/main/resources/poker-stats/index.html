@@ -77,9 +77,10 @@
   </section>
   <section id="sessions" role="tabpanel" aria-labelledby="tab-sessions" hidden>
     <article class="panel">
-      <div class="panel-heading"><div><span class="section-mark" data-t="performance">RENDIMIENTO</span><h2 data-t="sessionResults">Resultados por sesión</h2></div><span class="badge" id="session-count"></span></div>
-      <div class="table-scroll"><table><thead><tr id="sessions-head"></tr></thead><tbody id="session-rows"></tbody></table></div>
-      <div class="pagination"><button id="prev" class="ghost" data-t="prev">Anterior</button><span id="page-label"></span><button id="next" class="ghost" data-t="next">Siguiente</button></div>
+      <div class="panel-heading"><div><span class="section-mark" data-t="performance">RENDIMIENTO</span><h2 id="session-results-heading" data-t="sessionResults">Resultados por sesión</h2></div><span class="badge" id="session-count"></span></div>
+      <div id="sessions-scroll" class="table-scroll virtual-table-scroll" role="region" aria-labelledby="session-results-heading" tabindex="0">
+        <table id="sessions-table" class="virtual-table"><thead><tr id="sessions-head" aria-rowindex="1"></tr></thead><tbody id="session-rows"></tbody></table>
+      </div>
     </article>
   </section>
   <section id="analysis" role="tabpanel" aria-labelledby="tab-analysis" hidden>
@@ -117,10 +118,11 @@
         <p class="footnote" id="classic-note"></p>
       </article>
       <article class="panel">
-        <div class="panel-heading"><h2 data-t="classicDetail">Resultados detallados</h2><span id="classic-count" class="badge"></span></div>
+        <div class="panel-heading"><h2 id="classic-results-heading" data-t="classicDetail">Resultados detallados</h2><span id="classic-count" class="badge"></span></div>
         <p class="subtext" id="classic-audience">Todos los jugadores del periodo. El jugador seleccionado se resalta en la tabla.</p>
-        <div class="table-scroll"><table><thead><tr id="classic-head"></tr></thead><tbody id="classic-rows"></tbody></table></div>
-        <div class="pagination"><button id="classic-prev" class="ghost" data-t="prev">Anterior</button><span id="classic-page"></span><button id="classic-next" class="ghost" data-t="next">Siguiente</button></div>
+        <div id="classic-scroll" class="table-scroll virtual-table-scroll" role="region" aria-labelledby="classic-results-heading" tabindex="0">
+          <table id="classic-table" class="virtual-table"><thead><tr id="classic-head" aria-rowindex="1"></tr></thead><tbody id="classic-rows"></tbody></table>
+        </div>
       </article>
     </div>
   </section>

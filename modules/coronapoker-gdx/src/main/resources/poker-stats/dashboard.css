@@ -344,13 +344,39 @@ th:first-child, td:first-child { text-align: left; }
 tbody tr:nth-child(even) { background: #182a433b; }
 tbody tr:hover, tbody tr.selected { background: #1d3554; }
 .session-status { margin-left: .4rem; color: var(--muted); font-size: .74rem; }
-.pagination { display: flex; align-items: center; justify-content: flex-end; gap: .56rem; margin-top: .65rem; color: var(--muted); font-size: .8rem; }
-:where(#sessions) .panel { padding-block: .68rem; }
-#sessions .panel-heading { margin-bottom: .44rem; }
+#stats-view:has(#sessions:not([hidden])) { display: flex; flex-direction: column; }
+#stats-view:has(#sessions:not([hidden])) > .notice { flex: none; }
+#sessions { display: flex; flex: 1 1 0; min-height: 0; }
+#sessions .panel {
+  display: flex;
+  flex-direction: column;
+  align-self: flex-start;
+  width: 100%;
+  max-height: 100%;
+  padding-block: .68rem;
+}
+#sessions .panel-heading { flex: none; margin-bottom: .44rem; }
 #sessions .section-mark { display: block; }
 #sessions .section-mark + h2 { margin-top: .14rem; }
-#sessions :is(th, td) { padding-block: .46rem; }
-#sessions .pagination { margin-top: .48rem; }
+.virtual-table-scroll { min-height: 0; overflow-anchor: none; overscroll-behavior: contain; border-radius: .25rem; }
+.virtual-table-scroll:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.virtual-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.virtual-table thead { position: sticky; top: 0; z-index: 1; background: #15243a; }
+.virtual-table th { padding-block: .46rem; }
+#sessions-table { min-width: 39rem; }
+#classic-scroll { max-height: min(55vh, 30rem); }
+#classic-table { min-width: 24rem; }
+#sessions-table th:first-child { width: 17%; }
+#sessions-table th:nth-child(2) { width: 23%; }
+#sessions-table th:nth-child(3) { width: 12%; }
+#sessions-table th:nth-child(4) { width: 15%; }
+#sessions-table th:nth-child(5) { width: 16%; }
+.virtual-table :is(th, td) { overflow: hidden; text-overflow: ellipsis; }
+.virtual-table .virtual-row { background: transparent; }
+.virtual-table .virtual-row-alt { background: #182a433b; }
+.virtual-table .virtual-row:hover, .virtual-table .virtual-row.selected { background: #1d3554; }
+.virtual-table .virtual-row td { height: var(--virtual-row-height, 2rem); padding-block: 0; }
+.virtual-table .virtual-spacer td { padding: 0; border: 0; }
 #compare > .panel + .panel { margin: var(--gap) 0 0; }
 .classic-select select { max-width: min(19rem, 56vw); }
 .poker-card { display: inline-block; min-width: 1.65rem; margin-left: .15rem; padding: .09rem .14rem; border: 1px solid #bacbe1; border-radius: .25rem; background: #e2eaf5; color: #101c2b; text-align: center; }

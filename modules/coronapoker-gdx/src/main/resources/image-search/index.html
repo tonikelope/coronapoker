@@ -50,11 +50,6 @@
       </div>
       <div id="local-results" class="grid" hidden></div>
     </main>
-    <footer id="pages" hidden>
-      <button id="previous" type="button"></button>
-      <span id="page" role="status"></span>
-      <button id="next" type="button"></button>
-    </footer>
   </section>
   <section id="search-view">
     <div id="search-cache-confirm" class="notice" hidden>
@@ -84,13 +79,12 @@
         <strong id="status-title"></strong>
         <span id="status-detail"></span>
       </div>
-      <div id="results" hidden></div>
+      <div id="results" class="grid" hidden></div>
+      <div id="search-more-status" class="search-status" hidden>
+        <span id="search-more-message" role="status"></span>
+        <button id="search-more-retry" type="button" hidden></button>
+      </div>
     </main>
-    <footer id="search-pages" hidden>
-      <button id="search-previous" type="button"></button>
-      <span id="search-page" role="status"></span>
-      <button id="search-next" type="button"></button>
-    </footer>
   </section>
 </body>
 </html>

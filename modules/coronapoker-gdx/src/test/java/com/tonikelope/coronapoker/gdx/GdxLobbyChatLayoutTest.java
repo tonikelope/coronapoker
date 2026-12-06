@@ -13,7 +13,7 @@ final class GdxLobbyChatLayoutTest {
 
     @Test
     void lobbyEmojiPickerPreservesBreathingRoomAroundNativeArtwork() {
-        assertEquals(72, GdxFrontendScreen.EMOJI_PAGE_SIZE);
+        assertEquals(72, GdxFrontendScreen.EMOJI_VISIBLE_COUNT);
         assertEquals(40f, GdxFrontendScreen.LOBBY_EMOJI_PICKER_CELL_SIZE);
         assertEquals(38f, GdxFrontendScreen.LOBBY_EMOJI_PICKER_IMAGE_SIZE);
         assertTrue(GdxFrontendScreen.LOBBY_EMOJI_PICKER_IMAGE_SIZE

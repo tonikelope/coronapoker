@@ -85,7 +85,7 @@ final class GdxFlyingChipBatch implements Disposable {
         shader.setUniformf("u_eye", eye);
         shader.setUniformf("u_opacity", opacity);
         shader.setUniformi("u_texture", 0);
-        shader.setUniformi("u_material", 8);
+        if (shader.hasUniform("u_material")) shader.setUniformi("u_material", 8);
         mesh.bind(shader);
         try {
             for (int color = 0; color < colors.length; color++) {
@@ -106,7 +106,7 @@ final class GdxFlyingChipBatch implements Disposable {
     }
 
     void prepare(String fragment) {
-        shader = new ShaderProgram(VERTEX, fragment);
+        shader = GdxTableShaders.create(VERTEX, fragment);
         if (!shader.isCompiled()) throw new IllegalStateException(shader.getLog());
         FloatArray template = GdxPerspectiveTable.flyingChipTemplate();
         indicesPerChip = template.size / 9;

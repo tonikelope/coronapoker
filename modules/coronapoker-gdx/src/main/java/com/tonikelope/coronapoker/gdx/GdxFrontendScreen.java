@@ -1075,8 +1075,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             }
         }
         secretFeltTexture = false;
-        Texture normal = GdxFeltMaterial.load(felt);
-        feltTileSpan = GdxFeltMaterial.tileSpan(normal);
+        Texture normal = GdxPreparedFelt.load(felt);
+        feltTileSpan = GdxPreparedFelt.tileSpan(normal);
         loadedFelt = felt;
         loadedSecretFelt = false;
         return normal;

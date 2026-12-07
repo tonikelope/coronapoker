@@ -10,10 +10,19 @@ import java.util.Arrays;
 /** Contacts for the rendered solid chips, in mesh coordinates (Y up). */
 final class GdxChipContacts {
     private static final int DISCS_PER_BLOCK = 16;
+    private static final float[] ESCAPE_X = new float[4], ESCAPE_Z = new float[4];
+
+    static {
+        for (int i = 0; i < ESCAPE_X.length; i++) {
+            float angle = i * (float) Math.PI / 4f;
+            ESCAPE_X[i] = (float) Math.cos(angle);
+            ESCAPE_Z[i] = (float) Math.sin(angle);
+        }
+    }
 
     static final class Track {
         private long frame;
-        private float remaining;
+        private float remaining, verticalExtent;
         private final Vector3 center = new Vector3(), normal = new Vector3(), offset = new Vector3();
     }
 
@@ -21,8 +30,9 @@ final class GdxChipContacts {
         final Vector3 center = new Vector3(), normal = new Vector3();
         final Vector3 previous = new Vector3(), previousNormal = new Vector3();
         boolean hasPrevious;
+        float landingWeight;
         Disc earlierOnPile;
-        float verticalExtent;
+        float verticalExtent, previousExtent;
     }
 
     private final ArrayList<Disc> discs = new ArrayList<>();
@@ -37,6 +47,7 @@ final class GdxChipContacts {
     private int[] neighbors = new int[64];
     private int neighborCount;
     private float low, high, bestDistance;
+    private float forwardX, forwardZ, forwardMin, forwardMax;
     private float radius, half, reach, reach2, skin, retention;
     private int count;
     private long frame, lastTime;
@@ -50,7 +61,8 @@ final class GdxChipContacts {
         reach2 = 4f * (radius * radius + half * half);
         reach = Math.nextUp((float) Math.sqrt(reach2));
         skin = diameter * .00002f;
-        retention = (float) Math.exp(-Math.max(0L, nanos - lastTime) / 120_000_000d);
+        long elapsed = Math.max(0L, nanos - lastTime);
+        retention = (float) Math.exp(-elapsed / 120_000_000d);
         lastTime = nanos;
         frame++;
         count = 0;
@@ -91,6 +103,12 @@ final class GdxChipContacts {
                     && intersects(now.z, previous.z, min.z, max.z, reach);
         }
 
+        boolean near(Vector3 point, float reach, boolean verticalLine) {
+            return (verticalLine || intersects(point.y, point.y, min.y, max.y, reach))
+                    && intersects(point.x, point.x, min.x, max.x, reach)
+                    && intersects(point.z, point.z, min.z, max.z, reach);
+        }
+
         private static boolean intersects(float now, float previous, float min, float max, float reach) {
             return Math.min(now, previous) - max <= reach && Math.max(now, previous) - min >= -reach;
         }
@@ -112,13 +130,20 @@ final class GdxChipContacts {
                 && track.center.y == d.center.y && track.center.dst2(d.center) < radius * radius * .04f;
         d.previous.set(track.center);
         d.previousNormal.set(d.normal);
+        d.previousExtent = half;
         track.center.set(d.center);
         track.frame = frame;
         recordBounds(d);
     }
 
     void place(GdxTableChipFlight.Pose pose, Track track, float progress, int landingPile) {
+        place(pose, track, progress, landingPile, null, null);
+    }
+
+    void place(GdxTableChipFlight.Pose pose, Track track, float progress, int landingPile,
+            GdxTableChipFlight.Contact from, GdxTableChipFlight.Contact to) {
         Disc d = next();
+        d.landingWeight = landingWeight(progress, .82f);
         d.earlierOnPile = landingPile >= 0 ? arrivals.get(landingPile) : null;
         pose.attitude(rotation);
         rotation.transform(d.normal.set(Vector3.Y)).nor();
@@ -130,10 +155,12 @@ final class GdxChipContacts {
         if (d.hasPrevious) {
             d.previous.set(track.center);
             d.previousNormal.set(track.normal);
+            d.previousExtent = track.verticalExtent;
             float ratio = remaining / Math.max(.000001f, track.remaining);
             float release = Math.min(retention, ratio * ratio * ratio);
             d.center.mulAdd(track.offset, release);
         }
+        limitForwardTravel(d, from, to);
 
         // Earlier arrivals own their contact first. A later placement is checked
         // against every already fixed solid, including any touched by a slide.
@@ -142,14 +169,14 @@ final class GdxChipContacts {
         // A sloped envelope brings the rim up continuously from the side.
         // It collapses to one chip thickness when both chips lie flat.
         if (d.earlierOnPile != null && progress > .65f) {
-            float blend = Math.min(1f, (progress - .65f) / .35f);
-            blend *= blend * (3f - 2f * blend);
+            float blend = landingWeight(progress, .65f);
             boolean displaced = d.hasPrevious && !track.offset.isZero(skin);
             // Only earlier arrivals to this pile can support the landing.
             for (Disc lower = d.earlierOnPile; lower != null; lower = lower.earlierOnPile) {
-                if (displaced || contact(d, lower, false)) {
+                if (lower.landingWeight > 0f && lower.center.y + lower.verticalExtent + d.verticalExtent > floor
+                        && (displaced || contact(d, lower, false))) {
                     float above = landingFloor(d, lower);
-                    floor = Math.max(floor, d.center.y + blend * (above - d.center.y));
+                    floor = Math.max(floor, d.center.y + blend * lower.landingWeight * (above - d.center.y));
                 }
             }
         }
@@ -165,7 +192,7 @@ final class GdxChipContacts {
                 int end = Math.min(count - 1, start + DISCS_PER_BLOCK);
                 for (int i = start; i < end; i++) {
                     if (contact(d, discs.get(i), pass == 0)) {
-                        if (!settled || pass > 0) {
+                        if (!settled || pass > 0 || !allowsPush(d.center)) {
                             findSpace(d, floor);
                             settled = true;
                             break scan;
@@ -184,12 +211,47 @@ final class GdxChipContacts {
         if (track != null) {
             track.center.set(d.center);
             track.normal.set(d.normal);
+            track.verticalExtent = d.verticalExtent;
             track.offset.set(delta);
             track.remaining = remaining;
             track.frame = frame;
         }
         if (landingPile >= 0) arrivals.put(landingPile, d);
         recordBounds(d);
+    }
+
+    private static float landingWeight(float progress, float start) {
+        float t = Math.max(0f, Math.min(1f, (progress - start) / (1f - start)));
+        return t * t * (3f - 2f * t);
+    }
+
+    private void limitForwardTravel(Disc d, GdxTableChipFlight.Contact from, GdxTableChipFlight.Contact to) {
+        forwardX = forwardZ = 0f;
+        forwardMin = Float.NEGATIVE_INFINITY;
+        forwardMax = Float.POSITIVE_INFINITY;
+        if (from == null || to == null) return;
+        float dx = to.x() - from.x(), dz = from.y() - to.y();
+        float length = (float) Math.sqrt(dx * dx + dz * dz);
+        if (length <= skin) return;
+        forwardX = dx / length;
+        forwardZ = dz / length;
+        float start = forwardX * from.x() - forwardZ * from.y();
+        forwardMax = forwardX * to.x() - forwardZ * to.y();
+        float previous = d.hasPrevious ? forward(d.previous) : start;
+        forwardMin = Math.min(previous, forwardMax);
+        float current = forward(d.center);
+        float correction = Math.max(forwardMin, Math.min(forwardMax, current)) - current;
+        d.center.x += correction * forwardX;
+        d.center.z += correction * forwardZ;
+    }
+
+    private float forward(Vector3 point) {
+        return point.x * forwardX + point.z * forwardZ;
+    }
+
+    private boolean allowsPush(Vector3 center) {
+        float projected = forward(center) + forward(push);
+        return projected >= forwardMin - skin && projected <= forwardMax + skin;
     }
 
     private float landingFloor(Disc d, Disc lower) {
@@ -216,21 +278,35 @@ final class GdxChipContacts {
         }
         // The vertical solution is always finite. A better solution cannot
         // reach a disc beyond that displacement plus the two bounding radii.
-        searchLine(d, floor, Vector3.Y, true);
-        float range = bestDistance + reach + 2f * skin;
-        neighborCount = 0;
-        for (int i = 0; i < count - 1; i++) {
-            if (preferred.dst2(discs.get(i).center) <= range * range) neighbors[neighborCount++] = i;
+        collectNeighbors(reach + skin * 4f, reach2 + skin * radius * 8f, true);
+        searchLine(d, floor, Vector3.Y);
+        // A small vertical clearance is already a useful contact response.
+        // Avoid exploring alternate lines for tiny separations in a burst.
+        boolean directed = forwardX != 0f || forwardZ != 0f;
+        float shortDetour = directed ? radius * .20f : 0f;
+        if (bestDistance <= shortDetour) {
+            d.center.set(best);
+            return;
         }
+        float range = bestDistance + reach + 2f * skin;
+        collectNeighbors(range, range * range, false);
         searchLine(d, floor, d.normal);
         searchLine(d, floor, push);
         if (d.hasPrevious) {
             searchLine(d, floor, axis.set(preferred).sub(wanted));
             searchLine(d, floor, axis.set(d.previous).sub(preferred));
         }
-        for (int i = 0; i < 4; i++) {
-            float angle = i * (float) Math.PI / 4f;
-            float x = (float) Math.cos(angle), z = (float) Math.sin(angle);
+        if (directed) {
+            searchLine(d, floor, axis.set(-forwardZ, 0f, forwardX));
+            searchLine(d, floor, axis.set(-forwardZ, .5f, forwardX));
+            searchLine(d, floor, axis.set(-forwardZ, -.5f, forwardX));
+            if (bestDistance <= radius * .60f) {
+                d.center.set(best);
+                return;
+            }
+        }
+        for (int i = 0; i < ESCAPE_X.length; i++) {
+            float x = ESCAPE_X[i], z = ESCAPE_Z[i];
             searchLine(d, floor, axis.set(x, 0f, z));
             searchLine(d, floor, axis.set(x, .5f, z));
             searchLine(d, floor, axis.set(x, -.5f, z));
@@ -238,28 +314,46 @@ final class GdxChipContacts {
         d.center.set(best);
     }
 
-    private void searchLine(Disc d, float floor, Vector3 direction) {
-        searchLine(d, floor, direction, false);
+    private void collectNeighbors(float range, float rangeSquared, boolean verticalLine) {
+        neighborCount = 0;
+        for (int start = 0; start < count - 1; start += DISCS_PER_BLOCK) {
+            if (!blocks.get(start / DISCS_PER_BLOCK).near(preferred, range, verticalLine)) continue;
+            int end = Math.min(count - 1, start + DISCS_PER_BLOCK);
+            for (int i = start; i < end; i++) {
+                Vector3 center = discs.get(i).center;
+                float x = preferred.x - center.x, z = preferred.z - center.z;
+                float y = verticalLine ? 0f : preferred.y - center.y;
+                if (x * x + y * y + z * z <= rangeSquared) neighbors[neighborCount++] = i;
+            }
+        }
     }
 
-    private void searchLine(Disc d, float floor, Vector3 direction, boolean allDiscs) {
+    private void searchLine(Disc d, float floor, Vector3 direction) {
         if (direction.len2() < .000001f) return;
         ray.set(direction).nor();
         int intervals = 0;
         float floorLimit = floor - preferred.y;
         float min = ray.y > 0f ? floorLimit / ray.y : Float.NEGATIVE_INFINITY;
         float max = ray.y < 0f ? floorLimit / ray.y : Float.POSITIVE_INFINITY;
-        int candidates = allDiscs ? count - 1 : neighborCount;
-        for (int i = 0; i < candidates; i++) {
-            Disc other = discs.get(allDiscs ? i : neighbors[i]);
+        float forwardSpeed = forward(ray);
+        if (forwardSpeed != 0f) {
+            float current = forward(preferred);
+            float a = (forwardMin - current - skin) / forwardSpeed;
+            float b = (forwardMax - current + skin) / forwardSpeed;
+            min = Math.max(min, Math.min(a, b));
+            max = Math.min(max, Math.max(a, b));
+        }
+        if (min > max) return;
+        for (int i = 0; i < neighborCount; i++) {
+            Disc other = discs.get(neighbors[i]);
             delta.set(preferred).sub(other.center);
             float along = delta.dot(ray);
             if (axis.set(delta).mulAdd(ray, -along).len2() > reach2 + skin * radius * 8f) continue;
             low = Math.max(min - skin, -along - radius * 2.1f);
             high = Math.min(max + skin, -along + radius * 2.1f);
             if (low >= high || low > bestDistance || high < -bestDistance) continue;
-            if (!clipLine(d, other, Vector3.Y) || !clipLine(d, other, d.normal)
-                    || !clipLine(d, other, other.normal) || !clipLine(d, other, axis.set(d.normal).crs(other.normal))
+            if (!clipLine(d, other, Vector3.Y) || !clipTiltLine(d, other, d.normal)
+                    || !clipTiltLine(d, other, other.normal) || !clipLine(d, other, axis.set(d.normal).crs(other.normal))
                     || !clipLine(d, other, axis.set(delta.x, 0f, delta.z)) || !clipLine(d, other, delta)) continue;
             // Sorting starts and ends independently still gives the union. A
             // gap opens whenever the number of entered intervals returns to zero.
@@ -291,12 +385,17 @@ final class GdxChipContacts {
         float inv = 1f / (float) Math.sqrt(len2);
         float x = direction.x * inv, y = direction.y * inv, z = direction.z * inv;
         float center = delta.dot(x, y, z), speed = ray.dot(x, y, z);
-        float extent = support(a.normal, x, y, z) + support(b.normal, x, y, z) + skin;
+        float extent = (direction == Vector3.Y ? a.verticalExtent + b.verticalExtent
+                : support(a.normal, x, y, z) + support(b.normal, x, y, z)) + skin;
         if (Math.abs(speed) < .0000001f) return Math.abs(center) < extent;
         float t1 = (-extent - center) / speed, t2 = (extent - center) / speed;
         low = Math.max(low, Math.min(t1, t2));
         high = Math.min(high, Math.max(t1, t2));
         return low < high;
+    }
+
+    private boolean clipTiltLine(Disc a, Disc b, Vector3 normal) {
+        return isVertical(normal) || clipLine(a, b, normal);
     }
 
     private boolean contact(Disc a, Disc b, boolean sweep) {
@@ -327,10 +426,10 @@ final class GdxChipContacts {
         exit = 1f;
         overlap = true;
         depth = Float.POSITIVE_INFINITY;
-        if (!slab(Vector3.Y, a, b) || !slab(a.normal, a, b) || !slab(b.normal, a, b)
+        if (!slab(Vector3.Y, a, b) || !tiltedSlab(a.normal, a, b) || !tiltedSlab(b.normal, a, b)
                 || !slab(axis.set(a.normal).crs(b.normal), a, b)
                 || !slab(axis.set(delta.x, 0f, delta.z), a, b) || !slab(delta, a, b)) return false;
-        if (tracking && (!slab(a.previousNormal, a, b) || !slab(b.previousNormal, a, b)
+        if (tracking && (!tiltedSlab(a.previousNormal, a, b) || !tiltedSlab(b.previousNormal, a, b)
                 || !slab(oldDelta, a, b))) return false;
         if (!overlap) {
             // Both endpoints can be clear after a dropped frame. Slide along the
@@ -345,6 +444,14 @@ final class GdxChipContacts {
         return (now > reach && previous > reach) || (now < -reach && previous < -reach);
     }
 
+    private static boolean isVertical(Vector3 normal) {
+        return normal.x == 0f && normal.z == 0f;
+    }
+
+    private boolean tiltedSlab(Vector3 normal, Disc a, Disc b) {
+        return isVertical(normal) || slab(normal, a, b);
+    }
+
     /** Clip relative motion against the support slabs of the two oriented cylinders. */
     private boolean slab(Vector3 direction, Disc a, Disc b) {
         float len2 = direction.len2();
@@ -352,7 +459,8 @@ final class GdxChipContacts {
         float inv = 1f / (float) Math.sqrt(len2);
         float x = direction.x * inv, y = direction.y * inv, z = direction.z * inv;
         float end = delta.dot(x, y, z);
-        float limit = support(a.normal, x, y, z) + support(b.normal, x, y, z);
+        float limit = direction == Vector3.Y ? a.verticalExtent + b.verticalExtent
+                : support(a.normal, x, y, z) + support(b.normal, x, y, z);
         float gap = Math.abs(end) - limit;
         if (gap >= -skin * .1f) {
             overlap = false;
@@ -361,7 +469,8 @@ final class GdxChipContacts {
         float sign = end < 0f ? -1f : 1f;
         if (tracking) {
             float start = oldDelta.dot(x, y, z);
-            float oldLimit = support(a.previousNormal, x, y, z) + support(b.previousNormal, x, y, z);
+            float oldLimit = direction == Vector3.Y ? a.previousExtent + b.previousExtent
+                    : support(a.previousNormal, x, y, z) + support(b.previousNormal, x, y, z);
             for (int side = -1; side <= 1; side += 2) {
                 float g0 = side * start - oldLimit, g1 = side * end - limit;
                 if (g0 >= -skin * .1f && g1 >= -skin * .1f) return false;

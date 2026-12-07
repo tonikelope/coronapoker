@@ -3,6 +3,7 @@ package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Quaternion;
+import com.badlogic.gdx.math.Vector2;
 import java.util.List;
 
 /** Table-space toss with two exact, flat contacts and a short clearance arc. */
@@ -12,7 +13,40 @@ final class GdxTableChipFlight {
     static final float TOUCHDOWN = .90f;
 
     record Contact(float x, float y, float height, float rotation) {}
-    record Pile(float x, float y, float height) {}
+    record Pile(float x, float y, float height, int slot) {
+        Pile(float x, float y, float height) {
+            this(x, y, height, -1);
+        }
+    }
+
+    /** A chip keeps the clearance and release point it had on takeoff. */
+    static final class Arc {
+        private Contact release;
+        private float width, viewHeight, diameter, rise;
+        private float sideX, sideY;
+
+        boolean needsPreparation(float width, float viewHeight, float diameter) {
+            return release == null || this.width != width || this.viewHeight != viewHeight || this.diameter != diameter;
+        }
+
+        void prepare(Contact from, Contact to, float width, float viewHeight, float diameter,
+                List<Pile> piles, int landingSlot, long seed, float lane, float riseOffset) {
+            this.width = width;
+            this.viewHeight = viewHeight;
+            this.diameter = diameter;
+            release = from;
+            float dx = to.x() - from.x(), dy = to.y() - from.y();
+            float length = Math.max(1f, (float) Math.hypot(dx, dy));
+            float spread = lane * diameter * .98f / length;
+            sideX = -dy * spread;
+            sideY = dx * spread;
+            rise = launchRise(from, to, diameter, piles, landingSlot, seed, sideX, sideY) + diameter * riseOffset;
+        }
+
+        Contact release() {
+            return release;
+        }
+    }
 
     static final class Pose {
         float x, y, height, rotation, pitch, roll;
@@ -61,8 +95,13 @@ final class GdxTableChipFlight {
 
     static void sampleThrow(Pose out, Contact from, Contact to, float progress,
             float diameter, List<Pile> piles, float lane, long seed) {
+        sampleThrow(out, from, to, progress, diameter, piles, lane, seed, null);
+    }
+
+    static void sampleThrow(Pose out, Contact from, Contact to, float progress,
+            float diameter, List<Pile> piles, float lane, long seed, Arc arc) {
         if (progress < TOUCHDOWN) {
-            sampleParabola(out, from, to, progress / TOUCHDOWN, diameter, piles, lane, seed);
+            sampleParabola(out, from, to, progress / TOUCHDOWN, diameter, piles, lane, seed, arc);
             return;
         }
         setFlatPose(out, to);
@@ -73,6 +112,11 @@ final class GdxTableChipFlight {
     /** A throw with a ballistic centre of mass and an end-over-end flip. */
     static void sampleParabola(Pose out, Contact from, Contact to, float progress,
             float diameter, List<Pile> piles, float lane, long seed) {
+        sampleParabola(out, from, to, progress, diameter, piles, lane, seed, null);
+    }
+
+    static void sampleParabola(Pose out, Contact from, Contact to, float progress,
+            float diameter, List<Pile> piles, float lane, long seed, Arc arc) {
         float t = MathUtils.clamp(progress, 0f, 1f);
         if (t == 0f || t == 1f) {
             setFlatPose(out, t == 0f ? from : to);
@@ -83,15 +127,12 @@ final class GdxTableChipFlight {
         // Brake along the final tangent before transferring the chip to the
         // stationary pile. End with the same centre and zero lateral speed.
         float fraction = throwTravel(t);
-        out.x = MathUtils.lerp(from.x(), to.x(), fraction);
-        out.y = MathUtils.lerp(from.y(), to.y(), fraction);
+        float side = arc == null ? 0f : laneEnvelope(t);
+        out.x = MathUtils.lerp(from.x(), to.x(), fraction) + (arc == null ? 0f : arc.sideX * side);
+        out.y = MathUtils.lerp(from.y(), to.y(), fraction) + (arc == null ? 0f : arc.sideY * side);
 
-        float tumbleBias = .35f * (variation(seed, 32) - .5f);
-        float rise = diameter * (.83f + .42f * variation(seed, 16))
-                + Math.min(length, diameter * 8f) * .078f;
-        rise = Math.max(rise, clearanceRise(from, to, diameter, piles, tumbleBias));
-        // Solve the release velocity and flight time under gravity to reach the target height.
-        out.height = ballisticHeight(from.height(), to.height(), t, rise, diameter);
+        float rise = arc == null ? launchRise(from, to, diameter, piles, -1, seed, 0f, 0f) : arc.rise;
+        out.height = ballisticHeight(from.height(), to.height(), t, rise);
 
         out.tumbling = true;
         // Vary how diagonally the chip flips while keeping the axis horizontal.
@@ -99,7 +140,7 @@ final class GdxTableChipFlight {
         float cos = MathUtils.cos(cant), sin = MathUtils.sin(cant);
         out.axisX = (dy * cos + dx * sin) / length;
         out.axisZ = (dx * cos - dy * sin) / length;
-        float angle = tumble(t, tumbleBias);
+        float angle = tumble(t, tumbleBias(seed));
         out.tumbleAngle = (seed & 1L) == 0L ? -angle : angle;
         float facingDelta = MathUtils.atan2(MathUtils.sin(to.rotation() - from.rotation()),
                 MathUtils.cos(to.rotation() - from.rotation()));
@@ -107,35 +148,67 @@ final class GdxTableChipFlight {
         out.rotation = from.rotation() + facingDelta * t + yaw;
     }
 
-    static float ballisticHeight(float from, float to, float progress, float rise, float diameter) {
+    static float ballisticHeight(float from, float to, float progress, float rise) {
         if (progress <= 0f) return from;
         if (progress >= 1f) return to;
-        float gravity = GdxTableChipRack.gravity(diameter);
-        float flightTime = (float) Math.sqrt(8f * rise / gravity);
-        float time = progress * flightTime;
-        float releaseSpeed = (to - from) / flightTime + .5f * gravity * flightTime;
-        return from + time * (releaseSpeed - .5f * gravity * time);
+        return MathUtils.lerp(from, to, progress) + rise * arch(progress);
+    }
+
+    /** Keeps a screen-space Bézier moving toward its receiver while retaining its side arc. */
+    static void screenControl(Vector2 out, float fromX, float fromY, float toX, float toY,
+            float controlX, float controlY) {
+        float dx = toX - fromX, dy = toY - fromY;
+        float squared = dx * dx + dy * dy;
+        if (squared <= 1f) {
+            out.set((fromX + toX) * .5f, (fromY + toY) * .5f);
+            return;
+        }
+        float x = controlX - fromX, y = controlY - fromY;
+        float forward = MathUtils.clamp((x * dx + y * dy) / squared, .16f, .84f);
+        float sideways = MathUtils.clamp((dx * y - dy * x) / squared, -.72f, .72f);
+        out.set(fromX + dx * forward - dy * sideways, fromY + dy * forward + dx * sideways);
+    }
+
+    private static float launchRise(Contact from, Contact to, float diameter,
+            List<Pile> piles, int landingSlot, long seed, float sideX, float sideY) {
+        float length = Math.max(1f, (float) Math.hypot(to.x() - from.x(), to.y() - from.y()));
+        float rise = diameter * (.83f + .42f * variation(seed, 16))
+                + Math.min(length, diameter * 8f) * .078f;
+        return Math.max(rise, clearanceRise(from, to, diameter, piles, landingSlot, tumbleBias(seed), sideX, sideY));
+    }
+
+    private static float tumbleBias(long seed) {
+        return .35f * (variation(seed, 32) - .5f);
     }
 
     private static float clearanceRise(Contact from, Contact to, float diameter,
-            List<Pile> piles, float tumbleBias) {
+            List<Pile> piles, int landingSlot, float tumbleBias, float sideX, float sideY) {
         // The swept disc has to clear the piles it actually crosses. Compute
         // one launch height for the entire parabola, instead of lifting the
         // chip in the middle of the flight when it reaches an obstacle.
         float collisionRadius = diameter * 1.045f;
+        float minX = Math.min(from.x(), to.x()) + Math.min(sideX, 0f) - collisionRadius;
+        float maxX = Math.max(from.x(), to.x()) + Math.max(sideX, 0f) + collisionRadius;
+        float minY = Math.min(from.y(), to.y()) + Math.min(sideY, 0f) - collisionRadius;
+        float maxY = Math.max(from.y(), to.y()) + Math.max(sideY, 0f) + collisionRadius;
+        float radiusSquared = collisionRadius * collisionRadius;
         float halfThickness = GdxTableChipRack.thickness(diameter) * .5f;
         float needed = 0f;
         for (Pile pile : piles) {
-            if (MathUtils.isEqual(pile.height(), 0f)
+            // Every sampled point lies inside the rectangular bounds of the path.
+            if (landingSlot >= 0 && landingSlot == pile.slot()
+                    || pile.x() < minX || pile.x() > maxX || pile.y() < minY || pile.y() > maxY
+                    || MathUtils.isEqual(pile.height(), 0f)
                     || nearContact(pile, from, diameter)
                     || nearContact(pile, to, diameter)) continue;
             for (int sample = 1; sample < 28; sample++) {
                 float t = sample / 28f;
                 float fraction = throwTravel(t);
-                float x = MathUtils.lerp(from.x(), to.x(), fraction);
-                float y = MathUtils.lerp(from.y(), to.y(), fraction);
+                float side = laneEnvelope(t);
+                float x = MathUtils.lerp(from.x(), to.x(), fraction) + sideX * side;
+                float y = MathUtils.lerp(from.y(), to.y(), fraction) + sideY * side;
                 float dx = x - pile.x(), dy = y - pile.y();
-                if (dx * dx + dy * dy >= collisionRadius * collisionRadius) continue;
+                if (dx * dx + dy * dy >= radiusSquared) continue;
                 float angle = tumble(t, tumbleBias);
                 float lip = diameter * .5f * Math.abs(MathUtils.sin(angle))
                         + halfThickness * (Math.abs(MathUtils.cos(angle)) - 1f);
@@ -161,9 +234,13 @@ final class GdxTableChipFlight {
     }
 
     private static float throwTravel(float t) {
-        if (t <= 1f - THROW_RAMP) return t;
-        float remaining = (1f - t) / THROW_RAMP;
-        return 1f - THROW_RAMP * remaining * remaining * (2f - remaining);
+        float cruise = 1f / (1f - .5f * THROW_RAMP);
+        if (t <= 1f - THROW_RAMP) return t * cruise;
+        return 1f - rampDistance(1f - t, THROW_RAMP) * cruise;
+    }
+
+    private static float laneEnvelope(float t) {
+        return smooth(Math.min(1f, t / .22f)) * smooth(Math.min(1f, (1f - t) / .30f));
     }
 
     static void sample(Pose out, Contact from, Contact to, float progress,

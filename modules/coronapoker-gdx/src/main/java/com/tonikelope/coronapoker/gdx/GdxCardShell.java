@@ -81,8 +81,8 @@ final class GdxCardShell implements Disposable {
     private GdxCardContour indexedContour;
     private int capacity;
     private FrameBuffer layer;
-    private SpriteBatch composite;
-    private ShaderProgram cardCompositeShader;
+    private final CompositeBatches composites;
+    private final boolean ownsComposites;
     private int multisampleTarget;
     private int multisampleColour;
     private int multisampleDepth;
@@ -102,13 +102,52 @@ final class GdxCardShell implements Disposable {
     private boolean supersamplingAllowed = true;
     GdxCardPickMesh pickTarget;
 
-    GdxCardShell(int requestedSamples) {
-        this(requestedSamples, Resolve.SUPERSAMPLED);
+    GdxCardShell(int requestedSamples, Resolve resolve) {
+        this(requestedSamples, resolve, null);
     }
 
-    GdxCardShell(int requestedSamples, Resolve resolve) {
+    GdxCardShell(int requestedSamples, Resolve resolve, CompositeBatches shared) {
         this.requestedSamples = Math.max(0, requestedSamples);
         this.resolve = resolve;
+        ownsComposites = shared == null;
+        composites = ownsComposites ? new CompositeBatches() : shared;
+    }
+
+    /** Each layer submits one quad at a time on the same render thread. */
+    static final class CompositeBatches implements Disposable {
+        private SpriteBatch regular;
+        private SpriteBatch cards;
+        private ShaderProgram silhouette;
+
+        SpriteBatch batch(Resolve resolve) {
+            if (resolve == Resolve.CARD_SILHOUETTE) {
+                if (cards == null) {
+                    ShaderProgram program = new ShaderProgram(CoronaPokerGdxTable.CARD_VERTEX_SHADER, CARD_COMPOSITE_FRAGMENT);
+                    if (!program.isCompiled()) {
+                        String log = program.getLog();
+                        program.dispose();
+                        throw new IllegalStateException("Card silhouette shader: " + log);
+                    }
+                    silhouette = program;
+                    cards = premultiplied(new SpriteBatch(1, program));
+                }
+                return cards;
+            }
+            if (regular == null) regular = premultiplied(new SpriteBatch(1));
+            return regular;
+        }
+
+        private static SpriteBatch premultiplied(SpriteBatch batch) {
+            batch.setBlendFunctionSeparate(GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA,
+                    GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
+            return batch;
+        }
+
+        @Override public void dispose() {
+            if (regular != null) regular.dispose();
+            if (cards != null) cards.dispose();
+            if (silhouette != null) silhouette.dispose();
+        }
     }
 
     void prepare(int cols, int strips, float aspect) {
@@ -416,31 +455,16 @@ final class GdxCardShell implements Disposable {
     }
 
     private void composite(float worldWidth, float worldHeight, float opacity) {
-        if (composite == null) {
-            if (resolve == Resolve.CARD_SILHOUETTE) {
-                ShaderProgram shader = new ShaderProgram(CoronaPokerGdxTable.CARD_VERTEX_SHADER, CARD_COMPOSITE_FRAGMENT);
-                if (!shader.isCompiled()) {
-                    String log = shader.getLog();
-                    shader.dispose();
-                    throw new IllegalStateException("Card silhouette shader: " + log);
-                }
-                cardCompositeShader = shader;
-                composite = new SpriteBatch(1, shader);
-            } else {
-                composite = new SpriteBatch();
-            }
-            composite.setBlendFunctionSeparate(GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA,
-                    GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
-        }
+        SpriteBatch composite = composites.batch(resolve);
         composite.setProjectionMatrix(projection.setToOrtho2D(0f, 0f, worldWidth, worldHeight));
         composite.setColor(opacity, opacity, opacity, opacity);
         composite.begin();
-        if (cardCompositeShader != null) {
+        if (resolve == Resolve.CARD_SILHOUETTE) {
             float dx = (float) resolutionScale / layer.getWidth();
             float dy = (float) resolutionScale / layer.getHeight();
             int width = regionWidth > 0 ? regionWidth : nativeWidth;
             int height = regionWidth > 0 ? regionHeight : nativeHeight;
-            cardCompositeShader.setUniformf("u_pixelBounds", dx, dy,
+            composite.getShader().setUniformf("u_pixelBounds", dx, dy,
                     (width - 0.5f) * dx, (height - 0.5f) * dy);
         }
         if (regionWidth > 0) {
@@ -645,7 +669,6 @@ final class GdxCardShell implements Disposable {
         if (layer != null) layer.dispose();
         if (mesh != null) mesh.dispose();
         if (faceMesh != null) faceMesh.dispose();
-        if (composite != null) composite.dispose();
-        if (cardCompositeShader != null) cardCompositeShader.dispose();
+        if (ownsComposites) composites.dispose();
     }
 }

@@ -1,6 +1,8 @@
 package com.tonikelope.coronapoker.gdx;
 
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Files;
 import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.graphics.PixmapIO;
 import com.badlogic.gdx.utils.GdxNativesLoader;
 import java.util.Arrays;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,6 +28,15 @@ class GdxFeltMaterialTest {
         Pixmap tile = null;
         try {
             tile = GdxFeltMaterial.repeatingTile(source);
+            Pixmap packed = PixmapIO.readCIM(new Lwjgl3Files().classpath("images/cloth-repeat/" + name + ".cim"));
+            try {
+                assertEquals(tile.getWidth(), packed.getWidth());
+                assertEquals(tile.getHeight(), packed.getHeight());
+                assertEquals(tile.getFormat(), packed.getFormat());
+                assertEquals(-1, tile.getPixels().mismatch(packed.getPixels()), "Bundled tile differs from runtime preparation");
+            } finally {
+                packed.dispose();
+            }
             assertRepeatEdges(tile);
             assertEvenToneAndGrain(source, tile);
         } finally {

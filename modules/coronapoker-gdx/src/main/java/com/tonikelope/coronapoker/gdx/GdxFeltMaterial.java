@@ -7,6 +7,7 @@ import com.badlogic.gdx.graphics.Pixmap;
 import com.badlogic.gdx.graphics.Texture;
 import com.badlogic.gdx.graphics.glutils.FileTextureData;
 import com.badlogic.gdx.math.MathUtils;
+import java.nio.ByteBuffer;
 
 /** Shared physical scale and repeat preparation for menu and table cloth. */
 final class GdxFeltMaterial {
@@ -66,20 +67,20 @@ final class GdxFeltMaterial {
         Pixmap horizontal = new Pixmap(width, source.getHeight(), Pixmap.Format.RGB888);
         Pixmap tile = new Pixmap(width, height, Pixmap.Format.RGB888);
         try {
-            for (int x = 0; x < width; x++) {
-                float weight = x < mx ? smooth(x / (float)(mx - 1)) : 1f;
+            horizontal.drawPixmap(source, 0, 0, 0, 0, width, source.getHeight());
+            for (int x = 0; x < mx; x++) {
+                float weight = smooth(x / (float)(mx - 1));
                 for (int y = 0; y < source.getHeight(); y++) {
-                    int pixel = source.getPixel(x, y);
-                    horizontal.drawPixel(x, y, x < mx
-                            ? mix(source.getPixel(width + x, y), pixel, weight) : pixel);
+                    horizontal.drawPixel(x, y, mix(source.getPixel(width + x, y),
+                            source.getPixel(x, y), weight));
                 }
             }
-            for (int y = 0; y < height; y++) {
-                float weight = y < my ? smooth(y / (float)(my - 1)) : 1f;
+            tile.drawPixmap(horizontal, 0, 0, 0, 0, width, height);
+            for (int y = 0; y < my; y++) {
+                float weight = smooth(y / (float)(my - 1));
                 for (int x = 0; x < width; x++) {
-                    int pixel = horizontal.getPixel(x, y);
-                    tile.drawPixel(x, y, y < my
-                            ? mix(horizontal.getPixel(x, height + y), pixel, weight) : pixel);
+                    tile.drawPixel(x, y, mix(horizontal.getPixel(x, height + y),
+                            horizontal.getPixel(x, y), weight));
                 }
             }
             evenOutWeave(tile, mx, my);
@@ -99,6 +100,7 @@ final class GdxFeltMaterial {
      */
     private static void evenOutWeave(Pixmap tile, int overlapX, int overlapY) {
         int width = tile.getWidth(), height = tile.getHeight();
+        ByteBuffer pixels = tile.getPixels();
         int columns = Math.max(1, Math.round(width / WEAVE_SAMPLE_SPAN));
         int rows = Math.max(1, Math.round(height / WEAVE_SAMPLE_SPAN));
         ClothSample[][] samples = new ClothSample[rows][columns];
@@ -108,7 +110,7 @@ final class GdxFeltMaterial {
             int top = row * height / rows, bottom = (row + 1) * height / rows;
             for (int column = 0; column < columns; column++) {
                 int left = column * width / columns, right = (column + 1) * width / columns;
-                ClothSample sample = measure(tile, left, top, right, bottom);
+                ClothSample sample = measure(pixels, width, left, top, right, bottom);
                 samples[row][column] = sample;
                 red += sample.red();
                 green += sample.green();
@@ -137,6 +139,16 @@ final class GdxFeltMaterial {
         }
 
         ToneCorrection[] scanline = new ToneCorrection[columns];
+        int[] leftSample = new int[width];
+        int[] rightSample = new int[width];
+        float[] horizontalWeight = new float[width];
+        for (int x = 0; x < width; x++) {
+            float gridX = (x + 0.5f) * columns / width - 0.5f;
+            int column = MathUtils.floor(gridX);
+            leftSample[x] = Math.floorMod(column, columns);
+            rightSample[x] = (column + 1) % columns;
+            horizontalWeight[x] = gridX - column;
+        }
         for (int y = 0; y < height; y++) {
             float gridY = (y + 0.5f) * rows / height - 0.5f;
             int row = MathUtils.floor(gridY);
@@ -146,29 +158,33 @@ final class GdxFeltMaterial {
             for (int column = 0; column < columns; column++) {
                 scanline[column] = top[column].interpolate(bottom[column], ty);
             }
-            for (int x = 0; x < width; x++) {
-                float gridX = (x + 0.5f) * columns / width - 0.5f;
-                int column = MathUtils.floor(gridX);
-                ToneCorrection left = scanline[Math.floorMod(column, columns)];
-                ToneCorrection right = scanline[(column + 1) % columns];
-                float tx = gridX - column;
+            // RGB888 stores three consecutive bytes per pixel. The correction
+            // reads and writes the same opaque samples without per-pixel JNI.
+            int offset = y * width * 3;
+            for (int x = 0; x < width; x++, offset += 3) {
+                ToneCorrection left = scanline[leftSample[x]];
+                ToneCorrection right = scanline[rightSample[x]];
+                float tx = horizontalWeight[x];
                 float gain = MathUtils.lerp(left.gain(), right.gain(), tx);
-                int pixel = tile.getPixel(x, y);
-                int r = tone(pixel >>> 24, gain, MathUtils.lerp(left.red(), right.red(), tx));
-                int g = tone(pixel >>> 16 & 255, gain, MathUtils.lerp(left.green(), right.green(), tx));
-                int b = tone(pixel >>> 8 & 255, gain, MathUtils.lerp(left.blue(), right.blue(), tx));
-                tile.drawPixel(x, y, r << 24 | g << 16 | b << 8 | 255);
+                pixels.put(offset, (byte) tone(pixels.get(offset) & 255, gain,
+                        MathUtils.lerp(left.red(), right.red(), tx)));
+                pixels.put(offset + 1, (byte) tone(pixels.get(offset + 1) & 255, gain,
+                        MathUtils.lerp(left.green(), right.green(), tx)));
+                pixels.put(offset + 2, (byte) tone(pixels.get(offset + 2) & 255, gain,
+                        MathUtils.lerp(left.blue(), right.blue(), tx)));
             }
         }
     }
 
-    private static ClothSample measure(Pixmap tile, int left, int top, int right, int bottom) {
+    private static ClothSample measure(ByteBuffer pixels, int width, int left, int top, int right, int bottom) {
         int red = 0, green = 0, blue = 0;
         double lightSquared = 0;
         for (int y = top; y < bottom; y++) {
-            for (int x = left; x < right; x++) {
-                int pixel = tile.getPixel(x, y);
-                int r = pixel >>> 24, g = pixel >>> 16 & 255, b = pixel >>> 8 & 255;
+            int offset = (y * width + left) * 3;
+            for (int x = left; x < right; x++, offset += 3) {
+                int r = pixels.get(offset) & 255;
+                int g = pixels.get(offset + 1) & 255;
+                int b = pixels.get(offset + 2) & 255;
                 red += r;
                 green += g;
                 blue += b;

@@ -286,8 +286,10 @@ class GdxPerspectivePotGeometryTest {
             assertEquals(0f, pose.tumbleAngle);
 
             GdxTableChipFlight.sampleParabola(pose, from, to, .25f, DIAMETER, obstacles, 0f, seed);
-            assertEquals(from.x() + (to.x() - from.x()) * .25f, pose.x);
-            assertEquals(from.y() + (to.y() - from.y()) * .25f, pose.y);
+            float travelled = (pose.x - from.x()) / (to.x() - from.x());
+            // Cruising slightly faster leaves room to brake smoothly at the end.
+            assertTrue(travelled > .25f && travelled < .33f);
+            assertEquals(travelled, (pose.y - from.y()) / (to.y() - from.y()), .00001f);
             float quarterLift = pose.height - (.75f * from.height() + .25f * to.height());
             assertTrue(Math.abs(pose.tumbleAngle) > .8f);
             GdxTableChipFlight.sampleParabola(pose, from, to, .5f, DIAMETER, obstacles, 0f, seed);

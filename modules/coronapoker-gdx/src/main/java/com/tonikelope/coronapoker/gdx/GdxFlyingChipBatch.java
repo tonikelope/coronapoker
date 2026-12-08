@@ -19,7 +19,7 @@ import java.util.Arrays;
 final class GdxFlyingChipBatch implements Disposable {
     // Three vec4s per chip plus the projection fit the GL2 minimum vertex uniform budget.
     private static final int BATCH = 24;
-    private static final String VERTEX = "#define CHIPS " + BATCH + "\n" + """
+    static final String VERTEX = "#define CHIPS " + BATCH + "\n" + """
             attribute vec3 a_position;
             attribute vec2 a_texCoord0;
             attribute float a_slot;
@@ -85,7 +85,7 @@ final class GdxFlyingChipBatch implements Disposable {
         shader.setUniformf("u_eye", eye);
         shader.setUniformf("u_opacity", opacity);
         shader.setUniformi("u_texture", 0);
-        if (shader.hasUniform("u_material")) shader.setUniformi("u_material", 8);
+        shader.setUniformi("u_material", 8);
         mesh.bind(shader);
         try {
             for (int color = 0; color < colors.length; color++) {
@@ -106,7 +106,7 @@ final class GdxFlyingChipBatch implements Disposable {
     }
 
     void prepare(String fragment) {
-        shader = GdxTableShaders.create(VERTEX, fragment);
+        shader = new ShaderProgram(VERTEX, fragment);
         if (!shader.isCompiled()) throw new IllegalStateException(shader.getLog());
         FloatArray template = GdxPerspectiveTable.flyingChipTemplate();
         indicesPerChip = template.size / 9;

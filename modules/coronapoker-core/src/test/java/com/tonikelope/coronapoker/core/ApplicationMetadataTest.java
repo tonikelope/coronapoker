@@ -8,6 +8,6 @@ final class ApplicationMetadataTest {
 
     @Test
     void modularProductUsesItsPackagedRuntimeVersion() {
-        assertEquals("28.20", ApplicationMetadata.VERSION);
+        assertEquals("28.21", ApplicationMetadata.VERSION);
     }
 }

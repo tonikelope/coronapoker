@@ -37,6 +37,7 @@ final class GdxPerspectiveTable implements Disposable {
     private static final float CARD_REST_HEIGHT = 0.72f;
     static final float EDGE_MARGIN_SCALE = 1.065f;
     private static final int RAIL_STEPS = 36;
+    static final int STANDING_CHIP_MATERIAL = 8;
     private static final int CARD_STRIPS = 48;
     private static final int REVEAL_COLUMNS = 28;
     private static final int REVEAL_ROWS = 16;
@@ -554,94 +555,40 @@ final class GdxPerspectiveTable implements Disposable {
         }
     }
 
-    private boolean flyingShaderReady;
-    private ShaderProgram contactShader;
-    private ShaderProgram fullShader, backdropShader, rackShader;
-    private boolean separateMaterials;
+    private GdxTableShaderPreparation shaderPreparation;
 
-    private ShaderProgram sceneShader(int material) {
-        if (!separateMaterials || material > 1 && material != 6 && material != 8) return fullShader;
-        boolean backdrop = material <= 1;
-        ShaderProgram program = backdrop ? backdropShader : rackShader;
-        if (program != null) return program;
-        int main = FRAGMENT.indexOf("void main() {");
-        int leather = FRAGMENT.indexOf("if (u_material == 1) {", main);
-        int afterLeather = FRAGMENT.indexOf("if (u_material == 7) {", leather);
-        int firstChip = FRAGMENT.indexOf("if (u_material == 9) {", afterLeather);
-        int afterChips = FRAGMENT.indexOf("if (u_material == 5) {", firstChip);
-        int felt = FRAGMENT.lastIndexOf("vec4 surface = texture2D(u_texture, v_uv * u_repeat);");
-        String fragment = FRAGMENT.substring(0, main) + "void main() {\n"
-                + (backdrop ? FRAGMENT.substring(leather, afterLeather) + FRAGMENT.substring(felt)
-                        : FRAGMENT.substring(firstChip, afterChips) + "gl_FragColor = vec4(0.0);\n}\n");
-        program = GdxTableShaders.create(VERTEX, fragment);
-        if (!program.isCompiled()) throw new IllegalStateException(program.getLog());
-        if (backdrop) backdropShader = program;
-        else rackShader = program;
-        return program;
+    void beginShaderPreparation() {
+        shaderPreparation = GdxTableShaderPreparation.begin(VERTEX, GdxFlyingChipBatch.VERTEX, FRAGMENT);
     }
 
-    private void drawContactMesh(float opacity, float aspect) {
-        if (contactShader == null) {
-            int distance = FRAGMENT.indexOf("float cardDistance(");
-            int main = FRAGMENT.indexOf("void main()", distance);
-            int fragment = FRAGMENT.indexOf("float distance = cardDistance(", main);
-            int end = FRAGMENT.indexOf("return;", fragment);
-            String source = "uniform float u_aspect, u_opacity;\n"
-                    + "varying vec2 v_uv;\nvarying float v_light;\n"
-                    + "#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n"
-                    + FRAGMENT.substring(distance, main)
-                    + "void main() {\n" + FRAGMENT.substring(fragment, end) + "}\n";
-            contactShader = new ShaderProgram(VERTEX, source);
-            if (!contactShader.isCompiled()) throw new IllegalStateException(contactShader.getLog());
+    void prepareStandingChipPipeline(int samples) {
+        GdxStandingChipPipelinePreparation.begin(samples, VERTEX, FRAGMENT);
+    }
+
+    boolean shaderPreparationComplete() {
+        return shaderPreparation == null || shaderPreparation.ready();
+    }
+
+    private void releaseShaderPreparation() {
+        if (shaderPreparation != null) {
+            shaderPreparation.dispose();
+            shaderPreparation = null;
         }
-        Gdx.gl.glDisable(GL20.GL_CULL_FACE);
-        Gdx.gl.glEnable(GL20.GL_BLEND);
-        Gdx.gl.glBlendFuncSeparate(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA,
-                GL20.GL_ONE, GL20.GL_ONE_MINUS_SRC_ALPHA);
-        contactShader.bind();
-        contactShader.setUniformMatrix("u_projection", view);
-        contactShader.setUniformf("u_opacity", opacity);
-        contactShader.setUniformf("u_aspect", aspect);
-        card.render(contactShader, GL20.GL_TRIANGLES);
     }
-
 
     private void prepareShader() {
-        prepareTableShader();
-        prepareFlyingShader();
-    }
-
-    private void prepareTableShader() {
-        if (fullShader == null) {
-            separateMaterials = GdxTableShaders.optimized();
-            fullShader = GdxTableShaders.create(VERTEX, FRAGMENT);
-            if (!fullShader.isCompiled()) {
-                String log = fullShader.getLog();
-                fullShader.dispose();
-                fullShader = null;
+        if (shader != null) return;
+        try {
+            shader = new ShaderProgram(VERTEX, FRAGMENT);
+            if (!shader.isCompiled()) {
+                String log = shader.getLog();
+                shader.dispose();
+                shader = null;
                 throw new IllegalStateException(log);
             }
-            shader = fullShader;
-        }
-    }
-
-    private void prepareFlyingShader() {
-        if (!flyingShaderReady) {
-            String fragment = GdxTableShaders.optimized()
-                    ? FRAGMENT.replace("uniform int u_material;", "const int u_material = 8;") : FRAGMENT;
-            flyingChips.prepare(fragment);
-            flyingShaderReady = true;
-        }
-    }
-
-    void prepareLoadingShader(int stage) {
-        switch (stage) {
-            case 0 -> prepareTableShader();
-            case 1 -> prepareFlyingShader();
-            case 2 -> composites.batch(GdxCardShell.Resolve.CARD_SILHOUETTE);
-            case 3 -> sceneShader(0);
-            case 4 -> sceneShader(8);
-            default -> throw new IllegalArgumentException("Shader stage " + stage);
+            flyingChips.prepare(FRAGMENT);
+        } finally {
+            releaseShaderPreparation();
         }
     }
 
@@ -1132,7 +1079,7 @@ final class GdxPerspectiveTable implements Disposable {
         if (visiblePileCount == 0) return;
         cardBoundsMin.set(standingChipBounds.min);
         cardBoundsMax.set(standingChipBounds.max);
-        begin(8, faces[0], faces[0], opacity);
+        begin(STANDING_CHIP_MATERIAL, faces[0], faces[0], opacity);
         beginCroppedCardLayer(chipShell);
         try {
             chipShell.renderLayer(() -> {
@@ -1791,10 +1738,6 @@ final class GdxPerspectiveTable implements Disposable {
             includeCardBounds(cardVertices);
             beginCroppedCardLayer(null);
         }
-        if (separateMaterials && material == 3) {
-            drawContactMesh(opacity, aspect);
-            return;
-        }
         begin(material, top, bottom, opacity);
         shader.setUniformf("u_aspect", aspect);
         card.render(shader, GL20.GL_TRIANGLES);
@@ -1817,7 +1760,6 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     private void begin(int material, Texture top, Texture bottom, float opacity) {
-        shader = sceneShader(material);
         Gdx.gl.glDisable(GL20.GL_CULL_FACE);
         Gdx.gl.glEnable(GL20.GL_BLEND);
         Gdx.gl.glBlendFuncSeparate(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA,
@@ -1826,16 +1768,10 @@ final class GdxPerspectiveTable implements Disposable {
         top.bind(0);
         shader.bind();
         shader.setUniformMatrix("u_projection", view);
-        shader.setUniformi("u_texture", 0);
-        shader.setUniformi("u_material", material);
-        if (shader == backdropShader) return;
         shader.setUniformf("u_eye", camera.position);
-        if (shader == rackShader) {
-            shader.setUniformf("u_chipPreviewTint", 0f, 0f, 0f, 0f);
-            shader.setUniformf("u_opacity", opacity);
-            return;
-        }
+        shader.setUniformi("u_texture", 0);
         shader.setUniformi("u_reverse", 1);
+        shader.setUniformi("u_material", material);
         shader.setUniformi("u_cardSide", 0);
         shader.setUniformf("u_showdownTint", 0f);
         shader.setUniformf("u_chipPreviewTint", 0f, 0f, 0f, 0f);
@@ -1865,13 +1801,11 @@ final class GdxPerspectiveTable implements Disposable {
 
     @Override
     public void dispose() {
+        releaseShaderPreparation();
         if (surface != null) surface.dispose();
         if (rail != null) rail.dispose();
         if (card != null) card.dispose();
-        if (fullShader != null) fullShader.dispose();
-        if (backdropShader != null) backdropShader.dispose();
-        if (rackShader != null) rackShader.dispose();
-        if (contactShader != null) contactShader.dispose();
+        if (shader != null) shader.dispose();
         if (backdrop != null) backdrop.dispose();
         shell.dispose();
         pocketShell.dispose();

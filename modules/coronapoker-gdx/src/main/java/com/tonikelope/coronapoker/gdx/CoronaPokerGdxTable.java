@@ -1426,15 +1426,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private ShapeRenderer shapes;
     private SpriteBatch batch;
     private ShaderProgram roundedCardShader;
-    private ShaderProgram flatBackShader;
-
-    static String flatBackFragment() {
-        return CARD_FRAGMENT_SHADER.replace("uniform float u_flipAngle;", "const float u_flipAngle = 0.0;")
-                .replace("uniform float u_perspective;", "const float u_perspective = 0.0;")
-                .replace("uniform float u_tableSilhouette;", "const float u_tableSilhouette = 1.0;")
-                .replace("uniform float u_extraArtworkSampling;", "const float u_extraArtworkSampling = 1.0;");
-    }
-
     private final GdxCommunityTurn2D communityTurn2D = new GdxCommunityTurn2D();
     private ShaderProgram rabbitPeelShader;
     private GdxRabbitPeel rabbitPeel;
@@ -3914,7 +3905,16 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 2 -> advanceCreationStep(createNextTableChromeResource());
             case 3 -> advanceCreationStep(createNextCardAndChipResource());
             case 4 -> {
-                if (createNextCardFace()) finishCreationPhase();
+                if (creationCardIndex == 0 && GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())
+                        && GdxTableShaderPreparation.supported()) {
+                    perspectiveRenderer().beginShaderPreparation();
+                }
+                if (createNextCardFace()) {
+                    if (perspectiveTable != null && presentationSettings != null) {
+                        perspectiveTable.prepareStandingChipPipeline(presentationSettings.actualMsaaSamples());
+                    }
+                    finishCreationPhase();
+                }
             }
             case 5 -> {
                 if (createNextTableAvatar()) finishCreationPhase();
@@ -3984,13 +3984,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 1 -> shapes = new GdxTableShapeRenderer(65_536);
             case 2 -> batch = new SpriteBatch(2000);
             case 3 -> {
-                roundedCardShader = GdxTableShaders.create(CARD_VERTEX_SHADER,
+                roundedCardShader = new ShaderProgram(CARD_VERTEX_SHADER,
                         CARD_FRAGMENT_SHADER);
                 requireCompiled(roundedCardShader, "Rounded-card shader");
                 if (startupIntroOnly) return true;
             }
             case 4 -> {
-                rabbitPeelShader = GdxTableShaders.create(GdxRabbitPeel.VERTEX_SHADER,
+                rabbitPeelShader = new ShaderProgram(GdxRabbitPeel.VERTEX_SHADER,
                         RABBIT_PEEL_FRAGMENT_SHADER);
                 requireCompiled(rabbitPeelShader, "Rabbit peel shader");
                 rabbitPeel = new GdxRabbitPeel();
@@ -4055,7 +4055,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     static ShaderProgram createAllInFireShader() {
-        ShaderProgram shader = GdxTableShaders.fire(CARD_VERTEX_SHADER,
+        ShaderProgram shader = new ShaderProgram(CARD_VERTEX_SHADER,
                 ALL_IN_FIRE_FRAGMENT_SHADER);
         if (shader.isCompiled()) return shader;
         System.err.println("ALL-IN fire shader disabled: " + shader.getLog());
@@ -4562,12 +4562,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 6 -> Gdx.input.setCursorCatched(false);
             case 7 -> fontQualityProfile = GdxAdaptiveFontQuality.current(
                     BASE_WIDTH, BASE_HEIGHT);
-            case 8, 9, 10, 11, 12 -> {
-                if (!GdxTableShaders.optimized() || !GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
-                    creationComplete = true;
-                    return true;
-                }
-                perspectiveRenderer().prepareLoadingShader(creationResourceIndex - 8);
+            case 8 -> {
+                if (perspectiveTable != null && !perspectiveTable.shaderPreparationComplete()) return false;
+                creationComplete = true;
+                return true;
             }
             default -> {
                 creationComplete = true;
@@ -18479,14 +18477,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float angle, boolean perspective, float aspect, FlatCardSurface surface) {
         Objects.requireNonNull(front, "Card shader requires a front texture");
         Objects.requireNonNull(cardBack, "Card shader requires a back texture");
-        boolean flatBack = GdxTableShaders.optimized() && !perspective && angle == 0f && surface == FlatCardSurface.TABLE;
-        if (flatBack && flatBackShader == null) {
-            flatBackShader = GdxTableShaders.create(CARD_VERTEX_SHADER, flatBackFragment());
-            requireCompiled(flatBackShader, "Flat card back shader");
-        }
-        ShaderProgram program = flatBack ? flatBackShader : roundedCardShader;
         float artworkSmooth = cardArtworkSmoothValue();
-        if (batch.getShader() == program
+        if (batch.getShader() == roundedCardShader
                 && configuredCardSurface == surface
                 && configuredCardShaderProjectedArtwork == perspectiveBoardArtwork
                 && sameCardShaderConfiguration(
@@ -18501,31 +18493,31 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return;
         }
         batch.flush();
-        if (batch.getShader() != program) {
-            batch.setShader(program);
+        if (batch.getShader() != roundedCardShader) {
+            batch.setShader(roundedCardShader);
         }
         front.bind(1);
         cardBack.bind(0);
-        program.setUniformi("u_texture", 0);
-        if (!flatBack || program.hasUniform("u_frontTexture")) program.setUniformi("u_frontTexture", 1);
-        program.setUniformf("u_cornerRadius", CARD_CORNER_RADIUS);
-        if (!flatBack || program.hasUniform("u_perspective")) program.setUniformf("u_perspective", perspective ? 1f : 0f);
-        if (!flatBack || program.hasUniform("u_flipAngle")) program.setUniformf("u_flipAngle", angle);
-        if (!flatBack || program.hasUniform("u_cardAspect")) program.setUniformf("u_cardAspect", aspect);
-        program.setUniformf("u_canvasScale",
+        roundedCardShader.setUniformi("u_texture", 0);
+        roundedCardShader.setUniformi("u_frontTexture", 1);
+        roundedCardShader.setUniformf("u_cornerRadius", CARD_CORNER_RADIUS);
+        roundedCardShader.setUniformf("u_perspective", perspective ? 1f : 0f);
+        roundedCardShader.setUniformf("u_flipAngle", angle);
+        roundedCardShader.setUniformf("u_cardAspect", aspect);
+        roundedCardShader.setUniformf("u_canvasScale",
                 CARD_SHADER_CANVAS_SCALE);
-        program.setUniformf("u_artworkSmooth", artworkSmooth);
+        roundedCardShader.setUniformf("u_artworkSmooth", artworkSmooth);
         boolean extraArtworkSampling = surface == FlatCardSurface.TABLE;
-        if (!flatBack || program.hasUniform("u_tableSilhouette")) program.setUniformf("u_tableSilhouette",
+        roundedCardShader.setUniformf("u_tableSilhouette",
                 surface == FlatCardSurface.TABLE || perspectiveBoardArtwork ? 1f : 0f);
-        if (!flatBack || program.hasUniform("u_extraArtworkSampling")) program.setUniformf("u_extraArtworkSampling", extraArtworkSampling ? 1f : 0f);
-        program.setUniformf("u_tableArtworkLodOffset",
+        roundedCardShader.setUniformf("u_extraArtworkSampling", extraArtworkSampling ? 1f : 0f);
+        roundedCardShader.setUniformf("u_tableArtworkLodOffset",
                 extraArtworkSampling || perspectiveBoardArtwork ? GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET : 0f);
-        program.setUniformf("u_projectedArtwork",
+        roundedCardShader.setUniformf("u_projectedArtwork",
                 perspectiveBoardArtwork ? aspect : 0f);
-        if (!flatBack || program.hasUniform("u_artworkLodBias")) program.setUniformf("u_artworkLodBias",
+        roundedCardShader.setUniformf("u_artworkLodBias",
                 cardArtworkLodBiasValue());
-        program.setUniformf("u_overlay", 1f, 0.925f, 0f, 0f);
+        roundedCardShader.setUniformf("u_overlay", 1f, 0.925f, 0f, 0f);
         configuredCardShaderFront = front;
         configuredCardShaderBack = cardBack;
         configuredCardShaderAngle = angle;
@@ -33657,7 +33649,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(rabbitPeelShader);
         disposeSafely(rabbitPeel);
         disposeSafely(roundedCardShader);
-        disposeSafely(flatBackShader);
         disposeSafely(batch);
         disposeSafely(shapes);
         if (textToSpeech != null) textToSpeech.close();
@@ -33736,7 +33727,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             batch.dispose();
             shapes.dispose();
             roundedCardShader.dispose();
-            if (flatBackShader != null) flatBackShader.dispose();
             startupPresentationFont.dispose();
             startupPresentationSubtitleFont.dispose();
             logo.dispose();
@@ -33770,7 +33760,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.dispose();
         shapes.dispose();
         roundedCardShader.dispose();
-        if (flatBackShader != null) flatBackShader.dispose();
         if (rabbitPeelShader != null) rabbitPeelShader.dispose();
         if (rabbitPeel != null) rabbitPeel.dispose();
         if (avatarShader != null) avatarShader.dispose();

@@ -312,8 +312,10 @@ final class GdxPerspectiveTable implements Disposable {
     private float artworkSampling;
     private float cameraProgress = Float.NaN;
 
+    private static final int MAX_FLYING_SHADOW_SAMPLES = 4;
     private final GdxCardShell chipShell;
-    private final GdxCardShell flightShadowShell;
+    private final GdxCardShell normalFlightShadowShell;
+    private final GdxCardShell highFlightShadowShell;
     private final GdxCardShell.CompositeBatches composites = new GdxCardShell.CompositeBatches();
 
     GdxPerspectiveTable(int msaaSamples) {
@@ -321,8 +323,12 @@ final class GdxPerspectiveTable implements Disposable {
         pocketShell = new GdxCardShell(msaaSamples, GdxCardShell.Resolve.CARD_SILHOUETTE, composites);
         boardShell = new GdxCardShell(msaaSamples, GdxCardShell.Resolve.CARD_SILHOUETTE, composites);
         chipShell = new GdxCardShell(msaaSamples, GdxCardShell.Resolve.SUPERSAMPLED, composites);
-        // Normal airborne shadows have their own single-sample, native-resolution target.
-        flightShadowShell = new GdxCardShell(0, GdxCardShell.Resolve.NATIVE, composites);
+        normalFlightShadowShell = new GdxCardShell(0, GdxCardShell.Resolve.NATIVE, composites);
+        // High already doubles both dimensions. Limit the extra coverage samples
+        // for its soft shadows while keeping the full sample count for solid meshes.
+        highFlightShadowShell = msaaSamples > MAX_FLYING_SHADOW_SAMPLES
+                ? new GdxCardShell(MAX_FLYING_SHADOW_SAMPLES, GdxCardShell.Resolve.SUPERSAMPLED, composites)
+                : chipShell;
     }
 
     private final GdxPlasticCard.UncoverShape uncoverShape = new GdxPlasticCard.UncoverShape();
@@ -1319,7 +1325,7 @@ final class GdxPerspectiveTable implements Disposable {
                     cardBoundsMax.x, cardBoundsMax.y, cardBoundsMax.z));
             return;
         }
-        GdxCardShell target = normalShadows ? flightShadowShell : chipShell;
+        GdxCardShell target = normalShadows ? normalFlightShadowShell : highFlightShadowShell;
         beginCroppedCardLayer(target);
         try {
             target.renderLayer(() -> flyingShadows.draw(shader, view,
@@ -1811,7 +1817,8 @@ final class GdxPerspectiveTable implements Disposable {
         pocketShell.dispose();
         boardShell.dispose();
         chipShell.dispose();
-        flightShadowShell.dispose();
+        normalFlightShadowShell.dispose();
+        if (highFlightShadowShell != chipShell) highFlightShadowShell.dispose();
         composites.dispose();
         flyingChips.dispose();
         flyingShadows.dispose();

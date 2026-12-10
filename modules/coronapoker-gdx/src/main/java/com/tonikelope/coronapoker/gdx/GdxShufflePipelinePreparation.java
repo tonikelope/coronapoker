@@ -10,7 +10,7 @@ import org.lwjgl.system.MemoryStack;
 import static org.lwjgl.opengl.GL13C.*;
 import static org.lwjgl.opengl.GL30C.*;
 
-/** Warms the blended shuffle receiver and card draws against a multisampled window framebuffer. */
+/** Warms the shuffle draws for the window and the dealer fade's offscreen target. */
 final class GdxShufflePipelinePreparation {
     private static GLCapabilities warmedContext;
     private static int warmedSamples;
@@ -88,6 +88,7 @@ final class GdxShufflePipelinePreparation {
             triangle(stack, -4f);
             glDepthMask(true);
             triangle(stack, 0f);
+            drawIntoFadeTarget(stack, Math.min(samples, glGetInteger(GL_MAX_SAMPLES)));
             glFinish();
         } finally {
             glUseProgram(0);
@@ -100,6 +101,34 @@ final class GdxShufflePipelinePreparation {
             if (program != 0) glDeleteProgram(program);
             if (fragmentShader != 0) glDeleteShader(fragmentShader);
             if (vertexShader != 0) glDeleteShader(vertexShader);
+        }
+    }
+
+    private static void drawIntoFadeTarget(MemoryStack stack, int samples) {
+        if (samples < 2) return;
+        // Match the attachments used by GdxCardShell for the native-resolution fade.
+        int side = 64;
+        int target = glGenFramebuffers();
+        int colour = glGenRenderbuffers();
+        int depth = glGenRenderbuffers();
+        try {
+            glBindFramebuffer(GL_FRAMEBUFFER, target);
+            glBindRenderbuffer(GL_RENDERBUFFER, colour);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_RGBA8, side, side);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, colour);
+            glBindRenderbuffer(GL_RENDERBUFFER, depth);
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT24, side, side);
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+            if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+                glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+                triangle(stack, 0f);
+            }
+        } finally {
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            glBindRenderbuffer(GL_RENDERBUFFER, 0);
+            glDeleteFramebuffers(target);
+            glDeleteRenderbuffers(colour);
+            glDeleteRenderbuffers(depth);
         }
     }
 

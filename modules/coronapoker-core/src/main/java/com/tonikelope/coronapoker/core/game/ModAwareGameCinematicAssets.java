@@ -75,6 +75,8 @@ public final class ModAwareGameCinematicAssets implements GameCinematicAssets {
         return filenames;
     }
 
+    @Override public boolean supportsDurationPreload() { return true; }
+
     private Path external(String filename) {
         return validFilename(filename)
                 ? mod.resolve("cinematics/allin/" + filename).orElse(null)

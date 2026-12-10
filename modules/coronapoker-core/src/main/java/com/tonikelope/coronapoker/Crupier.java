@@ -8835,6 +8835,22 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         }
     }
 
+    void preloadAllInCinematicDurations() {
+        if (!presentation_settings.allInCinematics() || !cinematic_assets.supportsDurationPreload()) return;
+        game_async.execute(() -> {
+            for (Object[] cinematic : availableAllInCinematics()) {
+                if (Thread.currentThread().isInterrupted()) return;
+                if (cinematic.length != 1) continue;
+                String filename = (String) cinematic[0];
+                try {
+                    cinematic_assets.durationMillis(filename);
+                } catch (Exception failure) {
+                    LOGGER.log(Level.FINE, "Could not preload cinematic duration for " + filename, failure);
+                }
+            }
+        });
+    }
+
     public boolean localCinematicAllin() {
         Object[][] allin_cinematics = availableAllInCinematics();
 

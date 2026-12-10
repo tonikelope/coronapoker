@@ -11,6 +11,8 @@ public interface GameCinematicAssets {
     boolean hasCompanionAudio(String filename);
     /** Ordered local all-in cinematic catalog; empty keeps the legacy catalog. */
     default List<String> filenames() { return List.of(); }
+    /** Whether reading a duration in advance caches it for playback. */
+    default boolean supportsDurationPreload() { return false; }
 
     static GameCinematicAssets none() {
         return EmptyAssets.INSTANCE;

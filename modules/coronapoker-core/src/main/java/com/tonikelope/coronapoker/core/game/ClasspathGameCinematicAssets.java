@@ -25,6 +25,8 @@ public final class ClasspathGameCinematicAssets implements GameCinematicAssets {
                 ? resourceDirectory : resourceDirectory + "/";
     }
 
+    @Override public boolean supportsDurationPreload() { return true; }
+
     @Override
     public long durationMillis(String filename) throws Exception {
         Long cached = durations.get(filename);

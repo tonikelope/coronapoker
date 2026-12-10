@@ -415,6 +415,7 @@ public final class CoreGameTableFactory implements GameTableFactory {
         hotJoin.bind(dealer);
         dealer.initializeCommunicationRules(textToSpeech.get(),
                 voiceMessages.get());
+        dealer.preloadAllInCinematicDurations();
         if (context.hotJoining()) {
             dealer.markPassiveHotJoinObserver();
         }

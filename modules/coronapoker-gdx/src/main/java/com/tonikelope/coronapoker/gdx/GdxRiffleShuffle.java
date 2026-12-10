@@ -32,7 +32,7 @@ final class GdxRiffleShuffle implements Disposable {
     static final float PREVIEW_EYE_X = 1.597f;
     static final float PREVIEW_EYE_Y = 1.212f;
     static final float PREVIEW_EYE_Z = 2.735f;
-    private static final int SHADOW_SIZE = 1024;
+    static final int SHADOW_SIZE = 1024;
     private static final String SHADOW_VERTEX = """
             attribute vec3 a_position;
             uniform mat4 u_light;
@@ -139,6 +139,10 @@ final class GdxRiffleShuffle implements Disposable {
     private boolean meshPerspective;
     private boolean shadowReady;
     private GdxShuffleGeometry.Motion meshMotion;
+
+    static void prepareTablePipeline(int cardMode) {
+        GdxShufflePipelinePreparation.begin(VERTEX_SHADER, FRAGMENT_SHADER, cardMode);
+    }
 
     GdxRiffleShuffle() {
         var resources = new ArrayList<Disposable>(5);

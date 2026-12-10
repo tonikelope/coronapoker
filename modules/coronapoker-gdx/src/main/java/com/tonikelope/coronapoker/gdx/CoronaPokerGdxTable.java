@@ -3893,6 +3893,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         creationPhase = 0;
         if (!startupIntroOnly) {
+            if (liveShuffleAnimationEnabled()) {
+                GdxRiffleShuffle.prepareTablePipeline(requestedCardRenderingMode());
+            }
             prepareRecoveryAnimation();
         }
     }

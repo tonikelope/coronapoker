@@ -1,12 +1,7 @@
 /* Copyright (C) 2026 tonikelope; GPLv3 or later. */
 package com.tonikelope.coronapoker.gdx;
 
-import com.badlogic.gdx.Application;
-import com.badlogic.gdx.Gdx;
-import com.badlogic.gdx.LifecycleListener;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
-import java.util.Locale;
-import org.lwjgl.glfw.GLFW;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;
 import org.lwjgl.system.MemoryStack;
@@ -14,119 +9,29 @@ import org.lwjgl.system.MemoryStack;
 import static org.lwjgl.opengl.GL30C.*;
 
 /** Warms the driver's first indexed, blended, multisampled chip draw without blocking the table. */
-final class GdxStandingChipPipelinePreparation implements LifecycleListener {
+final class GdxStandingChipPipelinePreparation {
     private static final int SIZE = 64;
     private static GLCapabilities warmedContext;
     private static int warmedSamples;
 
-    private final Application app;
-    private final Thread worker;
-    private long window;
-
-    private GdxStandingChipPipelinePreparation(Application app, long window, int samples,
-            String vertex, String fragment) {
-        this.app = app;
-        this.window = window;
-        worker = new Thread(() -> prepare(window, samples, vertex, fragment), "CoronaPoker OpenGL chip preparation");
-        worker.setDaemon(true);
-    }
+    private GdxStandingChipPipelinePreparation() {}
 
     static void begin(int requestedSamples, String vertexSource, String fragmentSource) {
-        if (requestedSamples < 2 || !System.getProperty("os.name", "").startsWith("Windows")) return;
+        if (requestedSamples < 2 || !GdxSharedGlPipelinePreparation.supported()) return;
         GLCapabilities capabilities = GL.getCapabilities();
-        if (!capabilities.OpenGL30) return;
-        String vendor = glGetString(GL_VENDOR);
-        if (vendor == null) return;
-        vendor = vendor.toLowerCase(Locale.ROOT);
-        if (!vendor.startsWith("ati technologies") && !vendor.startsWith("advanced micro devices")
-                && !vendor.startsWith("amd")) return;
-        long context = GLFW.glfwGetCurrentContext();
         int samples = Math.min(requestedSamples, glGetInteger(GL_MAX_SAMPLES));
-        if (context == 0L || samples < 2 || capabilities == warmedContext && samples == warmedSamples) return;
-        long hidden = createHiddenContext(context);
-        if (hidden == 0L) return;
-
-        Application app = Gdx.app;
-        String vertex = prepend(ShaderProgram.prependVertexCode, vertexSource);
-        String fragment = prepend(ShaderProgram.prependFragmentCode, fragmentSource);
-        var preparation = new GdxStandingChipPipelinePreparation(app, hidden, samples, vertex, fragment);
-        app.addLifecycleListener(preparation);
-        try {
-            preparation.worker.start();
+        if (samples < 2 || capabilities == warmedContext && samples == warmedSamples) return;
+        String vertex = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode, vertexSource);
+        String fragment = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependFragmentCode, fragmentSource);
+        if (GdxSharedGlPipelinePreparation.begin("standing chip pipeline", null, () -> draw(samples, vertex, fragment))) {
             warmedContext = capabilities;
             warmedSamples = samples;
-        } catch (RuntimeException error) {
-            app.removeLifecycleListener(preparation);
-            preparation.dispose();
-            app.error("OpenGL", "Could not start standing chip preparation", error);
-        }
-    }
-
-    private void prepare(long hidden, int samples, String vertex, String fragment) {
-        try {
-            GLFW.glfwMakeContextCurrent(hidden);
-            GL.createCapabilities();
-            draw(samples, vertex, fragment);
-        } catch (RuntimeException error) {
-            app.error("OpenGL", "Could not prepare the standing chip pipeline", error);
-        } finally {
-            GL.setCapabilities(null);
-            GLFW.glfwMakeContextCurrent(0L);
-            app.postRunnable(() -> {
-                app.removeLifecycleListener(this);
-                destroyWindow();
-            });
-        }
-    }
-
-    @Override public void pause() {}
-    @Override public void resume() {}
-
-    @Override public void dispose() {
-        if (window == 0L) return;
-        boolean interrupted = false;
-        // GLFW teardown must occur on the main thread after the worker releases its context.
-        while (worker.isAlive()) {
-            try {
-                worker.join();
-            } catch (InterruptedException error) {
-                interrupted = true;
-            }
-        }
-        destroyWindow();
-        if (interrupted) Thread.currentThread().interrupt();
-    }
-
-    private void destroyWindow() {
-        if (window == 0L) return;
-        GLFW.glfwDestroyWindow(window);
-        window = 0L;
-    }
-
-    private static String prepend(String prefix, String code) {
-        return prefix == null ? code : prefix + code;
-    }
-
-    private static long createHiddenContext(long shared) {
-        GLFW.glfwDefaultWindowHints();
-        try {
-            GLFW.glfwWindowHint(GLFW.GLFW_VISIBLE, GLFW.GLFW_FALSE);
-            GLFW.glfwWindowHint(GLFW.GLFW_FOCUSED, GLFW.GLFW_FALSE);
-            GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MAJOR,
-                    GLFW.glfwGetWindowAttrib(shared, GLFW.GLFW_CONTEXT_VERSION_MAJOR));
-            GLFW.glfwWindowHint(GLFW.GLFW_CONTEXT_VERSION_MINOR,
-                    GLFW.glfwGetWindowAttrib(shared, GLFW.GLFW_CONTEXT_VERSION_MINOR));
-            GLFW.glfwWindowHint(GLFW.GLFW_OPENGL_PROFILE,
-                    GLFW.glfwGetWindowAttrib(shared, GLFW.GLFW_OPENGL_PROFILE));
-            return GLFW.glfwCreateWindow(1, 1, "CoronaPoker OpenGL preparation", 0L, shared);
-        } finally {
-            GLFW.glfwDefaultWindowHints();
         }
     }
 
     private static void draw(int samples, String vertex, String fragment) {
-        int vs = compile(GL_VERTEX_SHADER, vertex);
-        int fs = compile(GL_FRAGMENT_SHADER, fragment);
+        int vs = GdxSharedGlPipelinePreparation.compile(GL_VERTEX_SHADER, vertex);
+        int fs = GdxSharedGlPipelinePreparation.compile(GL_FRAGMENT_SHADER, fragment);
         int program = glCreateProgram();
         int framebuffer = glGenFramebuffers();
         int color = glGenRenderbuffers(), depth = glGenRenderbuffers();
@@ -197,13 +102,6 @@ final class GdxStandingChipPipelinePreparation implements LifecycleListener {
             glDeleteBuffers(indices);
             glDeleteTextures(texture);
         }
-    }
-
-    private static int compile(int type, String source) {
-        int shader = glCreateShader(type);
-        glShaderSource(shader, source);
-        glCompileShader(shader);
-        return shader;
     }
 
     private static void attach(int id, int attachment, int format, int samples) {

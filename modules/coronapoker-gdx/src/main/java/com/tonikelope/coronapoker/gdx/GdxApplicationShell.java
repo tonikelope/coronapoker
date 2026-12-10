@@ -23,6 +23,7 @@ import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.text.MessageFormat;
 import java.util.concurrent.CompletableFuture;
@@ -197,6 +198,14 @@ final class GdxApplicationShell extends ApplicationAdapter {
         startupIntro.create();
         startupIntro.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         allInFireShader = CoronaPokerGdxTable.createAllInFireShader();
+        if (allInFireShader != null && presentationSettings.allInFireAnimation()
+                && hasAmdDriverOnWindows()) {
+            try {
+                CoronaPokerGdxTable.prepareAllInFirePipeline(allInFireShader);
+            } catch (RuntimeException error) {
+                LOGGER.log(Level.WARNING, "Could not prepare the ALL-IN fire pipeline", error);
+            }
+        }
         Gdx.input.setInputProcessor(null);
         // Re-apply the swap interval after the native window and its target
         // monitor exist. On mixed-refresh Windows desktops the configuration
@@ -204,6 +213,15 @@ final class GdxApplicationShell extends ApplicationAdapter {
         applySelectedVsync(true);
         updateForegroundFrameRate(0f);
         synchronizeScreenWakeLock();
+    }
+
+    private static boolean hasAmdDriverOnWindows() {
+        if (!System.getProperty("os.name", "").startsWith("Windows")) return false;
+        String vendor = GL11C.glGetString(GL11C.GL_VENDOR);
+        if (vendor == null) return false;
+        vendor = vendor.toLowerCase(Locale.ROOT);
+        return vendor.startsWith("ati technologies") || vendor.startsWith("advanced micro devices")
+                || vendor.startsWith("amd");
     }
 
     private void verifyGrantedBackBufferQuality() {

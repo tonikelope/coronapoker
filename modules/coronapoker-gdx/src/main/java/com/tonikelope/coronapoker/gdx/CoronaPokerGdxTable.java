@@ -4075,6 +4075,35 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return null;
     }
 
+    /** Exercises both blends on the window backbuffer before startup presents its first frame. */
+    static void prepareAllInFirePipeline(ShaderProgram shader) {
+        Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
+        Texture white = createSolidTexture(Color.WHITE);
+        try {
+            SpriteBatch warmup = new SpriteBatch(1, shader);
+            try {
+                for (int pass = 0; pass < 2; pass++) {
+                    boolean bloom = pass == 0;
+                    warmup.setBlendFunction(GL20.GL_SRC_ALPHA,
+                            bloom ? GL20.GL_ONE : GL20.GL_ONE_MINUS_SRC_ALPHA);
+                    warmup.begin();
+                    shader.setUniformf("u_time", 1f);
+                    shader.setUniformf("u_seed", 1.713f);
+                    shader.setUniformf("u_alpha", 0.96f);
+                    shader.setUniformf("u_bloom", bloom ? 1f : 0f);
+                    warmup.draw(white, 0f, 0f, 32f, 32f);
+                    warmup.end();
+                }
+            } finally {
+                warmup.dispose();
+            }
+        } finally {
+            white.dispose();
+            // The intro can be skipped on its first frame, before it draws a background.
+            ScreenUtils.clear(Color.BLACK);
+        }
+    }
+
     void shareAllInFireShader(ShaderProgram shader) {
         allInFireShader = shader;
         sharedAllInFireShader = true;

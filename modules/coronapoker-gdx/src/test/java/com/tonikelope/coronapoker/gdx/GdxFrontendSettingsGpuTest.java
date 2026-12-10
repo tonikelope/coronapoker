@@ -67,6 +67,7 @@ final class GdxFrontendSettingsGpuTest {
                     long window = ((Lwjgl3Graphics) Gdx.graphics).getWindow().getWindowHandle();
                     assertEquals(GLFW.GLFW_FALSE,
                             GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_VISIBLE));
+                    verifyAllInFireWarmupLeavesTheBackbufferClear();
                     verifyStepperSignCenters();
                     verifySliderThumbLayer();
                     verify(dir);
@@ -78,6 +79,26 @@ final class GdxFrontendSettingsGpuTest {
             }
         }, config);
         if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    private static void verifyAllInFireWarmupLeavesTheBackbufferClear() {
+        var shader = CoronaPokerGdxTable.createAllInFireShader();
+        assertNotNull(shader);
+        try {
+            int program = shader.getHandle();
+            ScreenUtils.clear(com.badlogic.gdx.graphics.Color.MAGENTA);
+            CoronaPokerGdxTable.prepareAllInFirePipeline(shader);
+            assertTrue(Gdx.gl.glIsProgram(program), "The shared program remains available to live tables");
+            byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0,
+                    Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight(), false);
+            for (int i = 0; i < pixels.length; i += 4) {
+                if ((pixels[i] | pixels[i + 1] | pixels[i + 2]) != 0) {
+                    fail("The first swap could reveal the warmup draw at pixel " + i / 4);
+                }
+            }
+        } finally {
+            shader.dispose();
+        }
     }
 
     private static void verifySliderThumbLayer() {

@@ -4609,6 +4609,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 8 -> {
                 if (perspectiveTable != null && !perspectiveTable.shaderPreparationComplete()) return false;
                 if (perspectiveTable != null) perspectiveTable.prepareCardComposite();
+                if (perspectiveTable != null && Gdx.graphics.getBufferFormat().samples >= 2
+                        && GdxSharedGlPipelinePreparation.supported()) {
+                    prepareFoldDraw();
+                }
                 creationComplete = true;
                 return true;
             }
@@ -16474,6 +16478,49 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.setProjectionMatrix(camera.combined);
         GdxCardSmaaRenderer.useStraightAlphaCapture(batch);
         batch.begin();
+    }
+
+    /** Exercises the regular card shader in the same color-only MSAA target as a fold. */
+    private void prepareFoldDraw() {
+        Texture back = activeCardBack();
+        TextureFilter min = back.getMinFilter();
+        TextureFilter mag = back.getMagFilter();
+        float anisotropy = back.getAnisotropicFilter();
+        int parentFbo = org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER_BINDING);
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var parentViewport = stack.mallocInt(4);
+            Gdx.gl.glGetIntegerv(GL20.GL_VIEWPORT, parentViewport);
+            var sample = new GdxSceneFrameBuffer(Pixmap.Format.RGBA8888, 64, 64, false);
+            try {
+                sample.begin();
+                ScreenUtils.clear(Color.CLEAR);
+                batch.setProjectionMatrix(new Matrix4().setToOrtho2D(0f, 0f, 64f, 64f));
+                GdxCardSampling.bind(back, 0, requestedCardRenderingMode());
+                GdxCardSmaaRenderer.useStraightAlphaCapture(batch);
+                batch.begin();
+                try {
+                    drawLiveRestingCard(new TableSnapshot.CardSnapshot("", false, false),
+                            new LiveCardPlacement(32f, 32f, 28f, 40f, 0f), back, 1f, 1f, false);
+                    batch.setShader(null);
+                } finally {
+                    batch.end();
+                }
+                sample.end(parentViewport.get(0), parentViewport.get(1),
+                        parentViewport.get(2), parentViewport.get(3));
+            } finally {
+                sample.dispose();
+                Gdx.gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, parentFbo);
+                Gdx.gl.glViewport(parentViewport.get(0), parentViewport.get(1),
+                        parentViewport.get(2), parentViewport.get(3));
+                back.bind(0);
+                back.unsafeSetFilter(min, mag);
+                back.unsafeSetAnisotropicFilter(anisotropy);
+                batch.setProjectionMatrix(camera.combined);
+                GdxCardSmaaRenderer.useStandardAlpha(batch);
+            }
+        } catch (RuntimeException error) {
+            LOGGER.log(Level.FINE, "Could not prepare the folded card graphics", error);
+        }
     }
 
     private void finishHoleCardsLayer(float alpha) {

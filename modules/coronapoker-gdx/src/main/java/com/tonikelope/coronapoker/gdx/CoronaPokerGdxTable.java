@@ -4608,6 +4608,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     BASE_WIDTH, BASE_HEIGHT);
             case 8 -> {
                 if (perspectiveTable != null && !perspectiveTable.shaderPreparationComplete()) return false;
+                if (perspectiveTable != null) perspectiveTable.prepareCardComposite();
                 creationComplete = true;
                 return true;
             }

@@ -38,6 +38,7 @@ final class GdxPerspectiveTable implements Disposable {
     static final float EDGE_MARGIN_SCALE = 1.065f;
     private static final int RAIL_STEPS = 36;
     static final int STANDING_CHIP_MATERIAL = 8;
+    static final int CARD_CONTACT_MATERIAL = 3;
     private static final int CARD_STRIPS = 48;
     private static final int REVEAL_COLUMNS = 28;
     private static final int REVEAL_ROWS = 16;
@@ -569,6 +570,12 @@ final class GdxPerspectiveTable implements Disposable {
 
     void prepareStandingChipPipeline(int samples) {
         GdxStandingChipPipelinePreparation.begin(samples, VERTEX, FRAGMENT);
+    }
+
+    void prepareCardComposite() {
+        if (Gdx.graphics.getBufferFormat().samples >= 2 && GdxSharedGlPipelinePreparation.supported()) {
+            composites.batch(GdxCardShell.Resolve.CARD_SILHOUETTE);
+        }
     }
 
     boolean shaderPreparationComplete() {
@@ -1560,7 +1567,7 @@ final class GdxPerspectiveTable implements Disposable {
     private void drawContact(Texture back, float x, float z, float w,
             float h, float fan, float opacity) {
         fillPocket(x + 0.45f, z + 1.2f, w * 1.10f, h * 1.10f, fan, 0f, true);
-        renderPocket(3, back, back, 0.16f * opacity, h / w);
+        renderPocket(CARD_CONTACT_MATERIAL, back, back, 0.16f * opacity, h / w);
     }
 
     void drawBoardPacketCard(Texture back, Texture face, float sourceX, float sourceY,

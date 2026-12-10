@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 tonikelope; GPLv3 or later. */
 package com.tonikelope.coronapoker.gdx;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GLCapabilities;
@@ -8,7 +9,7 @@ import org.lwjgl.system.MemoryStack;
 
 import static org.lwjgl.opengl.GL30C.*;
 
-/** Warms the driver's first indexed, blended, multisampled chip draw without blocking the table. */
+/** Warms the standing chips and first local deal during 3D table loading. */
 final class GdxStandingChipPipelinePreparation {
     private static final int SIZE = 64;
     private static GLCapabilities warmedContext;
@@ -23,13 +24,19 @@ final class GdxStandingChipPipelinePreparation {
         if (samples < 2 || capabilities == warmedContext && samples == warmedSamples) return;
         String vertex = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode, vertexSource);
         String fragment = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependFragmentCode, fragmentSource);
-        if (GdxSharedGlPipelinePreparation.begin("standing chip pipeline", null, () -> draw(samples, vertex, fragment))) {
+        String cardVertex = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode,
+                CoronaPokerGdxTable.CARD_VERTEX_SHADER);
+        String cardFragment = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependFragmentCode,
+                GdxCardShell.CARD_COMPOSITE_FRAGMENT);
+        var format = Gdx.graphics.getBufferFormat();
+        if (GdxSharedGlPipelinePreparation.begin("3D table pipeline", format,
+                () -> draw(samples, vertex, fragment, cardVertex, cardFragment))) {
             warmedContext = capabilities;
             warmedSamples = samples;
         }
     }
 
-    private static void draw(int samples, String vertex, String fragment) {
+    private static void draw(int samples, String vertex, String fragment, String cardVertex, String cardFragment) {
         int vs = GdxSharedGlPipelinePreparation.compile(GL_VERTEX_SHADER, vertex);
         int fs = GdxSharedGlPipelinePreparation.compile(GL_FRAGMENT_SHADER, fragment);
         int program = glCreateProgram();
@@ -88,6 +95,9 @@ final class GdxStandingChipPipelinePreparation {
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ZERO, GL_ONE, GL_ZERO);
             glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L);
+            glBindFramebuffer(GL_FRAMEBUFFER, 0);
+            prepareDealShadow(stack, program);
+            prepareCardComposite(stack, cardVertex, cardFragment);
             glFinish();
         } finally {
             glUseProgram(0);
@@ -104,6 +114,63 @@ final class GdxStandingChipPipelinePreparation {
         }
     }
 
+    private static void prepareDealShadow(MemoryStack stack, int program) {
+        // The flight shadow is painted directly over the table with straight alpha.
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(false);
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        glUniform1i(glGetUniformLocation(program, "u_material"), GdxPerspectiveTable.CARD_CONTACT_MATERIAL);
+        glUniform1f(glGetUniformLocation(program, "u_aspect"), GdxShuffleGeometry.STANDARD_ASPECT);
+        glUniform1f(glGetUniformLocation(program, "u_opacity"), .056f);
+        glBufferData(GL_ARRAY_BUFFER, stack.floats(
+                -.5f, -.5f, 0f, .25f, .25f, 1f,
+                 .5f, -.5f, 0f, .75f, .25f, 1f,
+                  0f,  .5f, 0f,  .5f, .75f, 1f), GL_DYNAMIC_DRAW);
+        attribute(program, "a_position", 3, GL_FLOAT, false, 24, 0);
+        attribute(program, "a_texCoord0", 2, GL_FLOAT, false, 24, 12);
+        attribute(program, "a_light", 1, GL_FLOAT, false, 24, 20);
+        glDisableVertexAttribArray(glGetAttribLocation(program, "a_normal"));
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
+
+    private static void prepareCardComposite(MemoryStack stack, String vertex, String fragment) {
+        int vs = 0, fs = 0, program = 0;
+        try {
+            vs = GdxSharedGlPipelinePreparation.compile(GL_VERTEX_SHADER, vertex);
+            fs = GdxSharedGlPipelinePreparation.compile(GL_FRAGMENT_SHADER, fragment);
+            program = glCreateProgram();
+            glAttachShader(program, vs);
+            glAttachShader(program, fs);
+            glLinkProgram(program);
+            if (glGetProgrami(program, GL_LINK_STATUS) == 0) {
+                throw new IllegalStateException(glGetProgramInfoLog(program));
+            }
+            // Match SpriteBatch's position, packed color and UV layout, and its indexed draw.
+            int white = 0xfeffffff;
+            var vertices = stack.malloc(3 * 20);
+            vertices.putFloat(-.5f).putFloat(-.5f).putInt(white).putFloat(.25f).putFloat(.25f);
+            vertices.putFloat(.5f).putFloat(-.5f).putInt(white).putFloat(.75f).putFloat(.25f);
+            vertices.putFloat(0f).putFloat(.5f).putInt(white).putFloat(.5f).putFloat(.75f);
+            glBufferData(GL_ARRAY_BUFFER, vertices.flip(), GL_DYNAMIC_DRAW);
+            attribute(program, "a_position", 2, GL_FLOAT, false, 20, 0);
+            attribute(program, "a_color", 4, GL_UNSIGNED_BYTE, true, 20, 8);
+            attribute(program, "a_texCoord0", 2, GL_FLOAT, false, 20, 12);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glUseProgram(program);
+            glUniformMatrix4fv(glGetUniformLocation(program, "u_projTrans"), false,
+                    stack.floats(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f));
+            glUniform4f(glGetUniformLocation(program, "u_pixelBounds"), 1f / SIZE, 1f / SIZE, .99f, .99f);
+            glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+            glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L);
+        } finally {
+            glUseProgram(0);
+            if (program != 0) glDeleteProgram(program);
+            if (fs != 0) glDeleteShader(fs);
+            if (vs != 0) glDeleteShader(vs);
+        }
+    }
+
     private static void attach(int id, int attachment, int format, int samples) {
         glBindRenderbuffer(GL_RENDERBUFFER, id);
         glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, format, SIZE, SIZE);
@@ -111,9 +178,14 @@ final class GdxStandingChipPipelinePreparation {
     }
 
     private static void pointer(int program, String name, int axes, int offset) {
+        attribute(program, name, axes, GL_FLOAT, false, 36, 4L * offset);
+    }
+
+    private static void attribute(int program, String name, int axes, int format, boolean normalized,
+            int stride, long offset) {
         int location = glGetAttribLocation(program, name);
         if (location < 0) return;
         glEnableVertexAttribArray(location);
-        glVertexAttribPointer(location, axes, GL_FLOAT, false, 36, 4L * offset);
+        glVertexAttribPointer(location, axes, format, normalized, stride, offset);
     }
 }

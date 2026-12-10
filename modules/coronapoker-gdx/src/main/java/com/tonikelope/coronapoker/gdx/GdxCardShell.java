@@ -31,7 +31,7 @@ final class GdxCardShell implements Disposable {
 
     enum Resolve { NATIVE, SUPERSAMPLED, CARD_SILHOUETTE }
 
-    private static final String CARD_COMPOSITE_FRAGMENT = """
+    static final String CARD_COMPOSITE_FRAGMENT = """
             #ifdef GL_ES
             precision highp float;
             #endif

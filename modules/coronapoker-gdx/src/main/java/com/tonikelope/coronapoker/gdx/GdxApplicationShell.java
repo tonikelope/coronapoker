@@ -36,6 +36,7 @@ import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11C;
 import org.lwjgl.opengl.GL13C;
 import org.lwjgl.opengl.GL30C;
+import org.lwjgl.opengl.GL32C;
 
 /** Single-window host for every native GDX screen and overlay. */
 final class GdxApplicationShell extends ApplicationAdapter {
@@ -192,19 +193,23 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 new StatsRepository(database));
         menu.holdStartupAudio();
         menu.create();
-        startupIntro = new CoronaPokerGdxTable(refreshRate,
-                () -> Gdx.app.postRunnable(this::finishStartupIntro),
-                menu::releaseStartupAudio, preferences, presentationSettings);
-        startupIntro.create();
-        startupIntro.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
         allInFireShader = CoronaPokerGdxTable.createAllInFireShader();
-        if (allInFireShader != null && presentationSettings.allInFireAnimation()
-                && hasAmdDriverOnWindows()) {
-            try {
-                CoronaPokerGdxTable.prepareAllInFirePipeline(allInFireShader);
-            } catch (RuntimeException error) {
-                LOGGER.log(Level.WARNING, "Could not prepare the ALL-IN fire pipeline", error);
+        long fireWarmup = beginAllInFireWarmup();
+        try {
+            startupIntro = new CoronaPokerGdxTable(refreshRate,
+                    () -> Gdx.app.postRunnable(this::finishStartupIntro),
+                    menu::releaseStartupAudio, preferences, presentationSettings);
+            startupIntro.create();
+            startupIntro.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
+            if (fireWarmup != 0L) {
+                // Finish the draw before the intro clock starts or its first frame can swap.
+                int status = GL32C.glClientWaitSync(fireWarmup, GL32C.GL_SYNC_FLUSH_COMMANDS_BIT, 1_000_000_000L);
+                if (status != GL32C.GL_ALREADY_SIGNALED && status != GL32C.GL_CONDITION_SATISFIED) {
+                    GL11C.glFinish();
+                }
             }
+        } finally {
+            if (fireWarmup != 0L) GL32C.glDeleteSync(fireWarmup);
         }
         Gdx.input.setInputProcessor(null);
         // Re-apply the swap interval after the native window and its target
@@ -213,6 +218,26 @@ final class GdxApplicationShell extends ApplicationAdapter {
         applySelectedVsync(true);
         updateForegroundFrameRate(0f);
         synchronizeScreenWakeLock();
+    }
+
+    private long beginAllInFireWarmup() {
+        if (allInFireShader == null || !presentationSettings.allInFireAnimation()
+                || !hasAmdDriverOnWindows()) return 0L;
+        try {
+            CoronaPokerGdxTable.prepareAllInFirePipeline(allInFireShader);
+            if (GL.getCapabilities().OpenGL32) {
+                long fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+                if (fence != 0L) {
+                    // Give the driver a head start while the intro assets load.
+                    GL11C.glFlush();
+                    return fence;
+                }
+            }
+            GL11C.glFinish();
+        } catch (RuntimeException error) {
+            LOGGER.log(Level.WARNING, "Could not prepare the ALL-IN fire pipeline", error);
+        }
+        return 0L;
     }
 
     private static boolean hasAmdDriverOnWindows() {

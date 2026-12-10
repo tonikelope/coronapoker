@@ -1,0 +1,112 @@
+/* Copyright (C) 2026 tonikelope; GPLv3 or later. */
+package com.tonikelope.coronapoker.gdx;
+
+import com.badlogic.gdx.ApplicationAdapter;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Graphics;
+import com.badlogic.gdx.graphics.Texture;
+import com.tonikelope.coronapoker.core.PreferencesService;
+import com.tonikelope.coronapoker.core.media.ModMediaCatalog;
+import com.tonikelope.coronapoker.table.TableSnapshot;
+import com.tonikelope.coronapoker.table.TableVisualEvent;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.lwjgl.glfw.GLFW;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Tag("certification")
+class GdxShuffleDeckWarmupGpuTest {
+    @Test
+    void changedDeckIsReadyBeforeTheTiltedShuffleAndReusesItsUploadedFaces(@TempDir Path dir)
+            throws Exception {
+        var config = new Lwjgl3ApplicationConfiguration();
+        config.setInitialVisible(false);
+        config.setWindowedMode(640, 400);
+        config.setForegroundFPS(120);
+        config.disableAudio(true);
+        var failure = new AtomicReference<Throwable>();
+
+        try (var prefs = new PreferencesService(dir.resolve("settings.properties"))) {
+            prefs.start();
+            prefs.properties().setProperty(GdxSettingsContract.TABLE_VIEW_KEY, "3d");
+            var settings = new GdxGamePresentationSettings(prefs, ModMediaCatalog.discover(dir));
+            var local = new TableSnapshot.PlayerSnapshot("local", 100, 0, 0, true,
+                    false, false, false, 0, 0, 0, 0, false, false, TableSnapshot.Position.DEALER,
+                    TableSnapshot.Decision.NONE, TableSnapshot.ActionKind.NONE, "", "", List.of(), 100, 0, false);
+            var snapshot = new TableSnapshot(1, "local", TableSnapshot.Street.PREFLOP,
+                    0, "", false, List.of(local), List.of());
+            var table = new CoronaPokerGdxTable(120, new GdxTableViewState(snapshot),
+                    command -> {}, () -> {}, new GdxGameLogSink(), prefs, null, settings);
+            new Lwjgl3Application(new ApplicationAdapter() {
+                private boolean changed;
+                private long deadline;
+
+                @Override public void create() {
+                    long window = ((Lwjgl3Graphics) Gdx.graphics).getWindow().getWindowHandle();
+                    assertEquals(GLFW.GLFW_FALSE, GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_VISIBLE));
+                    table.create();
+                    table.acceptEvent(new TableVisualEvent.PreparationStatus(1,
+                            TableVisualEvent.PreparationStatus.Phase.READY), new CompletableFuture<>());
+                    deadline = System.nanoTime() + 15_000_000_000L;
+                }
+
+                @Override public void resize(int width, int height) {
+                    table.resize(width, height);
+                }
+
+                @Override public void render() {
+                    try {
+                        assertTrue(System.nanoTime() < deadline, "The selected deck did not finish loading");
+                        if (!changed) {
+                            var select = CoronaPokerGdxTable.class.getDeclaredMethod("selectTableDeckOption", int.class);
+                            select.setAccessible(true);
+                            select.invoke(table, settings.availableDecks().indexOf("coronapoker"));
+                            assertEquals("coronapoker", settings.deck());
+                            changed = true;
+                        }
+                        table.render();
+                        var cache = (Map<?, ?>) field(table, "liveCardFaces");
+                        var faces = cache.entrySet().stream()
+                                .filter(entry -> entry.getKey().toString().startsWith("coronapoker/hq/"))
+                                .map(Map.Entry::getValue)
+                                .toList();
+                        if (faces.size() != GdxShuffleGeometry.CARDS) return;
+
+                        var ready = new CompletableFuture<Void>();
+                        table.acceptEvent(new TableVisualEvent.Shuffle(2, "coronapoker",
+                                TableVisualEvent.Shuffle.Phase.START), ready);
+                        ready.join();
+                        table.render();
+                        var order = (Texture[]) field(field(table, "liveShuffle"), "faceOrder");
+                        assertEquals(faces.size(), order.length);
+                        for (Texture texture : order) assertTrue(faces.contains(texture));
+                        Gdx.app.exit();
+                    } catch (Throwable error) {
+                        failure.set(error);
+                        Gdx.app.exit();
+                    }
+                }
+
+                @Override public void dispose() {
+                    table.dispose();
+                }
+            }, config);
+        }
+        if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    private static Object field(Object owner, String name) throws ReflectiveOperationException {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(owner);
+    }
+}

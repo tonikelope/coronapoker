@@ -1,13 +1,24 @@
 package com.tonikelope.coronapoker.gdx;
 
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.Graphics;
+import com.tonikelope.coronapoker.core.CoronaPokerApplication;
+import com.tonikelope.coronapoker.core.IdentityTrustStore;
+import com.tonikelope.coronapoker.core.PreferencesService;
+import com.tonikelope.coronapoker.core.media.ModMediaCatalog;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 final class GdxFramePacingWiringTest {
 
@@ -25,6 +36,85 @@ final class GdxFramePacingWiringTest {
         assertTrue(source.contains("config.setIdleFPS(30)"));
         assertFalse(source.contains("fastestDisplayMode()"),
                 "initial pacing must describe the monitor that owns the window");
+    }
+
+    @Test
+    void manualCapWithoutVsyncSkipsMonitorQueriesAndResumesThemWhenNeeded(@TempDir Path temp)
+            throws Exception {
+        AtomicInteger refreshRate = new AtomicInteger(144);
+        AtomicInteger monitorQueries = new AtomicInteger();
+        List<Integer> caps = new ArrayList<>();
+        List<Boolean> swapIntervals = new ArrayList<>();
+        var monitor = new Graphics.Monitor(0, 0, "Test display") {};
+        var graphics = (Graphics) Proxy.newProxyInstance(Graphics.class.getClassLoader(),
+                new Class<?>[]{Graphics.class}, (proxy, method, args) -> switch (method.getName()) {
+                    case "getMonitor" -> {
+                        monitorQueries.incrementAndGet();
+                        yield monitor;
+                    }
+                    case "getDisplayMode" -> new Graphics.DisplayMode(1920, 1080, refreshRate.get(), 32) {};
+                    case "setForegroundFPS" -> {
+                        caps.add((Integer) args[0]);
+                        yield null;
+                    }
+                    case "setVSync" -> {
+                        swapIntervals.add((Boolean) args[0]);
+                        yield null;
+                    }
+                    default -> throw new AssertionError(method);
+                });
+        var update = GdxApplicationShell.class.getDeclaredMethod("updateForegroundFrameRate", float.class);
+        update.setAccessible(true);
+        Graphics original = Gdx.graphics;
+        try (var prefs = new PreferencesService(temp.resolve("settings.properties"))) {
+            var properties = prefs.properties();
+            properties.setProperty(GdxFrameRateLimit.KEY, "120");
+            properties.setProperty(GdxFrameRateLimit.MODE_KEY, "false");
+            properties.setProperty("gdx_vsync", "false");
+            var settings = new GdxGamePresentationSettings(prefs, ModMediaCatalog.discover(temp));
+            var shell = new GdxApplicationShell(new String[0], 60, new CoronaPokerApplication(List.of()),
+                    request -> { throw new AssertionError("Unexpected lobby request"); },
+                    new GdxGameLogSink(), settings, new GdxGameText("en"),
+                    language -> {}, IdentityTrustStore.unavailable());
+            Gdx.graphics = graphics;
+
+            update.invoke(shell, 0f);
+            update.invoke(shell, 0.4f);
+            assertEquals(0, monitorQueries.get());
+            assertEquals(List.of(120), caps);
+
+            properties.setProperty(GdxFrameRateLimit.MODE_KEY, "true");
+            update.invoke(shell, 0f);
+            update.invoke(shell, 0.1f);
+            assertEquals(1, monitorQueries.get());
+            refreshRate.set(165);
+            update.invoke(shell, 0.3f);
+            assertEquals(2, monitorQueries.get());
+            assertEquals(List.of(120, 144, 165), caps);
+
+            properties.setProperty(GdxFrameRateLimit.MODE_KEY, "false");
+            update.invoke(shell, 0.4f);
+            assertEquals(2, monitorQueries.get());
+            refreshRate.set(60);
+            properties.setProperty("gdx_vsync", "true");
+            update.invoke(shell, 0f);
+            assertEquals(3, monitorQueries.get());
+            assertEquals(List.of(120, 144, 165, 120, 61), caps);
+
+            properties.setProperty("gdx_vsync", "false");
+            update.invoke(shell, 0.4f);
+            assertEquals(3, monitorQueries.get());
+            refreshRate.set(0);
+            properties.setProperty("gdx_vsync", "true");
+            update.invoke(shell, 0f);
+            refreshRate.set(144);
+            update.invoke(shell, 0.4f);
+            assertEquals(5, monitorQueries.get());
+            assertEquals(List.of(120, 144, 165, 120, 61, 120, 61, 120), caps);
+            assertEquals(List.of(false, true, false, true), swapIntervals);
+        } finally {
+            Gdx.graphics = original;
+        }
     }
 
     @Test

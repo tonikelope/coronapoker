@@ -46,6 +46,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private static final Logger LOGGER = Logger.getLogger(
             GdxApplicationShell.class.getName());
 
+    private static final float FRAME_RATE_MONITOR_POLL_SECONDS = 0.35f;
     private static final AtomicReference<GdxApplicationShell> ACTIVE =
             new AtomicReference<>();
 
@@ -78,7 +79,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private CoronaPokerGdxTable suspendedFinalTable;
     private final LinkedHashSet<CoronaPokerGdxTable> retiredTables = new LinkedHashSet<>();
     private boolean splashCloseScheduled;
-    private float frameRateMonitorPollClock = 1f;
+    private float frameRateMonitorPollClock = FRAME_RATE_MONITOR_POLL_SECONDS;
     private int frameRateMonitorRefresh;
     private int appliedForegroundFps = -1;
     private Boolean appliedVsync;
@@ -405,16 +406,22 @@ final class GdxApplicationShell extends ApplicationAdapter {
     /** Applies the selected cap live and follows the window between monitors. */
     private void updateForegroundFrameRate(float delta) {
         applySelectedVsync(false);
-        frameRateMonitorPollClock += Math.max(0f, delta);
-        if (frameRateMonitorPollClock >= 0.35f) {
-            frameRateMonitorPollClock = 0f;
-            int refreshRate = GdxDisplayModeController.monitorRefreshRate(Gdx.graphics);
-            if (refreshRate > 0) {
-                frameRateMonitorRefresh = refreshRate;
+        int target = presentationSettings.requestedFrameRateLimit();
+        if (appliedVsync || target == 0) {
+            frameRateMonitorPollClock += Math.max(0f, delta);
+            if (frameRateMonitorPollClock >= FRAME_RATE_MONITOR_POLL_SECONDS) {
+                frameRateMonitorPollClock = 0f;
+                int refreshRate = GdxDisplayModeController.monitorRefreshRate(Gdx.graphics);
+                if (refreshRate > 0) {
+                    frameRateMonitorRefresh = refreshRate;
+                }
             }
+            target = presentationSettings.effectiveFrameRateLimit(frameRateMonitorRefresh);
+        } else {
+            // A fixed cap without VSync needs no native monitor query.
+            // Refresh immediately if the player switches to a display-dependent cap.
+            frameRateMonitorPollClock = FRAME_RATE_MONITOR_POLL_SECONDS;
         }
-        int target = presentationSettings.effectiveFrameRateLimit(
-                frameRateMonitorRefresh);
         if (target != appliedForegroundFps) {
             Gdx.graphics.setForegroundFPS(target);
             appliedForegroundFps = target;

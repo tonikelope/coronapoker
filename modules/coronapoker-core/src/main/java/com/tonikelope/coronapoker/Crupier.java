@@ -13432,7 +13432,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         flip_anim_prefetch.clear();
 
         // Rabbit-fee window: the hand that's ending can still accept legitimate rabbit requests
-        // until its bote_sobrante gets folded into the next hand's pot. Save its id BEFORE
+        // until the host seals the next-hand balances. Save its id BEFORE
         // clearing current_hand_id (which happens next, before the HAND_READY barrier) to cover
         // that gap.
         synchronized (getLock_contabilidad()) {
@@ -13557,16 +13557,18 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             }
 
             /*
-             * Snapshot the already-settled odd-chip remainder before taking
-             * lock_game_broadcast.  The broadcast lock is deliberately never
-             * nested under lock_contabilidad elsewhere in the table, so doing
-             * this first preserves the established lock order.  The value is
-             * immutable throughout this next-hand barrier.
+             * Rabbit authorization holds lock_rabbit through its broadcast.
+             * Finish any accepted fee, then close the old window and capture
+             * its remainder together. Release both locks before broadcasting
+             * START so no fee can change the opening balances after the seal.
              */
             final long hostRemainderCents;
-            synchronized (lock_contabilidad) {
-                hostRemainderCents = settlementAmountToCents(
-                        this.bote_sobrante);
+            synchronized (lock_rabbit) {
+                synchronized (lock_contabilidad) {
+                    this.rabbit_fee_window_hand_id = null;
+                    hostRemainderCents = settlementAmountToCents(
+                            this.bote_sobrante);
+                }
             }
 
             // Host tells everyone they can start processing the SRA cascade. Once a

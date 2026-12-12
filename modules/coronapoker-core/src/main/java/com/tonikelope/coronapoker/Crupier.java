@@ -5210,21 +5210,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     }
 
     /**
-     * Locally extends (on behalf of signerNick, with its lock) the DealChain of
-     * every pocket slot except the signer's own (skipSlot). Used by the host
-     * for its own step, the bots' steps, and the testament of a departed peer
-     * (the host derives the lock from the delivered unlock).
-     *
-     * @return false if any extend fails (shouldn't happen with honest data).
+     * Extends the host's pocket chains for the signer. Omits the signer's own
+     * slot and any deferred straddle slot, which is unlocked after the signed
+     * decision. The second slot is -1 when no straddle is deferred.
      */
-    private boolean extendPocketChainsForSigner(String[][] chains, String[] ring, int skipSlot,
-            String signerNick, byte[] signerLock) {
-        return extendPocketChainsForSigner(chains, ring, skipSlot, -1, signerNick, signerLock);
-    }
-
-    // Overload with a SECOND slot to skip (skipSlot2): the blind straddle uses this to NOT remove the
-    // lock from the straddler's 2 slot points during the initial deal (deferred until their signed
-    // decision). skipSlot2 = -1 when there's no deferred straddler.
     private boolean extendPocketChainsForSigner(String[][] chains, String[] ring, int skipSlot, int skipSlot2,
             String signerNick, byte[] signerLock) {
         VerifiableUnlock.KeyContext unlockContext
@@ -5243,6 +5232,66 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 }
                 chains[i][j] = ext.wire;
             }
+        }
+        return true;
+    }
+
+    /** Checks retained pocket material against the installed commitment for this hand. */
+    static byte[] lockForCommittedPocketUnlock(byte[] unlock, byte[] commitment) {
+        if (commitment == null || !RistrettoSRA.isValidScalar(unlock)) {
+            return null;
+        }
+        byte[] lock = RistrettoSRA.getUnlockScalar(unlock);
+        return Arrays.equals(commitment, RistrettoSRA.commitment(lock)) ? lock : null;
+    }
+
+    boolean extendInitialRemotePocketChains(String[][] chains, String[] ring, int signerSlot,
+            int straddlerSlot, GamePeerController peer) {
+        String nick = ring[signerSlot];
+        boolean wasLive = !peer.isExit();
+        if (wasLive) {
+            List<UnlockChainWire.ReqItem> request = new ArrayList<>();
+            for (int i = 0; i < ring.length; i++) {
+                if (i != signerSlot && i != straddlerSlot) {
+                    request.add(new UnlockChainWire.ReqItem(i, i * 2, Arrays.asList(chains[i])));
+                }
+            }
+            List<UnlockChainWire.RespItem> response = requestRemoteUnlockChain(
+                    nick, peer, UNLOCK_PHASE_POCKET, request);
+            if (response != null) {
+                var covered = new HashSet<Integer>();
+                for (UnlockChainWire.RespItem item : response) {
+                    int slot = item.peerIdx;
+                    if (slot >= 0 && slot < ring.length && slot != signerSlot
+                            && slot != straddlerSlot && item.chains.size() == 2) {
+                        chains[slot][0] = item.chains.get(0);
+                        chains[slot][1] = item.chains.get(1);
+                        covered.add(slot);
+                    }
+                }
+                for (int slot = 0; slot < ring.length; slot++) {
+                    if (slot != signerSlot && slot != straddlerSlot && !covered.contains(slot)) {
+                        warnMaliciousPeer(nick, "zero_trust.pocket_unlock_refused");
+                        cancelarManoYDevolverApuestas("zero_trust.pocket_unlock_refused");
+                        return false;
+                    }
+                }
+                return true;
+            }
+            if (tableShutdownRequested()) return false;
+        }
+
+        byte[] storedUnlock = peer.getSra_unlock();
+        if (storedUnlock == null) {
+            String reason = wasLive ? "zero_trust.pocket_unlock_refused" : "peer.unlock_no_testament";
+            if (wasLive) warnMaliciousPeer(nick, reason);
+            cancelarManoYDevolverApuestas(reason);
+            return false;
+        }
+        byte[] lock = lockForCommittedPocketUnlock(storedUnlock, peer_k_pocket.get(nick));
+        if (lock == null || !extendPocketChainsForSigner(chains, ring, signerSlot, straddlerSlot, nick, lock)) {
+            cancelarManoYDevolverApuestas("zero_trust.card_resolve_failed");
+            return false;
         }
         return true;
     }
@@ -5720,58 +5769,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 continue;
             }
 
-            if (!ph.isExit()) {
-                java.util.List<UnlockChainWire.ReqItem> reqItems = new java.util.ArrayList<>();
-                for (int i = 0; i < ringLen; i++) {
-                    if (i != h && i != straddlerSlot) {
-                        reqItems.add(new UnlockChainWire.ReqItem(i, i * 2,
-                                java.util.Arrays.asList(pocketChains[i][0], pocketChains[i][1])));
-                    }
-                }
-                java.util.List<UnlockChainWire.RespItem> resp
-                        = requestRemoteUnlockChain(hNick, ph, UNLOCK_PHASE_POCKET, reqItems);
-                if (resp == null && tableShutdownRequested()) return false;
-                if (resp != null) {
-                    java.util.Set<Integer> covered = new java.util.HashSet<>();
-                    for (UnlockChainWire.RespItem ri : resp) {
-                        if (ri.peerIdx >= 0 && ri.peerIdx < ringLen && ri.peerIdx != h && ri.chains.size() == 2) {
-                            pocketChains[ri.peerIdx][0] = ri.chains.get(0);
-                            pocketChains[ri.peerIdx][1] = ri.chains.get(1);
-                            covered.add(ri.peerIdx);
-                        }
-                    }
-                    // The helper must extend ALL slots != h; a partial RESP would leave a slot
-                    // still locked by the helper. Treat it as a refusal.
-                    boolean allCovered = true;
-                    for (int i = 0; i < ringLen && allCovered; i++) {
-                        if (i != h && i != straddlerSlot && !covered.contains(i)) {
-                            allCovered = false;
-                        }
-                    }
-                    if (!allCovered) {
-                        warnMaliciousPeer(hNick, "zero_trust.pocket_unlock_refused");
-                        cancelarManoYDevolverApuestas("zero_trust.pocket_unlock_refused");
-                        return false;
-                    }
-                } else if (ph.getSra_unlock() != null) {
-                    byte[] hLock = RistrettoSRA.getUnlockScalar(ph.getSra_unlock());
-                    if (!extendPocketChainsForSigner(pocketChains, currentRing, h, hNick, hLock)) {
-                        cancelarManoYDevolverApuestas("zero_trust.card_resolve_failed");
-                        return false;
-                    }
-                } else {
-                    warnMaliciousPeer(hNick, "zero_trust.pocket_unlock_refused");
-                    cancelarManoYDevolverApuestas("zero_trust.pocket_unlock_refused");
-                    return false;
-                }
-            } else if (ph.getSra_unlock() != null) {
-                byte[] hLock = RistrettoSRA.getUnlockScalar(ph.getSra_unlock());
-                if (!extendPocketChainsForSigner(pocketChains, currentRing, h, straddlerSlot, hNick, hLock)) {
-                    cancelarManoYDevolverApuestas("zero_trust.card_resolve_failed");
-                    return false;
-                }
-            } else {
-                cancelarManoYDevolverApuestas("peer.unlock_no_testament");
+            if (!extendInitialRemotePocketChains(pocketChains, currentRing, h, straddlerSlot, ph)) {
                 return false;
             }
         }
@@ -20075,9 +20073,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 // Live peer that didn't respond (or exited): if we have their unlock
                 // (testament) we extend locally; otherwise it's a refusal → abort (the
                 // caller does MISDEAL).
-                if (ph.getSra_unlock() != null) {
-                    byte[] hLock = RistrettoSRA.getUnlockScalar(ph.getSra_unlock());
-                    if (!extendStraddlerChain(chainS, straddlerSlot, hNick, hLock)) {
+                byte[] storedUnlock = ph.getSra_unlock();
+                if (storedUnlock != null) {
+                    byte[] hLock = lockForCommittedPocketUnlock(storedUnlock, peer_k_pocket.get(hNick));
+                    if (hLock == null || !extendStraddlerChain(chainS, straddlerSlot, hNick, hLock)) {
                         return null;
                     }
                 } else {

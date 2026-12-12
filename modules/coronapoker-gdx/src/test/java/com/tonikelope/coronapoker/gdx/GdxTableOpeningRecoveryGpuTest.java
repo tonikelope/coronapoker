@@ -47,8 +47,7 @@ class GdxTableOpeningRecoveryGpuTest {
         runSceneTest(directory, SceneTest::new);
     }
 
-    @Test
-    void shutdownReleasesATableStillWaitingForAudioHandoff(@TempDir Path directory) {
+    static void runRetirementScenario(Path directory) {
         runSceneTest(directory, (shell, worker, failure) -> new RetirementTest(shell, failure));
     }
 

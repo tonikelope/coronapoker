@@ -77,6 +77,12 @@ final class StreamingGifTextureAnimation implements Disposable {
     private StreamingGifTextureAnimation(DataSource source, String label,
             int maxWidth, boolean looping, GifTiming timing,
             boolean mipMaps) {
+        this(source, label, maxWidth, looping, timing, mipMaps, null);
+    }
+
+    private StreamingGifTextureAnimation(DataSource source, String label,
+            int maxWidth, boolean looping, GifTiming timing,
+            boolean mipMaps, LoopingPreparation preparation) {
         this.looping = looping;
         this.mipMaps = mipMaps;
         durationMs = timing == null ? 0L : timing.durationMs();
@@ -84,16 +90,32 @@ final class StreamingGifTextureAnimation implements Disposable {
             decodedWidth = timing.width();
             decodedHeight = timing.height();
         }
-        FrameSize outputSize = timing == null ? null : timing.size();
         Thread worker = new Thread(() -> {
             try {
+                DataSource playbackSource = source;
+                GifTiming playbackTiming = timing;
+                int playbackMaxWidth = maxWidth;
+                if (preparation != null) {
+                    if (disposed || Thread.currentThread().isInterrupted()) return;
+                    PreparedLooping prepared = preparation.prepare();
+                    if (disposed || Thread.currentThread().isInterrupted()) return;
+                    playbackSource = () -> byteArrayInput(prepared.data());
+                    playbackTiming = prepared.timing();
+                    playbackMaxWidth = prepared.maxWidth();
+                    decodedWidth = playbackTiming.width();
+                    decodedHeight = playbackTiming.height();
+                    durationMs = playbackTiming.durationMs();
+                }
+                FrameSize outputSize = playbackTiming == null
+                        ? null : playbackTiming.size();
+                int frameCount = playbackTiming == null
+                        ? -1 : playbackTiming.frameEndMs().length;
                 long cycleOffset = 0L;
-                long cycleDuration = timing == null
-                        ? 0L : timing.durationMs();
+                long cycleDuration = playbackTiming == null
+                        ? 0L : playbackTiming.durationMs();
                 do {
                     long currentOffset = cycleOffset;
-                    decode(source, label, maxWidth,
-                            timing == null ? -1 : timing.frameEndMs().length,
+                    decode(playbackSource, label, playbackMaxWidth, frameCount,
                             outputSize, frame -> {
                         if (disposed) return;
                         decodedWidth = frame.width();
@@ -180,14 +202,11 @@ final class StreamingGifTextureAnimation implements Disposable {
         return new StreamingGifTextureAnimation(() -> byteArrayInput(data), label, maxWidth);
     }
 
-    /**
-     * Opens a memory-bounded animation whose frame timeline repeats exactly as
-     * the source GIF. Metadata is inspected synchronously, but pixel decoding
-     * and scaling remain on the decoder thread.
-     */
-    static StreamingGifTextureAnimation loadLooping(String path, int maxWidth)
-            throws IOException {
-        return loadLooping(prepareLooping(path, maxWidth));
+    /** Inspects an unprepared loop on the same worker that decodes its frames. */
+    static StreamingGifTextureAnimation loadLoopingDeferred(
+            LoopingPreparation preparation, String label) {
+        return new StreamingGifTextureAnimation(null, label, 0, true, null,
+                false, Objects.requireNonNull(preparation, "preparation"));
     }
 
     static PreparedLooping prepareLooping(String path, int maxWidth)
@@ -646,6 +665,11 @@ final class StreamingGifTextureAnimation implements Disposable {
     interface DataSource {
 
         ImageInputStream open() throws IOException;
+    }
+
+    @FunctionalInterface
+    interface LoopingPreparation {
+        PreparedLooping prepare() throws IOException;
     }
 
     private record FrameMetadata(int left, int top, long delayMs,

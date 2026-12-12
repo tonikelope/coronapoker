@@ -1769,7 +1769,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private CompletableFuture<StreamingGifTextureAnimation.PreparedLooping>
             recoveryPreparation;
     private StreamingGifTextureAnimation.PreparedLooping preparedRecovery;
-    private String preparedRecoveryPath = "";
+    private String preparedRecoveryLanguage = "";
     private final ExecutorService creationPreparationExecutor =
             Executors.newSingleThreadExecutor(task -> {
                 Thread worker = new Thread(task,
@@ -20031,13 +20031,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void prepareRecoveryAnimation() {
-        String path = recoveryGifPath();
+        String language = gameText.language().toLowerCase(Locale.ROOT);
         preparedRecovery = null;
-        preparedRecoveryPath = path;
+        preparedRecoveryLanguage = language;
         recoveryPreparation = CompletableFuture.supplyAsync(() -> {
             try {
                 return StreamingGifTextureAnimation.prepareLooping(
-                        path, 1600);
+                        recoveryGifPath(language), 1600);
             } catch (IOException failure) {
                 throw new CompletionException(failure);
             }
@@ -28170,20 +28170,22 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             releaseRecoveryAnimation();
             recoveryAnimationDialog = dialog;
             recoveryAnimationStartedAtNanos = System.nanoTime();
-            String path = recoveryGifPath();
+            String language = gameText.language().toLowerCase(Locale.ROOT);
             try {
                 if (preparedRecovery != null
-                        && path.equals(preparedRecoveryPath)) {
+                        && language.equals(preparedRecoveryLanguage)) {
                     recoveryAnimation =
                             StreamingGifTextureAnimation.loadLooping(
                                     preparedRecovery);
                     preparedRecovery = null;
                 } else {
                     recoveryAnimation =
-                            StreamingGifTextureAnimation.loadLooping(
-                                    path, 1600);
+                            StreamingGifTextureAnimation.loadLoopingDeferred(
+                                    () -> StreamingGifTextureAnimation.prepareLooping(
+                                            recoveryGifPath(language), 1600),
+                                    "recover_" + language + ".gif");
                 }
-            } catch (IOException | RuntimeException missing) {
+            } catch (RuntimeException missing) {
                 recoveryAnimationFailureReported = true;
                 Gdx.app.error("CoronaPoker GDX",
                         "Recovery GIF unavailable", missing);
@@ -28192,8 +28194,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return recoveryAnimation;
     }
 
-    private String recoveryGifPath() {
-        String language = gameText.language().toLowerCase(Locale.ROOT);
+    private static String recoveryGifPath(String language) {
         String localized = "cinematics/misc/recover_" + language + ".gif";
         return Gdx.files.internal(localized).exists()
                 ? localized : "cinematics/misc/recover.gif";
@@ -34059,7 +34060,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         recoveryPreparation = null;
         if (preparation != null) preparation.cancel(true);
         preparedRecovery = null;
-        preparedRecoveryPath = "";
+        preparedRecoveryLanguage = "";
     }
 
     private static final class LiveAudioPlayback {

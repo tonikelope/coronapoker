@@ -25,6 +25,28 @@ import org.junit.jupiter.api.Test;
 class StreamingGifTextureAnimationTest {
 
     @Test
+    void gifBytesSupportSeekingAndBitReadsWithoutAnImageIoCache() throws Exception {
+        byte[] gif = {0x12, (byte) 0xfe, 0x34, 0x56};
+        try (var input = StreamingGifTextureAnimation.byteArrayInput(gif)) {
+            assertFalse(input.isCached());
+            assertEquals(gif.length, input.length());
+            assertEquals(0x12, input.read());
+            assertEquals(7L, input.readBits(3));
+            assertEquals(3, input.getBitOffset());
+
+            input.seek(1L);
+            assertEquals(0, input.getBitOffset());
+            byte[] copy = new byte[4];
+            assertEquals(3, input.read(copy, 1, 3));
+            assertArrayEquals(new byte[]{0, (byte) 0xfe, 0x34, 0x56}, copy);
+            assertEquals(0, input.read(copy, 0, 0));
+            assertEquals(-1, input.read());
+            input.seek(0L);
+            assertEquals(0x12, input.read());
+        }
+    }
+
+    @Test
     void loopingTimelineAdvancesByExactlyOneCycleWithoutFrozenGaps() {
         long cycle = 1_720L;
         long offset = 0L;

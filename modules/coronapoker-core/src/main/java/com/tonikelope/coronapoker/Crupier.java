@@ -11736,6 +11736,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 }
                 map.put("hand_end", abortedAt);
             }
+            // A passive newcomer can send readiness as soon as it has applied
+            // RECOVERDATA. Publish the validated durable ordinal locally before
+            // that snapshot leaves the host so the next-hand check agrees.
+            applyRecoveredHandOrdinal(map);
             enviarDatosClaveRecuperados(pendientes, map);
         } else {
             localEvidence = readLocalRecoverBalanceEvidence();
@@ -12182,9 +12186,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             }
             gameSession().applyRecoveredBuyin(activeBuyin, activeRebuy);
             state_mirror.recoveredBuyin(activeBuyin, activeRebuy);
-            int recoveredContaMano = map.get("conta_mano") != null ? (int) map.get("conta_mano") : 0;
-            if (recoveredContaMano > 0) {
-                setContaManoLocal(recoveredContaMano);
+            if (!gameSession().isHost()) {
+                applyRecoveredHandOrdinal(map);
             }
             double recoveredSb = map.get("sbval") != null ? (double) map.get("sbval") : 0;
             if (recoveredSb > 0) {
@@ -18499,6 +18502,13 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             }
         }
         return new long[]{recoverDeadlineMs, recoverHardCapMs};
+    }
+
+    private void applyRecoveredHandOrdinal(Map<String, Object> recovered) {
+        Integer ordinal = (Integer) recovered.get("conta_mano");
+        if (ordinal != null && ordinal > 0) {
+            setContaManoLocal(ordinal);
+        }
     }
 
     public void enviarDatosClaveRecuperados(ArrayList<String> pendientes, HashMap<String, Object> datos) {

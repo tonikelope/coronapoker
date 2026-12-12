@@ -20,7 +20,6 @@ import java.awt.Composite;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -37,6 +36,7 @@ import javax.imageio.ImageIO;
 import javax.imageio.ImageReader;
 import javax.imageio.metadata.IIOMetadata;
 import javax.imageio.stream.ImageInputStream;
+import javax.imageio.stream.ImageInputStreamImpl;
 import javax.imageio.stream.MemoryCacheImageInputStream;
 import org.w3c.dom.NamedNodeMap;
 import org.w3c.dom.Node;
@@ -146,7 +146,7 @@ final class StreamingGifTextureAnimation implements Disposable {
         if (!handle.exists()) throw new IOException("Missing GIF " + path);
         return new StreamingGifTextureAnimation(() -> {
             try {
-                return cachedInput(handle.readBytes());
+                return byteArrayInput(handle.readBytes());
             } catch (RuntimeException problem) {
                 throw new IOException("Could not read GIF " + path, problem);
             }
@@ -161,7 +161,7 @@ final class StreamingGifTextureAnimation implements Disposable {
             throw new IOException("Missing external GIF " + path);
         }
         return new StreamingGifTextureAnimation(
-                () -> cachedInput(Files.readAllBytes(path)), path.toString(), maxWidth);
+                () -> byteArrayInput(Files.readAllBytes(path)), path.toString(), maxWidth);
     }
 
     static StreamingGifTextureAnimation loadDeferred(DataSource source,
@@ -177,7 +177,7 @@ final class StreamingGifTextureAnimation implements Disposable {
         Objects.requireNonNull(data, "data");
         Objects.requireNonNull(label, "label");
         if (maxWidth <= 0) throw new IllegalArgumentException("maxWidth <= 0");
-        return new StreamingGifTextureAnimation(() -> cachedInput(data), label, maxWidth);
+        return new StreamingGifTextureAnimation(() -> byteArrayInput(data), label, maxWidth);
     }
 
     /**
@@ -220,7 +220,7 @@ final class StreamingGifTextureAnimation implements Disposable {
     static StreamingGifTextureAnimation loadLooping(
             PreparedLooping prepared) {
         Objects.requireNonNull(prepared, "prepared");
-        return new StreamingGifTextureAnimation(() -> cachedInput(prepared.data),
+        return new StreamingGifTextureAnimation(() -> byteArrayInput(prepared.data),
                 prepared.label, prepared.maxWidth, true, prepared.timing, false);
     }
 
@@ -230,7 +230,7 @@ final class StreamingGifTextureAnimation implements Disposable {
         GifTiming original = prepared.timing();
         GifTiming output = new GifTiming(size.width(), size.height(),
                 original.frameEndMs(), original.durationMs());
-        return new StreamingGifTextureAnimation(() -> cachedInput(prepared.data()),
+        return new StreamingGifTextureAnimation(() -> byteArrayInput(prepared.data()),
                 prepared.label(), size.width(), true, output, true);
     }
 
@@ -348,11 +348,38 @@ final class StreamingGifTextureAnimation implements Disposable {
     static void decode(byte[] data, String label, int maxWidth,
             Consumer<CpuFrame> consumer, BooleanSupplier cancelled)
             throws IOException {
-        decode(() -> cachedInput(data), label, maxWidth, -1, null, consumer, cancelled);
+        decode(() -> byteArrayInput(data), label, maxWidth, -1, null, consumer, cancelled);
     }
 
-    private static ImageInputStream cachedInput(byte[] data) throws IOException {
-        return ImageIO.createImageInputStream(new ByteArrayInputStream(data));
+    /** Gives the GIF reader random access directly to the bytes already in memory. */
+    static ImageInputStream byteArrayInput(byte[] data) {
+        return new ImageInputStreamImpl() {
+            @Override
+            public int read() throws IOException {
+                checkClosed();
+                bitOffset = 0;
+                if (streamPos >= data.length) return -1;
+                return data[(int) streamPos++] & 0xff;
+            }
+
+            @Override
+            public int read(byte[] destination, int offset, int length) throws IOException {
+                checkClosed();
+                Objects.checkFromIndexSize(offset, length, destination.length);
+                bitOffset = 0;
+                if (length == 0) return 0;
+                if (streamPos >= data.length) return -1;
+                int count = Math.min(length, data.length - (int) streamPos);
+                System.arraycopy(data, (int) streamPos, destination, offset, count);
+                streamPos += count;
+                return count;
+            }
+
+            @Override
+            public long length() {
+                return data.length;
+            }
+        };
     }
 
     static ImageInputStream progressiveInput(InputStream input) {
@@ -472,9 +499,7 @@ final class StreamingGifTextureAnimation implements Disposable {
 
     static GifTiming inspect(byte[] data, String label, int maxWidth)
             throws IOException {
-        try (ByteArrayInputStream input = new ByteArrayInputStream(data);
-                ImageInputStream imageInput =
-                        ImageIO.createImageInputStream(input)) {
+        try (ImageInputStream imageInput = byteArrayInput(data)) {
             Iterator<ImageReader> readers =
                     ImageIO.getImageReadersByFormatName("gif");
             if (!readers.hasNext()) throw new IOException("No GIF reader available");

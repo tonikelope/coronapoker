@@ -367,6 +367,22 @@ final class TableEventBridgeTest {
                 new TableVisualEvent.AllInRunoutPause(2L, 0L));
     }
 
+    @Test
+    void observerCanClosePresentationBeforeEventDispatch() {
+        TableEventBridge bridge = new TableEventBridge();
+        RecordingRenderer renderer = new RecordingRenderer();
+        bridge.attach(renderer, emptyTable()).toCompletableFuture().join();
+        bridge.observe(event -> bridge.close());
+
+        CompletionStage<Void> publication = bridge.publishAuthoritative(sequence ->
+                new TableVisualEvent.PreparationStatus(sequence,
+                        TableVisualEvent.PreparationStatus.Phase.DRAWING_SEATS));
+
+        assertTrue(publication.toCompletableFuture().isCompletedExceptionally());
+        assertTrue(renderer.events.isEmpty());
+        assertTrue(renderer.closed);
+    }
+
     private static TableSnapshot emptyTable() {
         return new TableSnapshot(0L, "local", TableSnapshot.Street.WAITING,
                 0d, "", false, List.of(), List.of());

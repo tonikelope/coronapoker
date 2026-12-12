@@ -90,6 +90,10 @@ public final class TablePresentation implements AutoCloseable {
                     new IllegalStateException(
                             "CloseTable is the terminal presentation event"));
         }
+        if (closed) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("Table presentation is closed"));
+        }
         long next = sequence.incrementAndGet();
         TableVisualEvent event = Objects.requireNonNull(eventFactory.apply(next), "event");
         if (event.sequence() != next) {

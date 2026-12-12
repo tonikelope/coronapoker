@@ -55,25 +55,29 @@ public final class TableEventBridge implements AutoCloseable {
         Objects.requireNonNull(initialState, "initialState");
         TablePresentation candidate = new TablePresentation(renderer);
         CompletionStage<Void> opening;
-        synchronized (attachmentLock) {
-            if (closed) {
-                candidate.close();
-                throw new IllegalStateException("Table event bridge is closed");
-            }
-            if (!presentation.compareAndSet(null, candidate)) {
-                candidate.close();
-                throw new IllegalStateException("A table renderer is already attached");
-            }
-            try {
-                opening = candidate.open(initialState);
-                while (!pendingAuthoritative.isEmpty()) {
-                    dispatchPending(candidate,
-                            pendingAuthoritative.removeFirst());
+        // Opening and event barriers can close the bridge from the
+        // presentation monitor. Acquire the monitors in that order.
+        synchronized (candidate) {
+            synchronized (attachmentLock) {
+                if (closed) {
+                    candidate.close();
+                    throw new IllegalStateException("Table event bridge is closed");
                 }
-            } catch (RuntimeException error) {
-                presentation.compareAndSet(candidate, null);
-                candidate.close();
-                throw error;
+                if (!presentation.compareAndSet(null, candidate)) {
+                    candidate.close();
+                    throw new IllegalStateException("A table renderer is already attached");
+                }
+                try {
+                    opening = candidate.open(initialState);
+                    while (!pendingAuthoritative.isEmpty()) {
+                        dispatchPending(candidate,
+                                pendingAuthoritative.removeFirst());
+                    }
+                } catch (RuntimeException error) {
+                    presentation.compareAndSet(candidate, null);
+                    candidate.close();
+                    throw error;
+                }
             }
         }
         return Objects.requireNonNull(opening, "renderer opening barrier")
@@ -132,20 +136,22 @@ public final class TableEventBridge implements AutoCloseable {
     public CompletionStage<Void> publishAuthoritative(
             LongFunction<? extends TableVisualEvent> eventFactory) {
         Objects.requireNonNull(eventFactory, "eventFactory");
+        TablePresentation current;
         synchronized (attachmentLock) {
             if (closed) {
                 return CompletableFuture.failedFuture(
                         new IllegalStateException("Table event bridge is closed"));
             }
-            TablePresentation current = presentation.get();
-            if (current != null) {
-                return publishTo(current, eventFactory);
+            current = presentation.get();
+            if (current == null) {
+                CompletableFuture<Void> barrier = new CompletableFuture<>();
+                pendingAuthoritative.addLast(new PendingAuthoritative(
+                        eventFactory, barrier));
+                return barrier;
             }
-            CompletableFuture<Void> barrier = new CompletableFuture<>();
-            pendingAuthoritative.addLast(new PendingAuthoritative(
-                    eventFactory, barrier));
-            return barrier;
         }
+        // Do not enter the presentation monitor while holding attachmentLock.
+        return publishTo(current, eventFactory);
     }
 
     /**

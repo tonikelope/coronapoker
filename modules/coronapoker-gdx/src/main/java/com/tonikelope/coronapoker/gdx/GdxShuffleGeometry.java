@@ -16,6 +16,7 @@ final class GdxShuffleGeometry {
     static final float CYCLE_SECONDS = FRAME_COUNT * FRAME_SECONDS;
     private static final int FALL_FRAMES = 5;
     private static final int RIFFLE_LANDED = CARDS - 1 + FALL_FRAMES;
+    private static final float BRIDGE_CROWN_FRAME = 83f;
     private static final int BRIDGE_RELEASE_START = 84;
     private static final float BRIDGE_CARD_INTERVAL = 1.25f;
     private static final float BRIDGE_CARD_FALL = 4.25f;
@@ -33,6 +34,9 @@ final class GdxShuffleGeometry {
     private static final float MID_BRIDGE_CURVATURE = MID_BRIDGE_TURN / OPEN_BRIDGE_SUPPORT;
     private static final float MID_BRIDGE_HALF_CHORD = (float) Math.sin(MID_BRIDGE_TURN) / MID_BRIDGE_CURVATURE;
     private static final int MID_BRIDGE_PAUSE_FRAMES = 6;
+    private static final float OPENING_SPLIT_START = 3f;
+    private static final float OPENING_SPLIT_END = 20f;
+    private static final float OPENING_CURL_START = 22f;
 
     enum Motion {
         ORIGINAL("Mezcla original", 0, FRAME_COUNT),
@@ -73,6 +77,45 @@ final class GdxShuffleGeometry {
 
         boolean hasBridge() {
             return this == BRIDGE || this == OPEN_BRIDGE || this == MID_BRIDGE;
+        }
+
+        /** Whether two sampled times produce the same mesh at a fixed aspect, view and gather. */
+        boolean samePose(float previous, float elapsed) {
+            if (previous == elapsed) return true;
+            float previousLead = previous / FRAME_SECONDS;
+            float lead = elapsed / FRAME_SECONDS;
+            if (lead < leadFrames) {
+                return previousLead < leadFrames
+                        && stationaryOpeningFrame(previousLead) == stationaryOpeningFrame(lead);
+            }
+            return previousLead >= leadFrames
+                    && stationaryReleaseFrame(releaseFrame(previous)) == stationaryReleaseFrame(releaseFrame(elapsed));
+        }
+
+        private static float stationaryOpeningFrame(float frame) {
+            if (frame <= OPENING_SPLIT_START) return OPENING_SPLIT_START;
+            if (frame >= OPENING_SPLIT_END && frame <= OPENING_CURL_START) return OPENING_SPLIT_END;
+            return frame;
+        }
+
+        private float stationaryReleaseFrame(float frame) {
+            if (!hasBridge()) {
+                if (frame >= RIFFLE_LANDED && frame <= PUSH_START) return RIFFLE_LANDED;
+            } else {
+                if (frame >= BRIDGE_CROWN_FRAME && frame <= BRIDGE_RELEASE_START) return BRIDGE_CROWN_FRAME;
+                if (this == MID_BRIDGE && frame >= BRIDGE_LAST_LANDING && frame <= bridgePushStart()) {
+                    return BRIDGE_LAST_LANDING;
+                }
+            }
+            return frame;
+        }
+
+        private float bridgePushStart() {
+            return this == MID_BRIDGE ? BRIDGE_LAST_LANDING + MID_BRIDGE_PAUSE_FRAMES : BRIDGE_LAST_LANDING;
+        }
+
+        private float releaseFrame(float elapsed) {
+            return MathUtils.clamp(releaseTime(elapsed) / FRAME_SECONDS, 0f, releaseFrames - 1f);
         }
     }
 
@@ -199,7 +242,7 @@ final class GdxShuffleGeometry {
             writeOpening(leadFrame);
             return;
         }
-        float frame = MathUtils.clamp(motion.releaseTime(elapsed) / FRAME_SECONDS, 0f, motion.releaseFrames - 1f);
+        float frame = motion.releaseFrame(elapsed);
         if (motion.hasBridge() && frame > RIFFLE_LANDED) {
             writeBridge(frame, motion);
             return;
@@ -213,8 +256,8 @@ final class GdxShuffleGeometry {
         // Cut two contiguous packets. Once their ends clear, curl them into
         // the original riffle grip. The bottom of the lower packet and the
         // top heel of the upper packet stay at their squared stack heights.
-        float split = smooth((frame - 3f) / 17f);
-        float curl = smooth((frame - 22f) / 21f);
+        float split = smooth((frame - OPENING_SPLIT_START) / (OPENING_SPLIT_END - OPENING_SPLIT_START));
+        float curl = smooth((frame - OPENING_CURL_START) / 21f);
         float approach = smooth((frame - 33f) / 13f);
         writeOffset = 0;
         for (int order = 0; order < CARDS; order++) {
@@ -236,14 +279,12 @@ final class GdxShuffleGeometry {
         boolean open = motion != Motion.BRIDGE;
         float gather = smooth((frame - RIFFLE_LANDED) / (69f - RIFFLE_LANDED));
         float archStart = open ? RIFFLE_LANDED : 69f;
-        float bow = smooth((frame - archStart) / (83f - archStart));
+        float bow = smooth((frame - archStart) / (BRIDGE_CROWN_FRAME - archStart));
         float fullCurvature = open ? OPEN_BRIDGE_CURVATURE : 1.85f;
-        float pushStart = BRIDGE_LAST_LANDING;
         if (motion == Motion.MID_BRIDGE) {
             fullCurvature = MID_BRIDGE_CURVATURE;
-            pushStart += MID_BRIDGE_PAUSE_FRAMES;
         }
-        float pushTime = MathUtils.clamp((frame - pushStart) / BRIDGE_PUSH_FRAMES, 0f, 1f);
+        float pushTime = MathUtils.clamp((frame - motion.bridgePushStart()) / BRIDGE_PUSH_FRAMES, 0f, 1f);
         float square = motion == Motion.MID_BRIDGE ? smooth(pushTime) : pushTime * (2f - pushTime);
         writeOffset = 0;
         for (int order = 0; order < CARDS; order++) {

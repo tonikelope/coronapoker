@@ -3,6 +3,7 @@ package com.tonikelope.coronapoker.gdx;
 
 import static com.tonikelope.coronapoker.gdx.GdxShuffleGeometry.*;
 import static org.junit.jupiter.api.Assertions.*;
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 final class GdxShuffleGeometryTest {
@@ -95,6 +96,73 @@ final class GdxShuffleGeometryTest {
             assertEquals((card + 1) * .32, 88 * mesh.vertices[tip], .00002);
             assertEquals(card % 2 == 0, mesh.vertices[vertex(card, 0, 0)] > 0f);
         }
+    }
+
+    @Test
+    void equalShufflePosesCanReuseTheMeshAndShadowGeometry() {
+        var comparison = new GdxShuffleGeometry();
+        for (Motion motion : Motion.values()) {
+            if (motion.leadFrames > 0) {
+                assertSamePose(comparison, motion, .25f, 2.75f);
+                assertSamePose(comparison, motion, 20.25f, 21.75f);
+            }
+            if (motion.hasBridge()) {
+                assertSamePose(comparison, motion, motion.leadFrames + 83.25f, motion.leadFrames + 83.75f);
+                if (motion == Motion.MID_BRIDGE) {
+                    assertSamePose(comparison, motion, motion.leadFrames + 152.25f, motion.leadFrames + 157.75f);
+                }
+            } else {
+                assertSamePose(comparison, motion, motion.leadFrames + 56.25f, motion.leadFrames + 64.75f);
+            }
+            float end = motion.leadFrames + motion.releaseFrames;
+            assertSamePose(comparison, motion, end - .75f, end);
+        }
+    }
+
+    @Test
+    void movingShufflePosesStayDistinctWithinOneAnimationFrame() {
+        for (Motion motion : Motion.values()) {
+            if (motion.leadFrames > 0) {
+                assertDifferentPoses(motion, 2.75f, 3.25f);
+                assertDifferentPoses(motion, 19.75f, 20.25f);
+                assertDifferentPoses(motion, 21.75f, 22.25f);
+                assertDifferentPoses(motion, motion.leadFrames - .25f, motion.leadFrames + .25f);
+            }
+            if (motion.hasBridge()) {
+                assertDifferentPoses(motion, motion.leadFrames + 82.75f, motion.leadFrames + 83.25f);
+                assertDifferentPoses(motion, motion.leadFrames + 83.75f, motion.leadFrames + 84.25f);
+                if (motion == Motion.MID_BRIDGE) {
+                    assertDifferentPoses(motion, motion.leadFrames + 151.75f, motion.leadFrames + 152.25f);
+                    assertDifferentPoses(motion, motion.leadFrames + 157.75f, motion.leadFrames + 158.25f);
+                }
+            } else {
+                assertDifferentPoses(motion, motion.leadFrames + 55.75f, motion.leadFrames + 56.25f);
+                assertDifferentPoses(motion, motion.leadFrames + 64.75f, motion.leadFrames + 65.25f);
+            }
+            float end = motion.leadFrames + motion.releaseFrames;
+            assertDifferentPoses(motion, end - 1.25f, end - .75f);
+        }
+    }
+
+    private void assertSamePose(GdxShuffleGeometry comparison, Motion motion, float firstFrame, float secondFrame) {
+        float first = firstFrame * FRAME_SECONDS;
+        float second = secondFrame * FRAME_SECONDS;
+        String context = motion + " frames " + firstFrame + " and " + secondFrame;
+        assertTrue(motion.samePose(first, second), context);
+        for (float aspect : new float[]{.60f, STANDARD_ASPECT, .80f}) {
+            for (boolean perspective : new boolean[]{false, true}) {
+                for (float gather : new float[]{0f, .35f}) {
+                    mesh.update(first, motion, aspect, perspective, gather);
+                    comparison.update(second, motion, aspect, perspective, gather);
+                    assertTrue(Arrays.equals(mesh.vertices, comparison.vertices), context);
+                }
+            }
+        }
+    }
+
+    private static void assertDifferentPoses(Motion motion, float firstFrame, float secondFrame) {
+        assertFalse(motion.samePose(firstFrame * FRAME_SECONDS, secondFrame * FRAME_SECONDS),
+                motion + " frames " + firstFrame + " and " + secondFrame);
     }
 
     @Test

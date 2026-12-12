@@ -44,6 +44,15 @@ import static org.junit.jupiter.api.Assertions.*;
 class GdxTableOpeningRecoveryGpuTest {
     @Test
     void failureAndCancellationReleaseTheOpeningSceneBeforeAReplacement(@TempDir Path directory) {
+        runSceneTest(directory, SceneTest::new);
+    }
+
+    @Test
+    void shutdownReleasesATableStillWaitingForAudioHandoff(@TempDir Path directory) {
+        runSceneTest(directory, (shell, worker, failure) -> new RetirementTest(shell, failure));
+    }
+
+    private static void runSceneTest(Path directory, SceneFactory sceneFactory) {
         var prefs = new PreferencesService(directory.resolve("settings.properties"));
         var properties = prefs.properties();
         properties.setProperty(GdxSettingsContract.TABLE_VIEW_KEY, "3d");
@@ -76,11 +85,92 @@ class GdxTableOpeningRecoveryGpuTest {
                     request -> CompletableFuture.failedFuture(new AssertionError("Unexpected lobby request")),
                     new GdxGameLogSink(directory.resolve("table.sqlite")), settings, new GdxGameText("en"),
                     language -> {}, new SqlIdentityTrustStore(database));
-            new Lwjgl3Application(new SceneTest(shell, work, failure), config);
+            new Lwjgl3Application(sceneFactory.create(shell, work, failure), config);
         } finally {
             work.shutdownNow();
         }
         if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    private interface SceneFactory {
+        ApplicationAdapter create(GdxApplicationShell shell, ExecutorService worker, AtomicReference<Throwable> failure);
+    }
+
+    private static final class RetirementTest extends ApplicationAdapter {
+        private final GdxApplicationShell shell;
+        private final AtomicReference<Throwable> failure;
+        private Attempt attempt;
+        private List<Integer> textures;
+        private long deadline;
+        private boolean retiredBeforeExit;
+
+        private RetirementTest(GdxApplicationShell shell, AtomicReference<Throwable> failure) {
+            this.shell = shell;
+            this.failure = failure;
+        }
+
+        @Override public void create() {
+            hidden();
+            shell.create();
+            deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(45);
+        }
+
+        @Override public void resize(int width, int height) {
+            shell.resize(width, height);
+        }
+
+        @Override public void render() {
+            try {
+                assertTrue(System.nanoTime() < deadline, "Timed out before retiring the table");
+                hidden();
+                shell.render();
+                if (field(shell, "startupIntro") != null) return;
+                if (attempt == null) {
+                    attempt = new Attempt();
+                    return;
+                }
+                if (textures != null || !attempt.opening.isDone()) return;
+                attempt.opening.join();
+                Object table = field(shell, "table");
+                assertNotNull(table);
+                textures = fontTextures(table);
+                attempt.session.close();
+                Gdx.app.postRunnable(this::exitBeforeDeferredDisposal);
+            } catch (Throwable problem) {
+                failure.compareAndSet(null, problem);
+                Gdx.app.exit();
+            }
+        }
+
+        private void exitBeforeDeferredDisposal() {
+            try {
+                assertNull(field(shell, "pendingTableOpen"));
+                assertNull(field(shell, "table"));
+                assertNull(field(shell, "suspendedFinalTable"));
+                assertSame(field(shell, "menu"), Gdx.input.getInputProcessor());
+                assertEquals(1, attempt.closed.get());
+                assertTrue(textures.stream().allMatch(GL11C::glIsTexture), "The deferred release already ran");
+                retiredBeforeExit = true;
+                System.out.printf("RETIRED_BEFORE_SHUTDOWN live_textures=%d%n", textures.size());
+            } catch (Throwable problem) {
+                failure.compareAndSet(null, problem);
+            }
+            Gdx.app.exit();
+        }
+
+        @Override public void dispose() {
+            try {
+                shell.dispose();
+                if (!retiredBeforeExit) return;
+                long liveTextures = textures.stream().filter(GL11C::glIsTexture).count();
+                assertEquals(0, liveTextures, "Shutdown left textures from the retired table alive");
+                System.out.printf("RETIRED_SHUTDOWN released=%d visible=0 focused=0 audio=false%n", textures.size());
+            } catch (Throwable problem) {
+                failure.compareAndSet(null, problem);
+            } finally {
+                if (attempt != null) attempt.session.close();
+            }
+        }
     }
 
     private static final class SceneTest extends ApplicationAdapter {

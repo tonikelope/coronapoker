@@ -92,10 +92,12 @@ public final class StatsRepository {
     public List<GameSummary> games() throws SQLException {
         String sql = "SELECT g.*, (SELECT COUNT(*) FROM hand h "
                 + "WHERE h.id_game=g.id AND h.end IS NOT NULL) AS tot_hands "
-                + ", (SELECT COUNT(*) FROM disputed_hands d "
-                + "JOIN hand hd ON hd.id=d.id_hand "
-                + "WHERE hd.id_game=g.id) AS zero_trust_incidents "
-                + "FROM game g ORDER BY g.start DESC";
+                + ", COALESCE(incidents.total, 0) AS zero_trust_incidents "
+                + "FROM game g LEFT JOIN ("
+                + "SELECT h.id_game, COUNT(*) AS total FROM disputed_hands d "
+                + "JOIN hand h ON h.id=d.id_hand GROUP BY h.id_game"
+                + ") incidents ON incidents.id_game=g.id "
+                + "ORDER BY g.start DESC";
         synchronized (database.lock()) {
             Connection connection = database.connection();
             if (!gameHistoryExists(connection)) return List.of();

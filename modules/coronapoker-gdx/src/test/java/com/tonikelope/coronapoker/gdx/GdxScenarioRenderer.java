@@ -1394,7 +1394,7 @@ final class GdxScenarioRenderer implements TableRenderer {
         return observedWarmingSeatRosters.contains(nickname);
     }
 
-    boolean isCurrentTurnOf(String nickname, long hand) {
+    synchronized boolean isCurrentTurnOf(String nickname, long hand) {
         GdxTableViewState projection = state.get();
         return projection != null && currentHand.get() == hand
                 && nickname.equals(projection.snapshot().currentTurnNickname());

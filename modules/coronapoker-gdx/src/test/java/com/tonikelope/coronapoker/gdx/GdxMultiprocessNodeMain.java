@@ -1113,8 +1113,11 @@ public final class GdxMultiprocessNodeMain {
                     }
                 }
             } else {
-                await(() -> renderer.warmingNicknames().contains(
-                                newcomerNickname),
+                // Public runouts can reach the admission boundary while this
+                // control thread waits for RELEASE_HOT_JOIN.
+                await(() -> publicRunoutBootstrap
+                                ? renderer.sawWarmingSeatRoster(newcomerNickname)
+                                : renderer.warmingNicknames().contains(newcomerNickname),
                         Duration.ofSeconds(90),
                         "incumbent hot-join notification");
                 marker("HOT_JOIN_PEER_NOTIFIED", "nick="

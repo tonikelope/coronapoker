@@ -6,10 +6,6 @@ export const docs = `${repo}/blob/master`;
 export const author = 'https://github.com/tonikelope';
 export const mentalPokerPaper = 'https://people.csail.mit.edu/rivest/pubs/SRA81.pdf';
 export const coronaPokerPaper = 'https://doi.org/10.5281/zenodo.24279299';
-export const zeroKnowledgePaper = {
-  url: 'https://link.springer.com/content/pdf/10.1007/0-387-34805-0_60.pdf',
-  title: 'How to Explain Zero-Knowledge Protocols to Your Children',
-};
 export const shufflePapers = {
   bayerGroth: {
     url: 'https://link.springer.com/chapter/10.1007/978-3-642-29011-4_17',
@@ -59,7 +55,7 @@ export const gameLanguages = [
 export const copy = {
   en: {
     title: 'CoronaPoker | Private No-Limit Texas Hold’em',
-    description: 'Host your own poker night. Play private No-Limit Texas Hold’em with friends or configurable bots, with a cryptographically verifiable deal.',
+    description: 'Host your own poker night. Play private No-Limit Texas Hold’em with friends or configurable bots, with cryptographic checks during the deal.',
     skip: 'Skip to content', nav: 'Main navigation', menu: 'Menu', languages: 'Language',
     tableNav: 'The game', galleryNav: 'Gallery', download: 'Download',
     heroLabel: 'No-Limit Texas Hold’em',
@@ -72,23 +68,21 @@ export const copy = {
     tourDownload: 'Download the tour video',
     tableHistory: [
       'CoronaPoker began in 2020 during the COVID-19 lockdown. Tonikelope built it to keep playing Texas Hold’em with friends.',
-      'The open-source game kept growing beyond those first poker nights. It later gained a 3D table and a Mental Poker protocol that lets players verify the shuffle and check that they all played the same hand.',
+      'The open-source game kept growing beyond those first poker nights. It later gained a 3D table and a Mental Poker protocol that lets players check the shuffle proofs and compare their records of the hand.',
     ],
     capture: 'In-game screenshot',
     mental: {
       title: 'Encrypt, shuffle and verify the hand.',
       intro: {
-        beforeMentalPoker: 'When the host prepares the deck alone, they can know every card in advance. CoronaPoker prevents this with a protocol based on the original idea of ',
-        beforeProof: '. On their turn, each human player, including the host, encrypts the deck with their own key, then shuffles it and sends it on to the next player. When the shuffled, encrypted deck comes back to the host, the host cannot see anyone else’s private cards or learn the community cards ahead of time. With advanced cryptographic techniques such as ',
-        proof: 'zero-knowledge proofs',
-        afterProof: ', everyone can verify that the deck was shuffled correctly, without adding, removing or duplicating cards and without revealing their order. At the end, players compare signed receipts to check that they played the same hand.',
+        beforeMentalPoker: 'When the host prepares the deck alone, they can know every card in advance. CoronaPoker shares control of the deck using a protocol based on ',
+        afterMentalPoker: '. Each human player, including the host, adds an encryption lock and shuffles the deck. Players check the submitted shuffle proofs while the cards are still encrypted. At the end, they compare signed receipts to check that they played the same hand.',
       },
       walkthrough: 'Mental Poker in CoronaPoker',
       example: 'Illustration with three players',
       names: ['Alice', 'Bob', 'You'],
       steps: [
         { label: 'Encrypt, then shuffle', body: 'All three of you can reconstruct the starting deck. Alice encrypts the 52 cards, shuffles and sends them to Bob. Bob adds his lock, shuffles and returns the deck to Alice. Alice forwards it to you. You add your lock, shuffle and return it to her.' },
-        { label: 'Verify the deck', body: 'Zero-knowledge proofs let all three of you check each shuffle independently with the locks still on. The shuffle proof catches substitutions, duplicates and inconsistent locks. The diagram shows a duplicate. The examples below also cover changing and removing locks.' },
+        { label: 'Verify the deck', body: 'All three of you can check the shuffle proofs with the locks still on. A failed check blocks the deal. The diagram illustrates a rejected duplicate. The examples below also show how the game checks changes to the locks and their removal.' },
         { label: 'Reveal at the right time', body: 'All the cards pass through Alice, the host. She coordinates lock removals and collects the proofs. She sends Bob his two private cards and sends you yours. Each pair arrives with only its owner’s lock, which they open on their own computer.' },
         { label: 'Compare receipts', body: 'Each game calculates a fingerprint from the encrypted deck, the actions in order, the community cards revealed and the pot payout. At the end, Alice’s game, Bob’s game and yours each sign a receipt with their own fingerprint. Alice relays the receipts. Each game checks the signatures and compares the fingerprints with its own.' },
       ],
@@ -101,7 +95,7 @@ export const copy = {
         communitySlots: 'Rest of the deck, including community cards',
         burnLabel: 'Burned (face down)',
         whatIf: 'What if the host leaves the deck in its original order?',
-        answer: 'A secret, random shuffle by even one honest player is enough to hide the final order from the others. Everyone puts on a fresh lock before shuffling. That also changes the encrypted value of each card, so the host cannot follow it by matching the values before and after the turn.',
+        answer: 'If the other shuffles are fixed independently of one uniformly random shuffle, every final order is equally likely. That describes how the order is generated. The paper explains how the public proof can distinguish some candidate orders in its fixed-input model and what remains open about game privacy.',
         actions: ['Watch Alice’s turn', 'Watch Bob’s turn', 'Take your turn', 'Change Alice’s locks', 'Change Bob’s locks', 'Change your locks'],
         rotation: [
           ['Alice removes her square lock from the community part of the deck.', 'Alice puts her round community lock on those same cards.'],
@@ -124,14 +118,14 @@ export const copy = {
           'Once the community locks are in place, Alice verifies the chain and shares the three copies, the lock changes and the proofs. Bob and you check the chain independently. To check Bob’s turn, all three of you use his proof and the decks he received and returned.',
         ],
         ruleTitle: 'Can Alice fake a copy or a proof?',
-        rule: 'Each game reconstructs the starting deck and checks that the proofs link the copies all the way to the deck used for dealing. If Alice changes a copy, the original proofs that use it fail. To make a valid proof for Bob’s actual turn, Alice would need his key and shuffle order. If a proof fails or is missing, the flop stays locked.',
+        rule: 'Each game reconstructs the starting deck and checks that the proofs link the copies to the deck used for dealing. The check for Bob’s turn uses his input and output decks, expected public key and the context of that hand. A missing or rejected shuffle proof blocks the deal.',
         title: 'Checking Bob’s shuffle with an example',
         example: 'Example with four cards',
         originTitle: 'Where do the weights come from?',
-        originFlow: ['The deck Bob receives and returns', 'SHA-512 fingerprint', 'One weight per input slot'],
-        origin: 'To check Bob’s proof, each of you uses SHA-512 to fingerprint the two encrypted copies, with the cards in order. From that fingerprint, all three of you derive the same weights, one for each position in the deck Bob received.',
+        originFlow: ['The two ordered decks and Bob’s contribution context', 'SHA-512 fingerprint', 'One weight per input slot'],
+        origin: 'To check Bob’s proof, each of you uses the two ordered encrypted copies and the contribution context, including the session, hand and expected public key. From that fingerprint you derive the same weights, one per input position.',
         guide: 'The letters stand for encrypted cards. D′ is D with Bob’s lock. For each version of the deck, the game multiplies each encrypted card by its weight and adds the results. D contributes 11 × D before the shuffle and 11 × D′ after it.',
-        sampleNote: 'The diagram keeps 2, 5, 7 and 11 when you switch options so you can follow weight 11. The game calculates the actual weights from the deck Bob receives and the one he returns.',
+        sampleNote: 'The diagram keeps 2, 5, 7 and 11 fixed to illustrate these two outcomes. The paper describes the remaining questions about the soundness of the full shuffle proof.',
         contribution: 'With weight 11',
         chooser: 'Compare the two outcomes',
         input: 'Alice sends the deck to Bob',
@@ -154,7 +148,7 @@ export const copy = {
         techniques: [
           {
             title: 'Are the same cards still in the deck?', method: 'Bayer–Groth', variant: 'adapted to SRA', paper: 'bayerGroth',
-            body: 'The proof compares the deck Bob received with the one he returned. Each weight follows its card, and adding the same lock to all cards must explain the change between the two sums. Bob keeps his key and the new order secret.',
+            body: 'The proof compares the deck Bob received with the one he returned. Each weight follows its card, and adding the same lock to all cards must explain the change between the two sums. Bob shares the proof and both decks stay encrypted.',
             attack: 'In the diagram, Bob returns C′ twice and leaves out D′. There are still four cards.',
             defense: 'Weight 11 should follow D and multiply D′. Instead, the diagram shows it multiplying another C′. The same new lock on all cards cannot account for that substitution, so the proof fails.',
           },
@@ -180,7 +174,7 @@ export const copy = {
         ],
         showdown: 'At showdown, the players still contesting the pot share their private-card keys in signed messages. Everyone can see those cards, check who won and calculate the payout.',
         timingQuestion: 'Does Alice gain an advantage by seeing the board first?',
-        timingAnswer: 'You and Bob remove your locks from Alice’s copy. She opens the last lock before sending you both your copies. By then, the previous round’s bets are closed and the signed actions are recorded in the hash chain. Alice can no longer change what she bet. Betting resumes after everyone checks the cards.',
+        timingAnswer: 'You and Bob remove your locks from Alice’s copy. She opens the last lock before sending you both your copies. By then, the previous round’s bets are closed and the signed actions are recorded in the hash chain. Each game checks its own copy against Alice’s signed announcement before accepting the cards.',
         locks: 'Locks on your cards', streets: ['Flop', 'Turn', 'River'],
         boardLocks: 'Separate locks for the board',
         delivery: {
@@ -192,7 +186,7 @@ export const copy = {
           privateNote: 'Each player gets a different pair. The cards have only their owner’s lock left.',
           boardNote: 'The cards are the same in all three copies. Each copy has only its recipient’s lock left.',
         },
-        private: 'Only you can see these', sealed: 'Face down', public: 'Visible to everyone',
+        private: 'Opened on your computer', sealed: 'Face down', public: 'Visible to everyone',
         back: 'Back', reset: 'Replay',
         frames: [
           ['Alice removes her lock', 'Your two cards start face down, with a lock from Alice, Bob and you. The community cards have their own set of locks.'],
@@ -227,8 +221,8 @@ export const copy = {
       },
       next: 'Next step',
       detailsTitle: 'Under the hood',
-      details: 'CoronaPoker implements its Mental Poker protocol from scratch using published techniques. SRA encryption over Ristretto255 lets each player add and remove their own lock. An adaptation of Bayer–Groth verifies the shuffle. DLEQ proofs check changes to the community-card locks and each lock removal during the deal. A SHA-256 hash chain links the hand history and pot settlement to the fingerprint in each receipt. Receipts are signed with Ed25519.',
-      signers: 'At hand close, the game signs a receipt on each human participant’s own computer, including the host’s, as long as they are still in the game. If you folded and stayed at the table, your game still signs your receipt. Bots and spectators sit out the receipt exchange.',
+      details: 'CoronaPoker implements its Mental Poker protocol from scratch using published techniques. SRA encryption over Ristretto255 lets each player add and remove their own lock. The shuffle checks use an adaptation of Bayer–Groth. The paper leaves full shuffle soundness and game privacy open and identifies a limit on standalone zero knowledge in a fixed-input model. DLEQ proofs check changes to the community-card locks and each lock removal during the deal. A SHA-256 hash chain links the hand history and pot settlement to the fingerprint in each receipt. Receipts are signed with Ed25519.',
+      signers: 'At hand close, each human still present in the hand’s cryptographic ring signs a receipt on their own computer, including the host. Players who folded or are observing from within the ring also sign. The receipt exchange excludes bots and observers outside the ring.',
       implementationPaperLink: 'Read the paper on CoronaPoker',
       link: 'Read the security specification',
     },
@@ -346,7 +340,7 @@ export const copy = {
   },
   es: {
     title: 'CoronaPoker | Texas Hold’em sin límite en mesas privadas',
-    description: 'Organiza tu propia noche de póker. Juega al Texas Hold’em sin límite con tus amigos o con bots configurables, con un reparto verificable por criptografía.',
+    description: 'Organiza tu propia noche de póker. Juega al Texas Hold’em sin límite con tus amigos o con bots configurables y comprobaciones criptográficas durante el reparto.',
     skip: 'Saltar al contenido', nav: 'Navegación principal', menu: 'Menú', languages: 'Idioma',
     tableNav: 'El juego', galleryNav: 'Galería', download: 'Descargar',
     heroLabel: 'Texas Hold’em sin límite',
@@ -359,23 +353,21 @@ export const copy = {
     tourDownload: 'Descargar el vídeo del tour',
     tableHistory: [
       'CoronaPoker nació en 2020, durante el confinamiento por la COVID-19. Tonikelope lo creó para seguir jugando al Texas Hold’em con sus amigos.',
-      'Aquel juego de código abierto siguió creciendo. Con el tiempo incorporó la mesa en 3D y un protocolo de Mental Poker que permite verificar el barajado y comprobar que todos jugaron la misma mano.',
+      'Aquel juego de código abierto siguió creciendo. Con el tiempo incorporó la mesa en 3D y un protocolo de Mental Poker para comprobar las pruebas de barajado y comparar los registros de la mano.',
     ],
     capture: 'Captura del juego',
     mental: {
       title: 'Cifrar, barajar y verificar la mano.',
       intro: {
-        beforeMentalPoker: 'Cuando el anfitrión prepara el mazo por su cuenta, puede conocer todas las cartas de antemano. CoronaPoker bloquea esto mediante un protocolo basado en la idea original de ',
-        beforeProof: '. En su turno, cada jugador humano, incluido el anfitrión, cifra el mazo con su propia clave, después lo baraja y lo envía al siguiente jugador. Así, cuando el anfitrión recibe el mazo barajado y cifrado de vuelta, no puede ver las cartas privadas ajenas ni anticipar las comunitarias. Gracias a técnicas criptográficas más avanzadas, como las ',
-        proof: 'pruebas de conocimiento cero',
-        afterProof: ', todos pueden verificar que el mazo se ha barajado correctamente, sin introducir, eliminar ni duplicar cartas y sin revelar su orden. Al final, comparan recibos firmados para comprobar que jugaron la misma mano.',
+        beforeMentalPoker: 'Cuando el anfitrión prepara el mazo por su cuenta, puede conocer todas las cartas de antemano. CoronaPoker reparte el control del mazo mediante un protocolo basado en ',
+        afterMentalPoker: '. Cada jugador humano, incluido el anfitrión, añade un candado criptográfico y baraja el mazo. Los jugadores comprueban las pruebas de barajado mientras las cartas siguen cifradas. Al final, comparan recibos firmados para comprobar que jugaron la misma mano.',
       },
       walkthrough: 'Mental Poker en CoronaPoker',
       example: 'Ejemplo con tres jugadores',
       names: ['Alice', 'Bob', 'Tú'],
       steps: [
         { label: 'Cifrar y luego barajar', body: 'Los tres podéis reconstruir el mazo inicial. Alice cifra las 52 cartas, las baraja y se las envía a Bob. Bob añade su candado, baraja y devuelve el mazo a Alice. Alice te lo reenvía. Añades tu candado, barajas y se lo devuelves.' },
-        { label: 'Verificar baraja', body: 'Las pruebas de conocimiento cero permiten que Alice, Bob y tú verifiquéis por separado los tres turnos sin abrir los candados. La prueba de barajado detecta cartas sustituidas, duplicadas o cifradas con un candado distinto. El diagrama muestra un duplicado. Abajo se explica también cómo se comprueba el cambio y la retirada de candados.' },
+        { label: 'Verificar baraja', body: 'Los tres podéis comprobar las pruebas de barajado con los candados puestos. Si falla una comprobación, el reparto se bloquea. El diagrama ilustra un duplicado rechazado. Los ejemplos de abajo también muestran cómo se comprueban el cambio y la retirada de candados.' },
         { label: 'Revelar en su momento', body: 'Todos los envíos pasan por Alice, la anfitriona. Ella coordina la retirada de candados y reúne las pruebas. Le envía a Bob sus dos cartas privadas y a ti las tuyas. Cada par llega con solo el candado de su dueño, que lo abre en su ordenador.' },
         { label: 'Comparar recibos', body: 'Cada juego calcula una huella con el mazo cifrado, las jugadas en orden, las comunitarias que se mostraron y el reparto del bote. Al final, el juego de Alice, el de Bob y el tuyo firman un recibo cada uno con su huella. Alice retransmite los recibos. Cada juego verifica las firmas y compara las huellas con la suya.' },
       ],
@@ -388,7 +380,7 @@ export const copy = {
         communitySlots: 'Resto del mazo, incluidas las comunitarias',
         burnLabel: 'Quemada (boca abajo)',
         whatIf: '¿Y si el anfitrión deja el mazo en su orden inicial?',
-        answer: 'Basta con que un jugador honesto baraje al azar y en secreto para que los demás pierdan la pista del orden final. Además, cada jugador pone su candado antes de barajar. Así cambia el valor cifrado de cada carta y el anfitrión no puede seguirla comparando los valores de antes y de después.',
+        answer: 'Si los demás barajados se fijan con independencia de un barajado uniforme, todos los órdenes finales son igual de probables. Esto describe cómo se genera el orden. El artículo explica cómo la prueba pública distingue ciertos órdenes posibles en el modelo de entradas fijas y qué queda abierto sobre la privacidad de la partida.',
         actions: ['Ver el turno de Alice', 'Ver el turno de Bob', 'Jugar tu turno', 'Cambiar los candados de Alice', 'Cambiar los candados de Bob', 'Cambiar tus candados'],
         rotation: [
           ['Alice quita su candado cuadrado del bloque de las comunitarias.', 'Alice pone su candado comunitario redondo en esas mismas cartas.'],
@@ -411,14 +403,14 @@ export const copy = {
           'Tras cambiar los candados de las comunitarias, Alice verifica la cadena y comparte las tres copias, los cambios de candado y las pruebas. Bob y tú verificáis por vuestra cuenta. Para comprobar el turno de Bob, los tres usáis su prueba, el mazo que recibió y el que devolvió.',
         ],
         ruleTitle: '¿Y si Alice cambia una copia o una prueba?',
-        rule: 'Cada uno reconstruye el mazo inicial y comprueba que las pruebas enlazan las copias hasta el mazo del reparto. Si Alice cambia una copia, fallan las pruebas originales que la usan. Para generar una prueba válida del turno real de Bob, Alice necesitaría su clave y saber cómo barajó. Si falta o falla una prueba, el flop sigue cerrado.',
+        rule: 'Cada juego reconstruye el mazo inicial y comprueba que las pruebas enlazan las copias hasta el mazo del reparto. La comprobación de Bob usa el mazo de entrada, el de salida, la clave pública esperada y el contexto de la mano. Si falta o se rechaza una prueba de barajado, el reparto se bloquea.',
         title: 'Ejemplo de verificación del barajado de Bob',
         example: 'Ejemplo con cuatro cartas',
         originTitle: '¿De dónde salen los pesos?',
-        originFlow: ['El mazo que Bob recibe y devuelve', 'Huella SHA-512', 'Un peso por posición de entrada'],
-        origin: 'Para comprobar la prueba de Bob, cada uno calcula una huella SHA-512 con las dos copias cifradas, tomando las cartas en su orden. De esa huella los tres obtenéis los mismos pesos, uno por cada posición del mazo que Bob recibió.',
+        originFlow: ['Dos mazos ordenados y el contexto de Bob', 'Huella SHA-512', 'Un peso por posición de entrada'],
+        origin: 'Para comprobar la prueba de Bob, cada uno usa las dos copias cifradas y ordenadas y el contexto de la contribución, incluida la sesión, la mano y la clave pública esperada. De esa huella obtenéis los mismos pesos, uno por posición de entrada.',
         guide: 'Las letras representan cartas cifradas. D′ es D con el candado de Bob. Para cada versión del mazo se multiplica cada carta cifrada por su peso y se suman los resultados. D aporta 11 × D antes de barajar y 11 × D′ después.',
-        sampleNote: 'El dibujo mantiene 2, 5, 7 y 11 al cambiar de opción para que puedas seguir el peso 11. En el juego, los pesos salen del mazo que Bob recibe y del que devuelve.',
+        sampleNote: 'El dibujo mantiene fijos los pesos 2, 5, 7 y 11 para ilustrar estos dos resultados. El artículo explica las preguntas abiertas sobre la solidez de la prueba de barajado completa.',
         contribution: 'Con el peso 11',
         chooser: 'Compara los dos resultados',
         input: 'Alice envía el mazo a Bob',
@@ -441,7 +433,7 @@ export const copy = {
         techniques: [
           {
             title: '¿Siguen las mismas cartas en el mazo?', method: 'Bayer–Groth', variant: 'adaptado a SRA', paper: 'bayerGroth',
-            body: 'La prueba compara el mazo que Bob recibió con el que devuelve. Cada peso sigue a su carta y el mismo candado nuevo aplicado a todas debe explicar el cambio entre las dos sumas. Bob mantiene en secreto su clave y el nuevo orden.',
+            body: 'La prueba compara el mazo que Bob recibió con el que devuelve. Cada peso sigue a su carta y el mismo candado nuevo aplicado a todas debe explicar el cambio entre las dos sumas. Bob comparte la prueba con ambos mazos aún cifrados.',
             attack: 'En el dibujo, Bob devuelve C′ dos veces y deja fuera D′. Siguen siendo cuatro cartas.',
             defense: 'El peso 11 debe seguir a D y multiplicar a D′. En el dibujo, acaba multiplicando a otra C′. El mismo candado nuevo en todas las cartas no explica esa sustitución y la prueba falla.',
           },
@@ -467,7 +459,7 @@ export const copy = {
         ],
         showdown: 'Si hay showdown, quienes aún se disputan el bote comparten las claves de sus privadas en mensajes firmados. Así todos pueden ver esas cartas, comprobar quién ganó y calcular el reparto del bote.',
         timingQuestion: '¿Le da ventaja a Alice ver primero las comunitarias?',
-        timingAnswer: 'Bob y tú quitáis vuestros candados de la copia de Alice. Ella abre el último antes de enviaros vuestras copias. Las apuestas de la ronda anterior ya están cerradas y las jugadas firmadas constan en la cadena de hashes. Alice ya no puede cambiar lo apostado. La siguiente ronda empieza después de que todos comprobéis las cartas.',
+        timingAnswer: 'Bob y tú quitáis vuestros candados de la copia de Alice. Ella abre el último antes de enviaros vuestras copias. Las apuestas de la ronda anterior ya están cerradas y las jugadas firmadas constan en la cadena de hashes. Cada juego compara su copia con el anuncio firmado de Alice antes de aceptar las cartas.',
         locks: 'Candados de tus cartas', streets: ['Flop', 'Turn', 'River'],
         boardLocks: 'Candados propios de las cartas comunes',
         delivery: {
@@ -479,7 +471,7 @@ export const copy = {
           privateNote: 'Cada jugador recibe dos cartas distintas, protegidas solo por su propio candado.',
           boardNote: 'Las cartas son las mismas en las tres copias. A cada copia solo le queda el candado de su destinatario.',
         },
-        private: 'Solo tú las ves', sealed: 'Boca abajo', public: 'Visibles para todos',
+        private: 'Abiertas en tu equipo', sealed: 'Boca abajo', public: 'Visibles para todos',
         back: 'Atrás', reset: 'Repetir reparto',
         frames: [
           ['Quitar el candado de Alice', 'Tus cartas empiezan boca abajo con un candado de Alice, uno de Bob y uno tuyo. Las cartas comunes tienen sus propios candados.'],
@@ -514,8 +506,8 @@ export const copy = {
       },
       next: 'Siguiente paso',
       detailsTitle: 'Cómo está implementado',
-      details: 'CoronaPoker implementa desde cero su protocolo de Mental Poker con técnicas publicadas. El cifrado SRA sobre Ristretto255 permite a cada jugador poner y quitar su propio candado. Una adaptación de Bayer–Groth verifica el barajado. Las pruebas DLEQ comprueban los cambios de candado de las comunes y cada retirada al repartir. Una cadena de hashes SHA-256 vincula el historial de la mano y el reparto del bote a la huella de cada recibo. Los recibos se firman con Ed25519.',
-      signers: 'Al cerrar la mano, cada participante humano que sigue en la partida firma su recibo desde su propio juego. El anfitrión también firma. Si tiraste tus cartas y seguiste en la mesa, tu juego firma igualmente. Los bots y los espectadores quedan fuera del intercambio de recibos.',
+      details: 'CoronaPoker implementa desde cero su protocolo de Mental Poker con técnicas publicadas. El cifrado SRA sobre Ristretto255 permite a cada jugador poner y quitar su propio candado. Las comprobaciones del barajado usan una adaptación de Bayer–Groth. El artículo deja abiertas la solidez completa del barajado y la privacidad de la partida. También identifica un límite del conocimiento cero autónomo en un modelo con entradas fijadas externamente. Las pruebas DLEQ comprueban los cambios de candado de las comunes y cada retirada al repartir. Una cadena de hashes SHA-256 vincula el historial de la mano y el reparto del bote a la huella de cada recibo. Los recibos se firman con Ed25519.',
+      signers: 'Al cerrar la mano, cada humano que sigue presente en el anillo criptográfico firma un recibo desde su propio equipo, incluido el anfitrión. También firman quienes se retiraron de la mano o siguen como observadores dentro del anillo. Los bots y los observadores ajenos al anillo quedan fuera del intercambio.',
       implementationPaperLink: 'Leer artículo sobre CoronaPoker',
       link: 'Leer la especificación de seguridad',
     },

@@ -1005,6 +1005,60 @@ public final class CoreGameTableFactory implements GameTableFactory {
                 return;
             }
             if (lobby.host()
+                    && (command.command().equals("RABBIT_WINDOW_READY")
+                    || command.command().startsWith("RABBIT_WINDOW_READY#"))) {
+                try {
+                    String[] fields = command.command().split("#", -1);
+                    if (fields.length != 2) {
+                        throw new IllegalArgumentException(
+                                "Malformed Rabbit window readiness");
+                    }
+                    byte[] handId = decodeRabbitWindowHandId(fields[1]);
+                    String nickname = command.peerNickname();
+                    if (hotJoin.isWarming(nickname)) {
+                        return;
+                    }
+                    GamePeerController requester = peers.get(nickname);
+                    if (requester == null || requester.isCpu()
+                            || requester.isExit()) {
+                        throw new IllegalArgumentException(
+                                "Rabbit window readiness source is not an active remote human");
+                    }
+                    dealer.acceptTerminalRabbitReady(nickname, handId);
+                } catch (RuntimeException invalid) {
+                    command.closeSource().run();
+                }
+                return;
+            }
+            if (!lobby.host()
+                    && (command.command().equals("RABBIT_WINDOW_STATE")
+                    || command.command().startsWith("RABBIT_WINDOW_STATE#"))) {
+                try {
+                    if (!command.peerNickname().equals(lobby.serverNickname())) {
+                        throw new IllegalArgumentException(
+                                "Rabbit window state source is not the table host");
+                    }
+                    String[] fields = command.command().split("#", -1);
+                    if (fields.length != 3) {
+                        throw new IllegalArgumentException(
+                                "Malformed Rabbit window state");
+                    }
+                    String phase = fields[1];
+                    switch (phase) {
+                        case "NORMAL", "FINAL", "PREPARE", "OPEN", "SEALED" -> { }
+                        default -> throw new IllegalArgumentException(
+                                "Invalid Rabbit window phase");
+                    }
+                    byte[] handId = decodeRabbitWindowHandId(fields[2]);
+                    if (!local.isCalentando()) {
+                        dealer.acceptTerminalRabbitState(phase, handId);
+                    }
+                } catch (RuntimeException invalid) {
+                    context.channel().close();
+                }
+                return;
+            }
+            if (lobby.host()
                     && command.command().startsWith("REBUYNOW#")) {
                 try {
                     if (hotJoin.isWarming(command.peerNickname())) {
@@ -1492,6 +1546,15 @@ public final class CoreGameTableFactory implements GameTableFactory {
             inbound.closeSource().run();
         }
         return true;
+    }
+
+    private static byte[] decodeRabbitWindowHandId(String encoded) {
+        byte[] handId = Base64.getDecoder().decode(encoded);
+        if (handId.length != RabbitFeeLedger.HAND_BYTES
+                || !Base64.getEncoder().encodeToString(handId).equals(encoded)) {
+            throw new IllegalArgumentException("Invalid Rabbit window hand identity");
+        }
+        return handId;
     }
 
     private static String inboundEnvelope(GameChannel.Inbound inbound,

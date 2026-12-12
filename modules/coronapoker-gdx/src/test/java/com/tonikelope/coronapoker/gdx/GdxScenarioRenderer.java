@@ -111,6 +111,10 @@ final class GdxScenarioRenderer implements TableRenderer {
     private final AtomicInteger doubleRabbitRequests = new AtomicInteger();
     private final CompletableFuture<Void> tenCentRabbitFeeObserved
             = new CompletableFuture<>();
+    private Runnable terminalRabbitPaid;
+    private final List<TableVisualEvent.RabbitResult> terminalRabbitResults
+            = new java.util.ArrayList<>();
+    private boolean terminalRabbitRevealed;
     private final AtomicReference<String> lateRabbitAdmissionNickname
             = new AtomicReference<>();
     private final CompletableFuture<Void> freeRabbitObserved
@@ -286,6 +290,10 @@ final class GdxScenarioRenderer implements TableRenderer {
     void requestTwoRabbitCardsOnHand(long handId) {
         doubleRabbitHand.set(handId);
         doubleRabbitRequests.set(0);
+    }
+
+    void expectTerminalRabbit(Runnable paidFeeObserved) {
+        terminalRabbitPaid = paidFeeObserved;
     }
 
     void deferSecondRabbitUntilAdmission(String nickname) {
@@ -769,6 +777,19 @@ final class GdxScenarioRenderer implements TableRenderer {
                     freeRabbitObserved.complete(null);
                 }
             }
+            if (terminalRabbitPaid != null) {
+                assertEquals(1L, currentHand.get());
+                assertTrue(projection.lastHand(), "Rabbit was not on the final hand");
+                assertEquals(0, endedHands.get(), "Rabbit arrived after hand close");
+                assertEquals("server", rabbit.nickname());
+                int count = terminalRabbitResults.size() + 1;
+                assertTrue(count <= 2, "unexpected extra terminal Rabbit request");
+                assertEquals(count, rabbit.requestCount());
+                long fee = Math.round(rabbit.fee() * 100d);
+                assertEquals(count == 1 ? 0L : 10L, fee);
+                terminalRabbitResults.add(rabbit);
+                if (fee == 10L) terminalRabbitPaid.run();
+            }
             if (Math.round(rabbit.fee() * 100d) == 10L) {
                 tenCentRabbitFeeObserved.complete(null);
             }
@@ -776,7 +797,12 @@ final class GdxScenarioRenderer implements TableRenderer {
             summary.set(close.summary());
             closed.set(true);
         }
-        if (event instanceof TableVisualEvent.PayoutBatch
+        if (terminalRabbitPaid != null && event instanceof TableVisualEvent.RabbitCards rabbit
+                && rabbit.cards().stream().anyMatch(card -> card.card().faceUp()
+                        && !card.card().code().isBlank())) {
+            terminalRabbitRevealed = true;
+        }
+        if (terminalRabbitPaid == null && event instanceof TableVisualEvent.PayoutBatch
                 && currentHand.get() == doubleRabbitHand.get()) {
             // The carry fixture needs the paid request to finish within the
             // previous hand's fee window, before the next balances are sealed.
@@ -2013,6 +2039,29 @@ final class GdxScenarioRenderer implements TableRenderer {
                         observedWarmingSeatRosters.add(nickname);
                     }
                 });
+    }
+
+    synchronized void assertTerminalRabbitComplete(boolean host) {
+        assertEquals(Set.of(1L), preparedHandIds);
+        assertEquals(Set.of(1L), endedHandIds);
+        assertEquals(TableSessionSummary.CloseReason.COMPLETED, summary().reason());
+        assertEquals(1, summary().handCount());
+        assertTrue(sawPlayerAction("server", TableVisualEvent.PlayerAction.ActionKind.FOLD),
+                "the final hand must end by fold with Rabbit slots");
+        assertEquals(2, terminalRabbitResults.size());
+        if (host) assertTrue(terminalRabbitRevealed, "the Rabbit cards were not revealed");
+
+        long stackBeforePaidRabbit = Math.round(terminalRabbitResults.get(0).stackAfter() * 100d);
+        long debitedStack = Math.round(terminalRabbitResults.get(1).stackAfter() * 100d);
+        assertEquals(stackBeforePaidRabbit - 10L, debitedStack);
+        Map<String, Double> finalBalances = balancesByNickname();
+        assertEquals(Set.of("server", "client1"), finalBalances.keySet());
+        assertEquals(debitedStack, Math.round(finalBalances.get("server") * 100d));
+        long buyins = summary().balances().stream()
+                .mapToLong(balance -> Math.round(balance.totalBuyin() * 100d)).sum();
+        assertEquals(buyins - stackBeforePaidRabbit + 10L,
+                Math.round(finalBalances.get("client1") * 100d),
+                "the fold winner must receive the entire remainder including the Rabbit fee");
     }
 
     void assertComplete(int expectedHands) {

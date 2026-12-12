@@ -109,7 +109,9 @@ public enum GameCommandType {
     USERSLIST(Direction.HOST_TO_CLIENT),
     VOICEMSGRULE(Direction.HOST_TO_CLIENT),
     YOUARELATE(Direction.HOST_TO_CLIENT),
-    RIVER_PIECE(Direction.HOST_TO_CLIENT);
+    RIVER_PIECE(Direction.HOST_TO_CLIENT),
+    RABBIT_WINDOW_READY(Direction.CLIENT_TO_HOST),
+    RABBIT_WINDOW_STATE(Direction.HOST_TO_CLIENT);
 
     public enum Direction { CLIENT_TO_HOST, HOST_TO_CLIENT }
 

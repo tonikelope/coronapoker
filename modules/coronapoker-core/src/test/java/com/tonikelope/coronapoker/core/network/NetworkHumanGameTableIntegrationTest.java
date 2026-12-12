@@ -312,6 +312,68 @@ class NetworkHumanGameTableIntegrationTest {
         verifyRunItTwice(RunItTwiceMode.RECOVER);
     }
 
+    @Test
+    void disconnectDuringSecondBoardLeavesHostAndSurvivorWithOneRecoverableHand()
+            throws Exception {
+        DatabaseService hostDb = new DatabaseService(temporary.resolve("rit-loss-host.sqlite").toString());
+        DatabaseService lostDb = new DatabaseService(temporary.resolve("rit-loss-peer.sqlite").toString());
+        DatabaseService survivorDb = new DatabaseService(temporary.resolve("rit-loss-survivor.sqlite").toString());
+        try (hostDb; lostDb; survivorDb) {
+            hostDb.start();
+            lostDb.start();
+            survivorDb.start();
+            int port = reserveLoopbackPort();
+            try (NetworkLobbyGateway hostGateway = runItTwiceGateway("rit-loss-host", hostDb, false);
+                    NetworkLobbyGateway lostGateway = runItTwiceGateway("rit-loss-peer", lostDb, false);
+                    NetworkLobbyGateway survivorGateway = runItTwiceGateway("rit-loss-survivor", survivorDb, false);
+                    LobbySession host = hostGateway.open(runItTwiceRequest(false, "Anfitrion", port))
+                            .get(8, TimeUnit.SECONDS);
+                    LobbySession lost = lostGateway.open(runItTwiceRequest(true, "Desconectado", port))
+                            .get(8, TimeUnit.SECONDS);
+                    LobbySession survivor = survivorGateway.open(runItTwiceRequest(true, "Testigo", port))
+                            .get(8, TimeUnit.SECONDS)) {
+                await(() -> host.snapshot().participants().size() == 3, Duration.ofSeconds(8));
+                host.submit(new LobbyCommand.StartGame()).toCompletableFuture().get(8, TimeUnit.SECONDS);
+                RunItTwiceRenderer hostRenderer = attachRunItTwiceRenderer(host, true, false);
+                attachRunItTwiceRenderer(lost, false, false);
+                RunItTwiceRenderer survivorRenderer = attachRunItTwiceRenderer(survivor, false, false);
+                String handId;
+                List<RunItTwiceAction> actions;
+                try {
+                    hostRenderer.sideBRevealStarted.get(25, TimeUnit.SECONDS);
+                    handId = assertSingleUnsettledHand(hostDb);
+                    assertEquals(handId, assertSingleUnsettledHand(survivorDb));
+                    actions = storedRunItTwiceActions(hostDb);
+                    assertTrue(!actions.isEmpty());
+                    assertEquals(actions, storedRunItTwiceActions(survivorDb));
+                    // Cut only the departing player's local transport. The host still
+                    // observes the production reconnect grace and terminal broadcast.
+                    var transport = LobbySession.class.getDeclaredField("resource");
+                    transport.setAccessible(true);
+                    ((AutoCloseable) transport.get(lost)).close();
+                } finally {
+                    hostRenderer.sideBRevealReleased.complete(null);
+                }
+
+                await(() -> hostRenderer.closedByGame.get() && survivorRenderer.closedByGame.get(),
+                        Duration.ofSeconds(85), () -> "host=" + hostRenderer.diagnostic()
+                                + "; survivor=" + survivorRenderer.diagnostic());
+                CompletableFuture.allOf(hostRenderer.detached, survivorRenderer.detached)
+                        .get(12, TimeUnit.SECONDS);
+                assertRunItTwiceStopBalances(hostRenderer.finalSummary.join(), 3);
+                assertRunItTwiceStopBalances(survivorRenderer.finalSummary.join(), 3);
+                assertEquals(5, hostRenderer.boardA.size());
+                assertEquals(3, hostRenderer.boardB.size());
+                assertEquals(hostRenderer.boardA, survivorRenderer.boardA);
+                assertEquals(hostRenderer.boardB, survivorRenderer.boardB);
+                assertEquals(handId, assertSingleUnsettledHand(hostDb));
+                assertEquals(handId, assertSingleUnsettledHand(survivorDb));
+                assertEquals(actions, storedRunItTwiceActions(hostDb));
+                assertEquals(actions, storedRunItTwiceActions(survivorDb));
+            }
+        }
+    }
+
     private enum RunItTwiceMode { COMPLETE, STOP, RECOVER }
 
     private record RunItTwiceRound(RunItTwiceRenderer host, RunItTwiceRenderer client) { }
@@ -334,8 +396,8 @@ class NetworkHumanGameTableIntegrationTest {
                 initial.client().assertCompletePreflopRunItTwice();
                 return;
             }
-            assertRunItTwiceStopBalances(initial.host().finalSummary.join());
-            assertRunItTwiceStopBalances(initial.client().finalSummary.join());
+            assertRunItTwiceStopBalances(initial.host().finalSummary.join(), 2);
+            assertRunItTwiceStopBalances(initial.client().finalSummary.join(), 2);
             String handId = assertSingleUnsettledHand(hostDb);
             assertEquals(handId, assertSingleUnsettledHand(clientDb));
             if (mode == RunItTwiceMode.RECOVER) {
@@ -406,17 +468,13 @@ class NetworkHumanGameTableIntegrationTest {
                 try {
                     await(() -> host.snapshot().participants().size() == 2, Duration.ofSeconds(8));
                     host.submit(new LobbyCommand.StartGame()).toCompletableFuture().get(8, TimeUnit.SECONDS);
-                    TableSession hostTable = host.tableSession().toCompletableFuture().get(10, TimeUnit.SECONDS);
-                    RunItTwiceRenderer hostRenderer = new RunItTwiceRenderer(hostTable, stopDuringSideB, replay);
-                    hostTable.attach(hostRenderer).toCompletableFuture().get(8, TimeUnit.SECONDS);
-                    TableSession clientTable = client.tableSession().toCompletableFuture().get(10, TimeUnit.SECONDS);
-                    RunItTwiceRenderer clientRenderer = new RunItTwiceRenderer(clientTable, false, replay);
-                    clientTable.attach(clientRenderer).toCompletableFuture().get(8, TimeUnit.SECONDS);
+                    RunItTwiceRenderer hostRenderer = attachRunItTwiceRenderer(host, stopDuringSideB, replay);
+                    RunItTwiceRenderer clientRenderer = attachRunItTwiceRenderer(client, false, replay);
 
                     if (stopDuringSideB) {
                         try {
                             hostRenderer.sideBRevealStarted.get(25, TimeUnit.SECONDS);
-                            hostTable.commands().submit(new TableCommand.StopGame());
+                            hostRenderer.table.commands().submit(new TableCommand.StopGame());
                             clientRenderer.finalSummary.get(12, TimeUnit.SECONDS);
                         } finally {
                             hostRenderer.sideBRevealReleased.complete(null);
@@ -435,6 +493,14 @@ class NetworkHumanGameTableIntegrationTest {
                 host.close();
             }
         }
+    }
+
+    private static RunItTwiceRenderer attachRunItTwiceRenderer(LobbySession session,
+            boolean holdSideBReveal, boolean replay) throws Exception {
+        TableSession table = session.tableSession().toCompletableFuture().get(10, TimeUnit.SECONDS);
+        RunItTwiceRenderer renderer = new RunItTwiceRenderer(table, holdSideBReveal, replay);
+        table.attach(renderer).toCompletableFuture().get(8, TimeUnit.SECONDS);
+        return renderer;
     }
 
     private static int reserveLoopbackPort() throws Exception {
@@ -491,9 +557,9 @@ class NetworkHumanGameTableIntegrationTest {
         }
     }
 
-    private static void assertRunItTwiceStopBalances(TableSessionSummary summary) {
+    private static void assertRunItTwiceStopBalances(TableSessionSummary summary, int seatCount) {
         assertEquals(TableSessionSummary.CloseReason.RECOVERABLE_STOP, summary.reason());
-        assertEquals(2, summary.balances().size());
+        assertEquals(seatCount, summary.balances().size());
         for (TableSessionSummary.PlayerBalance balance : summary.balances()) {
             assertTrue(balance.totalBuyin() > 0d);
             assertEquals(0d, balance.finalStack(),

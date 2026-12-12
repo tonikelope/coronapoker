@@ -213,7 +213,9 @@ final class GdxRiffleShuffle implements Disposable {
     void prepare(float elapsed, View view, GdxShuffleGeometry.Motion motion, float aspect, float gather) {
         float time = view == View.FRONT ? motion.duration() : elapsed;
         boolean perspectiveCorners = view == View.PERSPECTIVE;
-        if (meshGather != gather || meshTime != time || meshMotion != motion || meshAspect != aspect || meshPerspective != perspectiveCorners) {
+        // A held pose also leaves the deck-space light's shadow map unchanged.
+        if (meshGather != gather || meshMotion != motion || meshAspect != aspect
+                || meshPerspective != perspectiveCorners || !motion.samePose(meshTime, time)) {
             meshPerspective = perspectiveCorners;
             meshAspect = aspect;
             meshMotion = motion;

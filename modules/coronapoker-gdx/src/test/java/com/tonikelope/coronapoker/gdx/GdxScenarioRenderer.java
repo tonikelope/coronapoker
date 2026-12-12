@@ -109,7 +109,8 @@ final class GdxScenarioRenderer implements TableRenderer {
     private final AtomicLong foldHand = new AtomicLong(-1L);
     private final AtomicLong doubleRabbitHand = new AtomicLong(-1L);
     private final AtomicInteger doubleRabbitRequests = new AtomicInteger();
-    private final AtomicBoolean sawTenCentRabbitFee = new AtomicBoolean();
+    private final CompletableFuture<Void> tenCentRabbitFeeObserved
+            = new CompletableFuture<>();
     private final Set<String> rabbitHighlightNicknames
             = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicLong allInThroughHand = new AtomicLong(-1L);
@@ -282,7 +283,7 @@ final class GdxScenarioRenderer implements TableRenderer {
     }
 
     boolean sawTenCentRabbitFee() {
-        return sawTenCentRabbitFee.get();
+        return tenCentRabbitFeeObserved.isDone();
     }
 
     void enableRaiseMix() {
@@ -748,11 +749,17 @@ final class GdxScenarioRenderer implements TableRenderer {
                 table.commands().submit(new TableCommand.RequestRabbit());
             }
             if (Math.round(rabbit.fee() * 100d) == 10L) {
-                sawTenCentRabbitFee.set(true);
+                tenCentRabbitFeeObserved.complete(null);
             }
         } else if (event instanceof TableVisualEvent.CloseTable close) {
             summary.set(close.summary());
             closed.set(true);
+        }
+        if (event instanceof TableVisualEvent.PayoutBatch
+                && currentHand.get() == doubleRabbitHand.get()) {
+            // The carry fixture needs the paid request to finish within the
+            // previous hand's fee window, before the next balances are sealed.
+            return tenCentRabbitFeeObserved;
         }
         // The dealer awaits the turn reveal, after publishing the flop's
         // partial result. PartialHand itself is a non-blocking notification.

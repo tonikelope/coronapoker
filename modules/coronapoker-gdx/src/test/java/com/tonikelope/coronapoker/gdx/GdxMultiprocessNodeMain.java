@@ -541,7 +541,7 @@ public final class GdxMultiprocessNodeMain {
                 renderer.foldAutomatically(true);
             }
             if (allInBootstrap && !late) {
-                renderer.gateOnNextPartialHand();
+                renderer.gateOnNextAllInTurn();
             } else if (ritBootstrap && !late) {
                 renderer.gateOnNextRunItTwiceBoard();
             } else if (showdownBootstrap && !late) {

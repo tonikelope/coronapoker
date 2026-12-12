@@ -61,7 +61,7 @@ final class GdxScenarioRenderer implements TableRenderer {
             = new AtomicReference<>();
     private final AtomicBoolean gateConsumed = new AtomicBoolean();
     private final AtomicBoolean heldAction = new AtomicBoolean();
-    private final AtomicBoolean gateNextPartialHand = new AtomicBoolean();
+    private final AtomicBoolean gateNextAllInTurn = new AtomicBoolean();
     private final AtomicBoolean gateNextRunItTwiceBoard
             = new AtomicBoolean();
     private final AtomicBoolean gateNextHandResult = new AtomicBoolean();
@@ -298,8 +298,8 @@ final class GdxScenarioRenderer implements TableRenderer {
         allInCommandSent.set(false);
     }
 
-    void gateOnNextPartialHand() {
-        gateNextPartialHand.set(true);
+    void gateOnNextAllInTurn() {
+        gateNextAllInTurn.set(true);
         heldPresentation.set(null);
     }
 
@@ -754,8 +754,14 @@ final class GdxScenarioRenderer implements TableRenderer {
             summary.set(close.summary());
             closed.set(true);
         }
-        if (event instanceof TableVisualEvent.PartialHand
-                && gateNextPartialHand.compareAndSet(true, false)) {
+        // The dealer awaits the turn reveal, after publishing the flop's
+        // partial result. PartialHand itself is a non-blocking notification.
+        if (event instanceof TableVisualEvent.RevealCommunityCards reveal
+                && reveal.street() == TableSnapshot.Street.TURN
+                && gateNextAllInTurn.compareAndSet(true, false)) {
+            assertEquals(1L, currentHand.get(), "expected the first all-in runout");
+            assertTrue(hasPublicAllInPresentation(snapshot),
+                    "the turn gate must hold the public all-in presentation");
             CompletableFuture<Void> gate = new CompletableFuture<>();
             assertTrue(heldPresentation.compareAndSet(null, gate),
                     "a presentation gate is already active");
@@ -1822,7 +1828,10 @@ final class GdxScenarioRenderer implements TableRenderer {
     }
 
     boolean firstHotJoinHasAllInPresentation() {
-        TableSnapshot snapshot = firstHotJoinState.get();
+        return hasPublicAllInPresentation(firstHotJoinState.get());
+    }
+
+    private static boolean hasPublicAllInPresentation(TableSnapshot snapshot) {
         if (snapshot == null || !snapshot.currentTurnNickname().isBlank()) {
             return false;
         }

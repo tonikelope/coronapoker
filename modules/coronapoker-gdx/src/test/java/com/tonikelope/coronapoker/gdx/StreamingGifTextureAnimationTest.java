@@ -15,11 +15,17 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
 class StreamingGifTextureAnimationTest {
@@ -166,6 +172,48 @@ class StreamingGifTextureAnimationTest {
         try {
             assertEquals(360, animation.width());
             assertTrue(animation.height() > 0);
+            assertTrue(animation.durationSeconds() > 0f);
+        } finally {
+            animation.dispose();
+        }
+    }
+
+    @Test
+    void unpreparedLoopReadsOnItsDecoderAndStartsAtFrameZero() throws Exception {
+        byte[] gif;
+        try (var bytes = new ByteArrayOutputStream()) {
+            assertTrue(ImageIO.write(new BufferedImage(2, 2, BufferedImage.TYPE_INT_RGB),
+                    "gif", bytes));
+            gif = bytes.toByteArray();
+        }
+        Thread invokingThread = Thread.currentThread();
+        CountDownLatch allowPreparation = new CountDownLatch(1);
+        var animation = StreamingGifTextureAnimation.loadLoopingDeferred(() -> {
+            if (Thread.currentThread() == invokingThread) {
+                throw new IOException("GIF opened on the invoking thread");
+            }
+            try {
+                if (!allowPreparation.await(3, TimeUnit.SECONDS)) {
+                    throw new IOException("Test did not release GIF preparation");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new IOException(interrupted);
+            }
+            return StreamingGifTextureAnimation.prepareLooping(gif, "deferred", 2);
+        }, "deferred");
+        try {
+            assertEquals(0f, animation.durationSeconds());
+            allowPreparation.countDown();
+            StreamingGifTextureAnimation.CpuFrame first = null;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+            while (first == null && !animation.failed() && System.nanoTime() < deadline) {
+                first = animation.decodedFrameAt(0f);
+                if (first == null) Thread.sleep(5L);
+            }
+            assertNotNull(first, () -> String.valueOf(animation.failure()));
+            assertEquals(0L, first.startMs());
+            assertEquals(2, first.width());
             assertTrue(animation.durationSeconds() > 0f);
         } finally {
             animation.dispose();

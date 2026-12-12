@@ -6095,10 +6095,12 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private Texture handGeneratorCardTexture(String code) {
-        GdxHandGeneratorCardSource source =
-                GdxHandGeneratorCardSource.resolve(presentationSettings, code);
-        return handGeneratorCardTextures.computeIfAbsent(source.cacheKey(),
+        String deck = presentationSettings.deck();
+        return handGeneratorCardTextures.computeIfAbsent(
+                GdxHandGeneratorCardSource.cacheKey(deck, code),
                 ignored -> {
+            GdxHandGeneratorCardSource source = GdxHandGeneratorCardSource
+                    .resolve(presentationSettings, deck, code);
             Texture texture = new Texture(source.external()
                     ? Gdx.files.absolute(source.externalPath().toString())
                     : Gdx.files.internal(source.internalPath()), true);

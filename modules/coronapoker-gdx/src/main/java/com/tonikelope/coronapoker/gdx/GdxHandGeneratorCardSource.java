@@ -21,8 +21,12 @@ record GdxHandGeneratorCardSource(String deck, String cardCode,
     static GdxHandGeneratorCardSource resolve(
             GdxGamePresentationSettings settings, String cardCode) {
         Objects.requireNonNull(settings, "settings");
+        return resolve(settings, settings.deck(), cardCode);
+    }
+
+    static GdxHandGeneratorCardSource resolve(
+            GdxGamePresentationSettings settings, String deck, String cardCode) {
         String code = Objects.requireNonNull(cardCode, "cardCode");
-        String deck = settings.deck();
         String filename = code + ".jpg";
         if (settings.modDeck(deck)) {
             Optional<Path> external = settings.modAsset(
@@ -40,7 +44,7 @@ record GdxHandGeneratorCardSource(String deck, String cardCode,
                 "images/decks/" + bundled + "/hq/" + filename);
     }
 
-    String cacheKey() {
+    static String cacheKey(String deck, String cardCode) {
         return deck + "/" + cardCode;
     }
 

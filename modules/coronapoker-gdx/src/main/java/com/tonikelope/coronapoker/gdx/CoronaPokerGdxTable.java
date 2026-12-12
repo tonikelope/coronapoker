@@ -33687,7 +33687,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(volumeOverlayFont);
         disposeSafely(mediumUiFont);
         disposeSafely(smallFont);
-        disposeSafely(settingsNumericFont);
+        disposeDialogAndSettingsFonts();
         disposeSafely(versionFont);
         disposeSafely(playerNameFont);
         disposeSafely(stackFont);
@@ -33784,8 +33784,28 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(roundedCardShader);
         disposeSafely(batch);
         disposeSafely(shapes);
+        disposeTableAvatars();
         if (textToSpeech != null) textToSpeech.close();
         if (tableChat != null) tableChat.close();
+    }
+
+    private void disposeDialogAndSettingsFonts() {
+        disposeSafely(dialogAmountFont);
+        disposeSafely(settingsTitleFont);
+        disposeSafely(settingsHeadingFont);
+        disposeSafely(settingsActionFont);
+        disposeSafely(settingsBodyFont);
+        disposeSafely(settingsSmallFont);
+        disposeSafely(settingsNumericFont);
+        disposeSafely(settingsTinyFont);
+    }
+
+    private void disposeTableAvatars() {
+        for (Texture avatarTexture : tableAvatarTextures.values()) {
+            disposeSafely(avatarTexture);
+        }
+        tableAvatarTextures.clear();
+        lastTableAvatars.clear();
     }
 
     private static void disposeSafely(
@@ -33918,14 +33938,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         playerNameFont.dispose();
         stackFont.dispose();
         actionFont.dispose();
-        dialogAmountFont.dispose();
-        settingsTitleFont.dispose();
-        settingsHeadingFont.dispose();
-        settingsActionFont.dispose();
-        settingsBodyFont.dispose();
-        settingsSmallFont.dispose();
-        settingsNumericFont.dispose();
-        settingsTinyFont.dispose();
+        disposeDialogAndSettingsFonts();
         seatActionFont.dispose();
         disposeLocalOutcomeNativeFonts();
         callCostFont.dispose();
@@ -34039,11 +34052,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         disposeSafely(alphaEdgeRenderer);
         disposeSafely(rabbitCostEdgeRenderer);
-        for (Texture avatarTexture : tableAvatarTextures.values()) {
-            avatarTexture.dispose();
-        }
-        tableAvatarTextures.clear();
-        lastTableAvatars.clear();
+        disposeTableAvatars();
         for (SeatChatNotice notice : seatChatNotices.values()) notice.dispose();
         seatChatNotices.clear();
         chatFeed.clear();

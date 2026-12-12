@@ -39,6 +39,7 @@ class GdxMultiprocessScenarioTest {
     private static final int HOT_JOIN_CHURN_CYCLES = 8;
     static final String CONTINUOUS_WAN_SCENARIO = "wan-continuous-congestion";
     static final String WAN_SHOWDOWN_STALL = "wan-showdown-stall";
+    static final String TERMINAL_RABBIT = "terminal-rabbit-paid";
     // Watchdog for a stalled test. The scenario has no performance target.
     static Duration wanWatchdog(int hands) {
         return Duration.ofMinutes(Math.max(15L, 4L * hands));
@@ -134,6 +135,10 @@ class GdxMultiprocessScenarioTest {
     @Timeout(value = 7, unit = TimeUnit.MINUTES)
     void liveHotJoinCarriesAuthenticatedOddChipRemainderIntoFirstActiveHand(
             @TempDir Path root) throws Exception {
+        if (Boolean.getBoolean("coronapoker.qa.rabbitTerminalFee")) {
+            runCompletingScenario(root, TERMINAL_RABBIT, 1, 0, null);
+            return;
+        }
         runLiveHotJoinScenario(root, 0, 1,
                 "live-hot-join-remainder");
     }
@@ -1302,6 +1307,14 @@ class GdxMultiprocessScenarioTest {
                 assertTerminalMisdealOutcome(completed, host, scenario);
             } else {
                 assertMatchingCompletedHistory(completed, scenario, hands);
+            }
+            if (TERMINAL_RABBIT.equals(scenario)) {
+                for (NodeProcess node : completed) {
+                    String log = node.diagnostic();
+                    int fee = log.indexOf("CP_GDX_E2E_TERMINAL_RABBIT_PAID cents=10");
+                    int consensus = log.indexOf("Hand 1 verified: 2 receipts unanimous");
+                    assertTrue(fee >= 0 && consensus > fee, log);
+                }
             }
             if (scenario.equals("controlled-exit")
                     || scenario.equals("allin-controlled-exit")) {

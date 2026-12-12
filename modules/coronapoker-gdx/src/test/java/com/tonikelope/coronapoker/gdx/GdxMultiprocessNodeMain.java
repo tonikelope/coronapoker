@@ -251,6 +251,13 @@ public final class GdxMultiprocessNodeMain {
                 GdxScenarioRenderer renderer = new GdxScenarioRenderer(table,
                         expectedPlayers, productTable, lobby);
                 scenarioRenderer.set(renderer);
+                if (GdxMultiprocessScenarioTest.TERMINAL_RABBIT.equals(config.scenario)) {
+                    renderer.expectTerminalRabbit(() -> marker("TERMINAL_RABBIT_PAID", "cents=10"));
+                    if (config.host()) {
+                        renderer.foldOnHand(1L);
+                        renderer.requestTwoRabbitCardsOnHand(1L);
+                    }
+                }
                 if (config.host() && GdxMultiprocessScenarioTest.WAN_SHOWDOWN_STALL.equals(config.scenario)) {
                     renderer.onFirstShowdownCountdown(() -> marker("WAN_SHOWDOWN_STARTED", ""));
                 }
@@ -331,6 +338,9 @@ public final class GdxMultiprocessNodeMain {
                             "table completion");
                 }
                 assertOutcome(config, renderer);
+                if (GdxMultiprocessScenarioTest.TERMINAL_RABBIT.equals(config.scenario)) {
+                    assertTerminalRabbitDurableBalances(database, renderer);
+                }
                 if (localZeroTrustEvidenceExpected(config)) {
                     assertZeroTrustArtifacts(config, home, database,
                             activeForensicGameLog, renderer);
@@ -4261,7 +4271,8 @@ public final class GdxMultiprocessNodeMain {
                 || "straddle-network-cut".equals(config.scenario)) {
             table.setStraddle(true);
         }
-        if ("live-hot-join-remainder".equals(config.scenario)) {
+        if ("live-hot-join-remainder".equals(config.scenario)
+                || GdxMultiprocessScenarioTest.TERMINAL_RABBIT.equals(config.scenario)) {
             table.setRabbitHunting(
                     NewGameTableDraft.RabbitHunting.FREE_SMALL_BLIND);
         }
@@ -4311,6 +4322,43 @@ public final class GdxMultiprocessNodeMain {
         return input.readLine();
     }
 
+    private static void assertTerminalRabbitDurableBalances(DatabaseService database,
+            GdxScenarioRenderer renderer) throws java.sql.SQLException {
+        java.util.Map<String, Long> durable = new java.util.TreeMap<>();
+        synchronized (database.lock()) {
+            long handId;
+            try (var statement = database.connection().createStatement();
+                    var hands = statement.executeQuery("SELECT id,counter,end FROM hand")) {
+                if (!hands.next() || hands.getInt(2) != 1 || hands.getLong(3) <= 0L) {
+                    throw new AssertionError("terminal Rabbit hand was not durably closed");
+                }
+                handId = hands.getLong(1);
+                if (hands.next()) {
+                    throw new AssertionError("another hand was opened after terminal Rabbit");
+                }
+            }
+            try (var statement = database.connection().prepareStatement(
+                    "SELECT player,stack FROM balance WHERE id_hand=?")) {
+                statement.setLong(1, handId);
+                try (var balances = statement.executeQuery()) {
+                    while (balances.next()) {
+                        String player = balances.getString(1);
+                        if (durable.put(player, Math.round(balances.getDouble(2) * 100d)) != null) {
+                            throw new AssertionError("duplicate terminal balance for " + player);
+                        }
+                    }
+                }
+            }
+        }
+        java.util.Map<String, Long> summary = new java.util.TreeMap<>();
+        renderer.balancesByNickname().forEach((nick, stack) ->
+                summary.put(nick, Math.round(stack * 100d)));
+        if (!durable.equals(summary)) {
+            throw new AssertionError("terminal Rabbit SQLite balances " + durable
+                    + " differ from final table balances " + summary);
+        }
+    }
+
     private static void assertOutcome(Config config,
             GdxScenarioRenderer renderer) {
         if (localZeroTrustEvidenceExpected(config)) {
@@ -4341,6 +4389,10 @@ public final class GdxMultiprocessNodeMain {
             renderer.assertNoUnexpectedReconnects(allowedReconnects);
             renderer.assertShowedExpectedReconnects(
                     requiredVisibleReconnects(config));
+        }
+        if (GdxMultiprocessScenarioTest.TERMINAL_RABBIT.equals(config.scenario)) {
+            renderer.assertTerminalRabbitComplete(config.host());
+            return;
         }
         if ("normal".equals(config.scenario)
                 || config.scenario.startsWith("wan-")) {

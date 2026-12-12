@@ -4216,6 +4216,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     // Per-hand Rabbit sequence and idempotency state. Requests never carry count or fee;
     // the host assigns the sequence and every peer verifies it against this reducer.
     private volatile RabbitFeeLedger rabbit_fee_ledger = null;
+    private final Map<String, Long> rabbit_paid_fees = new HashMap<>();
+    private Map<String, Long> terminal_rabbit_settlement_fees = Map.of();
+    private final Object lock_terminal_rabbit = new Object();
+    private TerminalRabbitWindow terminal_rabbit_window;
     /*
      * Swing charged Rabbit against a table-lifetime counter: the first
      * request was free, not the first request of every hand. Keep that public
@@ -4461,6 +4465,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     private volatile String current_remote_cinematic_b64 = null;
     private volatile boolean rebuy_time = false;
     private volatile boolean last_hand = false;
+    // Both fields are guarded by lock_game_broadcast.
+    private boolean rabbit_settlement_frozen;
+    private Boolean deferred_last_hand;
     private volatile int sqlite_id_game = -1;
     private volatile int sqlite_id_hand = -1;
     // Run-it-twice: silences the showdown SQL INSERT/UPDATE while both boards are settled. The
@@ -8035,9 +8042,19 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             throw new IllegalStateException(
                     "Only the host can schedule the last hand");
         }
-        broadcastGAMECommandFromServer(
-                enabled ? "LASTHAND#1" : "LASTHAND#0", null);
-        applyLastHandState(enabled, false);
+        synchronized (lock_rabbit) {
+            synchronized (lock_game_broadcast) {
+                if (rabbit_settlement_frozen) {
+                    if (!isLast_hand()) {
+                        deferred_last_hand = enabled;
+                    }
+                    return;
+                }
+                broadcastGAMECommandFromServer(
+                        enabled ? "LASTHAND#1" : "LASTHAND#0", null);
+                applyLastHandState(enabled, false);
+            }
+        }
     }
 
     private void applyHandLimitState(int maximumHands) {
@@ -10838,6 +10855,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     public void setShowTime(boolean v) {
         if (v) {
             synchronized (getLock_contabilidad()) {
+                if (!handIdMatches(this.current_hand_id, this.rabbit_open_hand_id)) {
+                    this.rabbit_paid_fees.clear();
+                    this.terminal_rabbit_settlement_fees = Map.of();
+                }
                 this.rabbit_open_hand_id = this.current_hand_id == null
                         ? null : this.current_hand_id.clone();
                 this.rabbit_fee_ledger = this.rabbit_open_hand_id == null ? null
@@ -13837,6 +13858,201 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         }
     }
 
+    private TerminalRabbitWindow terminalRabbitWindowFor(byte[] handId) {
+        synchronized (lock_terminal_rabbit) {
+            if (!handIdMatches(handId, this.current_hand_id)) {
+                return null;
+            }
+            if (terminal_rabbit_window == null || !terminal_rabbit_window.matches(handId)) {
+                terminal_rabbit_window = new TerminalRabbitWindow(handId);
+            }
+            return terminal_rabbit_window;
+        }
+    }
+
+    void acceptTerminalRabbitReady(String nickname, byte[] handId) {
+        TerminalRabbitWindow window = terminalRabbitWindowFor(handId);
+        if (window != null && computeExpectedConsensusSigners().contains(nickname)) {
+            window.acceptReady(nickname);
+        }
+    }
+
+    void acceptTerminalRabbitState(String phase, byte[] handId) {
+        TerminalRabbitWindow window = terminalRabbitWindowFor(handId);
+        if (window != null) {
+            window.acceptPhase(TerminalRabbitWindow.Phase.valueOf(phase));
+        }
+    }
+
+    private void broadcastTerminalRabbitState(TerminalRabbitWindow.Phase phase,
+            String encodedHand) {
+        broadcastGAMECommandFromServer("RABBIT_WINDOW_STATE#" + phase.name()
+                + "#" + encodedHand, null);
+    }
+
+    private void sealTerminalRabbitFees() {
+        synchronized (lock_rabbit) {
+            synchronized (lock_contabilidad) {
+                this.rabbit_fee_window_hand_id = null;
+                this.rabbit_open_hand_id = null;
+                this.rabbit_fee_ledger = null;
+                this.terminal_rabbit_settlement_fees = Map.copyOf(this.rabbit_paid_fees);
+            }
+        }
+    }
+
+    private TerminalRabbitWindow.Phase settleTerminalRabbitWindow(int pauseSeconds)
+            throws InterruptedException {
+        byte[] handId = this.current_hand_id;
+        if (handId == null) {
+            // Let the existing settlement check report the missing hand chain.
+            return isLast_hand() ? TerminalRabbitWindow.Phase.FINAL
+                    : TerminalRabbitWindow.Phase.NORMAL;
+        }
+        TerminalRabbitWindow window = terminalRabbitWindowFor(handId);
+        if (window == null) {
+            return null;
+        }
+        String encodedHand = Base64.getEncoder().encodeToString(handId);
+        long timeout = HAND_READY_PROGRESS_TIMEOUT_MS;
+        boolean host = gameSession().isHost();
+        TerminalRabbitWindow.Phase plan;
+        if (host) {
+            // LASTHAND changes are ordered with this authoritative plan. Once
+            // it is published, a normal hand can only schedule the next hand.
+            synchronized (lock_game_broadcast) {
+                this.rabbit_settlement_frozen = true;
+                plan = !isLast_hand() ? TerminalRabbitWindow.Phase.NORMAL
+                        : configuration().rabbitHunting() == 0 || !hasUnplayedRabbitCards()
+                                ? TerminalRabbitWindow.Phase.FINAL
+                                : TerminalRabbitWindow.Phase.PREPARE;
+                window.acceptPhase(plan);
+                broadcastTerminalRabbitState(plan, encodedHand);
+            }
+        } else {
+            plan = window.awaitPlan(timeout, this::terminalRabbitWaitCancelled);
+            if (plan == null) {
+                return null;
+            }
+            boolean terminal = plan != TerminalRabbitWindow.Phase.NORMAL;
+            if (isLast_hand() != terminal) {
+                setLast_hand(terminal);
+                table_events.publishIfAttached(sequence
+                        -> new TableVisualEvent.LastHandStatus(sequence, terminal));
+            }
+        }
+
+        if (plan != TerminalRabbitWindow.Phase.PREPARE) {
+            if (plan == TerminalRabbitWindow.Phase.FINAL) {
+                sealTerminalRabbitFees();
+            }
+            return plan;
+        }
+
+        // Every player installs its Rabbit ledger before marking this hand ready.
+        // The regular authenticated Rabbit authorizations then precede SEALED on
+        // the same ordered connection, so peers can reproduce the exact debit.
+        if (rabbit_fee_ledger == null || !handIdMatches(handId, rabbit_open_hand_id)) {
+            return null;
+        }
+        int windowSeconds = Math.max(2, pauseSeconds);
+        if (host) {
+            if (!awaitTerminalRabbitReady(window, timeout)) {
+                return null;
+            }
+            synchronized (lock_rabbit) {
+                window.acceptPhase(TerminalRabbitWindow.Phase.OPEN);
+                broadcastTerminalRabbitState(TerminalRabbitWindow.Phase.OPEN, encodedHand);
+            }
+            prepareRabbitCards(true);
+            pausaConBarra(windowSeconds);
+            if (terminalRabbitWaitCancelled()) {
+                return null;
+            }
+            sealTerminalRabbitFees();
+            window.acceptPhase(TerminalRabbitWindow.Phase.SEALED);
+            broadcastTerminalRabbitState(TerminalRabbitWindow.Phase.SEALED, encodedHand);
+        } else {
+            sendGAMECommandToServer("RABBIT_WINDOW_READY#" + encodedHand);
+            if (!window.awaitPhase(TerminalRabbitWindow.Phase.OPEN, timeout,
+                    this::terminalRabbitWaitCancelled)) {
+                return null;
+            }
+            if (window.phase() == TerminalRabbitWindow.Phase.OPEN) {
+                prepareRabbitCards(true);
+            }
+            if (!awaitTerminalRabbitSeal(window, timeout + 1_000L * windowSeconds)) {
+                return null;
+            }
+            sealTerminalRabbitFees();
+        }
+        return TerminalRabbitWindow.Phase.SEALED;
+    }
+
+    private boolean terminalRabbitWaitCancelled() {
+        return tableWaitCancelled() || hasPendingDealerMisdeal();
+    }
+
+    private boolean awaitTerminalRabbitReady(TerminalRabbitWindow window, long timeout)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout);
+        while (!terminalRabbitWaitCancelled()) {
+            long remaining = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+            if (remaining <= 0) {
+                return false;
+            }
+            Set<String> readyPeers = computeExpectedConsensusSigners();
+            readyPeers.remove(gameSession().localNickname());
+            if (window.awaitReady(readyPeers, Math.min(remaining, 250L),
+                    this::terminalRabbitWaitCancelled)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean awaitTerminalRabbitSeal(TerminalRabbitWindow window, long timeout)
+            throws InterruptedException {
+        long remaining = TimeUnit.MILLISECONDS.toNanos(timeout);
+        while (remaining > 0 && !terminalRabbitWaitCancelled()) {
+            long started = System.nanoTime();
+            long interval = Math.max(1L,
+                    Math.min(TimeUnit.NANOSECONDS.toMillis(remaining), 250L));
+            if (window.awaitPhase(TerminalRabbitWindow.Phase.SEALED, interval,
+                    this::terminalRabbitWaitCancelled)) {
+                return true;
+            }
+            if (!gameSession().isPaused()) {
+                remaining -= System.nanoTime() - started;
+            }
+        }
+        return false;
+    }
+
+    private void prepareRabbitCards(boolean requestable) {
+        synchronized (lock_rabbit) {
+            boolean localRabbit = configuration().rabbitHunting() != 0
+                    && !localPlayer().isCalentando() && !localPlayer().isSpectator();
+            if (localRabbit) {
+                procesarCartasComunesRestantes();
+            }
+            for (GameCardController card : communityCards()) {
+                if (!card.isTapada()) {
+                    continue;
+                }
+                if (localRabbit) {
+                    card.taparRabbit();
+                } else {
+                    card.desenfocar();
+                }
+            }
+        }
+        List<Integer> slots = rabbitCardSlots();
+        if (!slots.isEmpty()) {
+            publishRabbitCards(slots, false, requestable);
+        }
+    }
+
     public void RABBIT_REQUEST_HANDLER(RabbitFeeLedger.Request request) {
         if (!gameSession().isHost()) {
             return;
@@ -13851,8 +14067,12 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         game_async.execute(() -> {
             RabbitFeeLedger.Result<RabbitFeeLedger.Authorization> result;
             synchronized (lock_rabbit) {
+                TerminalRabbitWindow terminal = isLast_hand()
+                        ? terminalRabbitWindowFor(request.handId()) : null;
                 if (rabbit_fee_ledger == null || !rabbitFeeMayApply(request.handId(),
-                        this.current_hand_id, this.rabbit_fee_window_hand_id, this.rabbit_open_hand_id)) {
+                        this.current_hand_id, this.rabbit_fee_window_hand_id, this.rabbit_open_hand_id)
+                        || (isLast_hand() && (terminal == null
+                        || terminal.phase() != TerminalRabbitWindow.Phase.OPEN))) {
                     LOGGER.log(Level.WARNING, "Rejecting stale Rabbit request for {0}", request.playerId());
                     return;
                 }
@@ -13927,6 +14147,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                             if (MoneyMath.compare(stack, coste_rabbit) >= 0) {
                                 bote_sobrante += coste_rabbit;
                                 jugador.setStack(stack - coste_rabbit);
+                                if (authorization.feeCents() > 0) {
+                                    rabbit_paid_fees.merge(nick,
+                                            authorization.feeCents(), Math::addExact);
+                                }
                             } else {
                                 coste_rabbit = 0f;
                             }
@@ -14905,12 +15129,23 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             return true;
         }
 
+        if (gameSession().isHost()) {
+            synchronized (lock_rabbit) {
+                synchronized (lock_game_broadcast) {
+                    rabbit_settlement_frozen = false;
+                    Boolean deferred = deferred_last_hand;
+                    deferred_last_hand = null;
+                    if (deferred != null) {
+                        requestLastHand(deferred);
+                    }
+                }
+            }
+        }
         if (configuration().hands() == conta_mano && gameSession().isHost()) {
             if (!table_display.requestHandLimitAction()) {
                 // Renderer-neutral tables do not have the Swing hand counter to
                 // click. The rule belongs to the game state, so enforce it here.
-                broadcastGAMECommandFromServer("LASTHAND#1", null);
-                applyLastHandState(true, false);
+                requestLastHand(true);
             }
         }
 
@@ -17372,7 +17607,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             if (jugador == null) {
                 continue;
             }
-            long boteCents = settlementAmountToCents(jugador.getBote());
+            long boteCents = Math.addExact(settlementAmountToCents(jugador.getBote()),
+                    this.terminal_rabbit_settlement_fees.getOrDefault(jugador.getNickname(), 0L));
             long pagarCents = settlementAmountToCents(jugador.getPagar());
             if (boteCents == 0L && pagarCents == 0L) {
                 continue;
@@ -28991,7 +29227,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                         HashMap<GamePlayerController, GameHandResult> jugadas;
                         HashMap<GamePlayerController, GameHandResult> ganadores;
                         boolean showdownPauseOverlapped = false;
+                        boolean terminalRabbitPresented = false;
                         boolean acceleratedShowdown = presentation_settings.testMode();
+                        double sql_bote_total;
 
                         synchronized (getLock_contabilidad()) {
                             java.util.Iterator<GamePlayerController> iterator = resisten.iterator();
@@ -29004,7 +29242,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
 
                             this.bote.genSidePots();
                             badbeat = false;
-                            double sql_bote_total = this.bote_total;
+                            sql_bote_total = this.bote_total;
                             this.showdown_presentation_pot
                                     = MoneyMath.clean(sql_bote_total);
                             java.util.Map<String, Double> visibleInvestments
@@ -29391,7 +29629,27 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                                 }
                                 this.soundShowdown();
                             }
+                        }
 
+                        int pauseSeconds = acceleratedShowdown ? PAUSA_ENTRE_MANOS_TEST
+                                : showdownPauseSeconds(resisten.size());
+                        if (!this.mano_anulada && !this.rit_sideb_interrupted) {
+                            // The Rabbit worker needs the accounting monitor to debit an
+                            // authorized request. Never wait for its window under that monitor.
+                            TerminalRabbitWindow.Phase rabbitPhase
+                                    = settleTerminalRabbitWindow(pauseSeconds);
+                            if (rabbitPhase == null) {
+                                if (!cancelPendingDealerMisdeal() && !tableWaitCancelled()) {
+                                    failSettlementConsensus("FINAL_RABBIT_WINDOW_NOT_SETTLED",
+                                            Map.of(), currentHandFinalHash(), null);
+                                }
+                                continue;
+                            }
+                            terminalRabbitPresented = rabbitPhase == TerminalRabbitWindow.Phase.SEALED;
+                            showdownPauseOverlapped = terminalRabbitPresented;
+                        }
+
+                        synchronized (getLock_contabilidad()) {
                             // Hand voided by MISDEAL: rollbackAbortedHand already closed it (end
                             // stamped, pot=0, post-refund balances). Re-stamping it here would
                             // write pot=sql_bote_total (captured BEFORE the abort, nonzero if
@@ -29404,6 +29662,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                             // end=0 and the recover replays it. (runSettlementConsensus would also
                             // block on peers that are tearing down, the same trap SIDE-B just hit.)
                             if (!this.mano_anulada && !this.rit_sideb_interrupted) {
+
                                 // Odd chips normally roll into the next hand. On the
                                 // configured final hand there is no next pot, so settle
                                 // that remainder before signing/persisting terminal
@@ -29411,15 +29670,13 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                                 settleFinalHandRemainder();
                                 this.showdownRebuyBalanceReady = true;
                                  // Keep the next-hand countdown independent of the verification notice.
-                                int pauseSeconds = acceleratedShowdown ? PAUSA_ENTRE_MANOS_TEST
-                                        : showdownPauseSeconds(resisten.size());
                                  var pending = ShowdownVerificationWait.schedule(() ->
                                          tableWaitCancelled() || localPlayer().isExit() ? () -> { }
                                                  : game_dialogs.showZeroTrustWait(
                                                          game_text.translate("game.settlement_verification_wait"),
                                                          zeroTrustPopupWidth()));
                                 showdownVerificationWait = pending;
-                                setTiempo_pausa(pauseSeconds);
+                                setTiempo_pausa(terminalRabbitPresented ? 0 : pauseSeconds);
                                  var countdown = game_async.execute(this::waitForPauseCountdown);
                                 try {
                                     // Settlement attestation: absorb who-won-how-much into H_final and
@@ -29445,7 +29702,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                                         // recovery can retry from the last atomic state.
                                         continue;
                                     }
-                                    if (!hasPostSettlementActions()) {
+                                    if (!showdownPauseOverlapped && !hasPostSettlementActions()) {
                                         showdownPauseOverlapped = awaitOverlappingShowdownCountdown(countdown);
                                     }
                                 } finally {
@@ -29494,30 +29751,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                             // hand). Only the table repaint is left.
                             table_display.repaintCommunity();
 
-                            synchronized (lock_rabbit) {
-
-                                if (gameSession().configuration().rabbitHunting() != 0
-                                        && !localPlayer().isCalentando() && !localPlayer().isSpectator()) {
-                                    procesarCartasComunesRestantes();
-                                }
-
-                                for (GameCardController carta : communityCards()) {
-                                    if (carta.isTapada()) {
-                                        if (gameSession().configuration().rabbitHunting() != 0
-                                                && !localPlayer().isCalentando() && !localPlayer().isSpectator()) {
-                                            carta.taparRabbit();
-                                        } else {
-                                            carta.desenfocar();
-                                        }
-                                    }
-                                }
-
-                            }
-
-                            java.util.List<Integer> rabbitSlots
-                                    = rabbitCardSlots();
-                            if (!rabbitSlots.isEmpty()) {
-                                publishRabbitCards(rabbitSlots, false, true);
+                            if (!terminalRabbitPresented) {
+                                prepareRabbitCards(!isLast_hand());
                             }
 
                             startIWTSTHPlayersBlinking();

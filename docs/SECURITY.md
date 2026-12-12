@@ -110,9 +110,11 @@ An SRA cascade has a subtle, devastating weakness if de-locks are unauthenticate
 
 **The fix: chained de-locking with DLEQ proofs.** Each peer commits, per hand, to `K = k * B` for both its pocket and community scalars. These commitments travel in the `MEGAPACKET` and are **bound into `H_0`** (§5.2). When a peer strips its lock it publishes, alongside the result, a Chaum-Pedersen **DLEQ proof** that it used exactly its committed `k` ([`Dleq.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/Dleq.java), [`VerifiableUnlock.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/VerifiableUnlock.java)). De-locks form a **chain** that must start at the committed `MEGAPACKET` point and where every link carries a valid proof under a committed key ([`DealChain.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/DealChain.java)).
 
-For one per-hand lock scalar, `VerifiableUnlock.KeyContext` derives `k`, `k^-1` and `K = k * B` once and reuses those immutable values across that key's card unlocks. This removes repeated deterministic arithmetic only: every residual is still decoded independently, every chain is still verified from its committed anchor, and every unlock still receives a fresh DLEQ proof with a fresh random nonce. No secret is shared across hands and no proof, transcript or residual result is cached.
+For one per-hand lock scalar, `VerifiableUnlock.KeyContext` derives `k`, `k^-1` and `K = k * B` once and reuses those immutable values across that key's card unlocks. A chain verification decodes and checks each residual once and uses the decoded point for its adjacent proofs. Every verification starts at its committed anchor, and each extension uses a fresh DLEQ nonce.
 
 A de-lock chain anchors an unlock to one point in the installed `MEGAPACKET`. Each link proves that the signer used its committed key. The independent shuffle-proof gate authenticates the installed deck before any client extends the chain.
+
+The chain accepts each contributor at most once and requires canonical, nonidentity points. Before delivering a residue, the host verifies that the chain removes every lock in the installed hand ring except the recipient's. This check also applies to the blind straddle's deferred pocket and to community cards after recovery.
 
 Two further guards close the back doors found while hardening this:
 

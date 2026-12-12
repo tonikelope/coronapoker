@@ -21,6 +21,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class VerifiableDealingTest {
@@ -87,6 +88,22 @@ public class VerifiableDealingTest {
         // The whole chain verifies from the committed start.
         assertTrue(VerifiableUnlock.verifyChain(start, residuals, ks, proofs),
                 "an honest chain from the committed slot must verify");
+    }
+
+    @Test
+    public void emptyChainStillRequiresACanonicalNonIdentityAnchor() {
+        byte[] committed = committedSlot(freshLocks(), 12);
+        byte[] identity = new byte[CARD_BYTES];
+        byte[] nonCanonical = identity.clone();
+        nonCanonical[CARD_BYTES - 1] = (byte) 0x80;
+        byte[][] noSteps = new byte[0][];
+        assertTrue(VerifiableUnlock.verifyChain(committed, new byte[][]{committed},
+                noSteps, noSteps));
+        assertFalse(VerifiableUnlock.verifyChain(identity, new byte[][]{identity},
+                noSteps, noSteps));
+        assertFalse(VerifiableUnlock.verifyChain(nonCanonical,
+                new byte[][]{nonCanonical}, noSteps, noSteps));
+        assertNull(VerifiableUnlock.unlockWithProof(identity, freshLocks()[0]));
     }
 
     @Test

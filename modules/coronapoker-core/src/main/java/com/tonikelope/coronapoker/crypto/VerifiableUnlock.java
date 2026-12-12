@@ -90,8 +90,8 @@ public final class VerifiableUnlock {
 
     /**
      * Peer side: strip our lock from {@code residualBefore} and prove we used
-     * our committed key. Returns null if the input point is off-group
-     * (zero-trust reject).
+     * our committed key. The input must be a canonical, nonidentity
+     * Ristretto255 point.
      *
      * @param residualBefore current 32-byte residual handed to us by the host
      * @param lockScalar our per-hand lock scalar k (we derive k^-1 and K = k*B)
@@ -102,9 +102,9 @@ public final class VerifiableUnlock {
 
     public static Step unlockWithProof(byte[] residualBefore,
             KeyContext keyContext) {
-        EdwardsPoint x = Ristretto255.decode(residualBefore);
+        EdwardsPoint x = decodeNonIdentity(residualBefore);
         if (x == null) {
-            return null; // off-group / non-canonical input
+            return null;
         }
         EdwardsPoint xPrime = x.scalarMul(keyContext.inverse); // X' = k^-1 * X
         // Prove log_B(K) = log_{X'}(X) = k, i.e. X = k * X'.
@@ -121,13 +121,20 @@ public final class VerifiableUnlock {
      */
     public static boolean verifyStep(byte[] residualBefore, byte[] residualAfter,
             byte[] committedK, byte[] proof) {
-        EdwardsPoint before = Ristretto255.decode(residualBefore);
-        EdwardsPoint after = Ristretto255.decode(residualAfter);
-        EdwardsPoint k = Ristretto255.decode(committedK);
-        if (before == null || after == null || k == null) {
-            return false;
-        }
-        return Dleq.verify(EdwardsPoint.BASE, k, after, before, proof);
+        return verifyStep(decodeNonIdentity(residualBefore),
+                decodeNonIdentity(residualAfter), committedK, proof);
+    }
+
+    private static boolean verifyStep(EdwardsPoint before, EdwardsPoint after,
+            byte[] committedK, byte[] proof) {
+        EdwardsPoint k = decodeNonIdentity(committedK);
+        return before != null && after != null && k != null
+                && Dleq.verify(EdwardsPoint.BASE, k, after, before, proof);
+    }
+
+    private static EdwardsPoint decodeNonIdentity(byte[] encoded) {
+        EdwardsPoint point = Ristretto255.decode(encoded);
+        return point == null || Ristretto255.isIdentity(point) ? null : point;
     }
 
     /**
@@ -157,10 +164,16 @@ public final class VerifiableUnlock {
                 || committedKs.length != steps || proofs.length != steps) {
             return false;
         }
+        EdwardsPoint before = decodeNonIdentity(committedSlot);
+        if (before == null) {
+            return false;
+        }
         for (int m = 0; m < steps; m++) {
-            if (!verifyStep(residuals[m], residuals[m + 1], committedKs[m], proofs[m])) {
+            EdwardsPoint after = decodeNonIdentity(residuals[m + 1]);
+            if (!verifyStep(before, after, committedKs[m], proofs[m])) {
                 return false;
             }
+            before = after;
         }
         return true;
     }

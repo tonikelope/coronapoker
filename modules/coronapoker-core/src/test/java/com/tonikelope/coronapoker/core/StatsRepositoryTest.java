@@ -127,6 +127,32 @@ final class StatsRepositoryTest {
     }
 
     @Test
+    void historyCountsEveryIncidentIncludingThoseFromAnUnfinishedHand() throws Exception {
+        DatabaseService database = new DatabaseService(
+                temporary.resolve("incidents.db").toString());
+        database.start();
+        try {
+            new CoreGameDatabase(database);
+            seed(database);
+            seedSecondGame(database);
+            try (var statement = database.connection().createStatement()) {
+                statement.executeUpdate("INSERT INTO hand(id,id_game,counter,start) "
+                        + "VALUES(12,7,4,8500)");
+                statement.executeUpdate("INSERT INTO disputed_hands"
+                        + "(id,id_hand,timestamp,receipts,local_h) VALUES"
+                        + "(2,12,8501,X'00',X'01'),(3,12,8502,X'00',X'01')");
+            }
+            var games = new StatsRepository(database).games();
+            assertEquals(List.of(7, 8), games.stream().map(StatsRepository.GameSummary::id).toList());
+            assertEquals(1, games.get(0).hands());
+            assertEquals(3, games.get(0).zeroTrustIncidents());
+            assertEquals(0, games.get(1).zeroTrustIncidents());
+        } finally {
+            database.close();
+        }
+    }
+
+    @Test
     void legacyPlainPlayerNamesRemainReadable() {
         assertEquals(java.util.List.of("plain"),
                 StatsRepository.decodePlayers("plain"));

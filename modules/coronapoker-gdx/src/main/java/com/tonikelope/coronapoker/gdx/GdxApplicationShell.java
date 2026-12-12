@@ -22,6 +22,7 @@ import com.tonikelope.coronapoker.table.TableSnapshot;
 import java.io.IOException;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -75,6 +76,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private TableOpen pendingTableOpen;
     private TableOpen activeTableOpen;
     private CoronaPokerGdxTable suspendedFinalTable;
+    private final LinkedHashSet<CoronaPokerGdxTable> retiredTables = new LinkedHashSet<>();
     private boolean splashCloseScheduled;
     private float frameRateMonitorPollClock = 1f;
     private int frameRateMonitorRefresh;
@@ -775,9 +777,13 @@ final class GdxApplicationShell extends ApplicationAdapter {
         // The persistent background decoder belongs to the frontend and is not
         // disposed with the table. Defer the remaining OpenAL/resource cleanup
         // for two frames so it cannot starve the first clean menu frame.
-        Gdx.app.postRunnable(() -> {
-            Gdx.app.postRunnable(retiredTable::dispose);
-        });
+        if (!retiredTables.add(retiredTable)) return;
+        Gdx.app.postRunnable(() ->
+                Gdx.app.postRunnable(() -> disposeRetiredTable(retiredTable)));
+    }
+
+    private void disposeRetiredTable(CoronaPokerGdxTable retiredTable) {
+        if (retiredTables.remove(retiredTable)) retiredTable.dispose();
     }
 
     /**
@@ -930,6 +936,14 @@ final class GdxApplicationShell extends ApplicationAdapter {
         // process terminates abnormally.
         if (screenWakeLock != null) screenWakeLock.close();
         screenWakeLock = null;
+        // The loop can stop before either audio handoff runnable has executed.
+        for (CoronaPokerGdxTable retiredTable : List.copyOf(retiredTables)) {
+            try {
+                disposeRetiredTable(retiredTable);
+            } catch (RuntimeException error) {
+                LOGGER.log(Level.WARNING, "Could not release a retired GDX table", error);
+            }
+        }
         CoronaPokerGdxTable intro = startupIntro;
         startupIntro = null;
         if (intro != null) intro.dispose();

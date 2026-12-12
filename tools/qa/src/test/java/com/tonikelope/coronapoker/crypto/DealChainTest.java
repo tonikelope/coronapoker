@@ -124,6 +124,32 @@ public class DealChainTest {
     }
 
     @Test
+    public void onlyCompletedRecipientChainCanBeDelivered() {
+        Setup s = new Setup();
+        String[] ring = {"p0", "p1", "p2", "p3", "p4"};
+        List<DealChain.Entry> fullChain = s.honestChain();
+        List<DealChain.Entry> recipientChain = fullChain.subList(0, N - 1);
+
+        assertTrue(DealChain.verifyForRecipient(s.megapacketPoint, recipientChain,
+                s.commitments, ring, "p4"));
+        assertFalse(DealChain.verifyForRecipient(s.megapacketPoint, recipientChain,
+                s.commitments, ring, "p0"));
+        assertTrue(DealChain.verify(s.megapacketPoint, recipientChain.subList(0, 1),
+                s.commitments));
+        assertFalse(DealChain.verifyForRecipient(s.megapacketPoint,
+                recipientChain.subList(0, 1), s.commitments, ring, "p4"));
+    }
+
+    @Test
+    public void contributorCannotExtendTheSameChainTwice() {
+        Setup s = new Setup();
+        List<DealChain.Entry> prefix = s.honestChain().subList(0, 1);
+        assertTrue(DealChain.verify(s.megapacketPoint, prefix, s.commitments));
+        assertNull(DealChain.extend(s.megapacketPoint, DealChain.serialize(prefix),
+                s.commitments, "p0", s.locks[0]));
+    }
+
+    @Test
     public void extendChainsHonestlyAcrossPeersAndRevealsCard() {
         // Models the real flow: each peer takes the incoming chain, verifies it against
         // its OWN committed MEGAPACKET point, strips its lock and appends its proof.

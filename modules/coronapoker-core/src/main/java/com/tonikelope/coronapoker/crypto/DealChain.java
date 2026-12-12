@@ -18,9 +18,12 @@ package com.tonikelope.coronapoker.crypto;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Wire serialization + verification of a per-point de-locking chain for
@@ -117,12 +120,37 @@ public final class DealChain {
      * @param megapacketPoint the committed deck point (chain start X0)
      * @param entries ordered de-locking steps
      * @param commitments nick -> committed key K = k*B (32-byte encoding)
-     * @return true iff the chain starts at megapacketPoint and every step
-     * carries a valid DLEQ under the committed key of the peer that produced it
+     * @return true iff the chain starts at megapacketPoint and every step has
+     * a valid DLEQ under a distinct contributor's committed key
      */
     public static boolean verify(byte[] megapacketPoint, List<Entry> entries,
             Map<String, byte[]> commitments) {
-        if (megapacketPoint == null || megapacketPoint.length != 32 || entries == null) {
+        return commitments != null && verify(megapacketPoint, entries,
+                commitments, new HashSet<>(commitments.keySet()));
+    }
+
+    /**
+     * Verifies the final chain before delivering a residue. Each member of
+     * the installed hand ring except the recipient must have removed its lock.
+     */
+    public static boolean verifyForRecipient(byte[] megapacketPoint,
+            List<Entry> entries, Map<String, byte[]> commitments,
+            String[] handRing, String recipient) {
+        if (handRing == null || recipient == null || commitments == null
+                || entries == null || entries.size() != handRing.length - 1
+                || !commitments.containsKey(recipient)) {
+            return false;
+        }
+        Set<String> remaining = new HashSet<>(Arrays.asList(handRing));
+        return remaining.size() == handRing.length && !remaining.contains(null)
+                && remaining.remove(recipient)
+                && verify(megapacketPoint, entries, commitments, remaining);
+    }
+
+    private static boolean verify(byte[] megapacketPoint, List<Entry> entries,
+            Map<String, byte[]> commitments, Set<String> remaining) {
+        if (megapacketPoint == null || megapacketPoint.length != 32
+                || entries == null || entries.size() > remaining.size()) {
             return false;
         }
         int n = entries.size();
@@ -132,6 +160,9 @@ public final class DealChain {
         residuals[0] = megapacketPoint;
         for (int i = 0; i < n; i++) {
             Entry e = entries.get(i);
+            if (e == null || e.nick == null || !remaining.remove(e.nick)) {
+                return false;
+            }
             byte[] k = commitments.get(e.nick);
             if (k == null) {
                 return false; // unknown / uncommitted peer
@@ -203,11 +234,13 @@ public final class DealChain {
             String myNick, byte[] myLock,
             VerifiableUnlock.KeyContext keyContext) {
         List<Entry> chain = parse(incomingWire);
-        if (chain == null) {
-            return null; // malformed incoming chain
+        if (chain == null || commitments == null || myNick == null || myNick.isEmpty()) {
+            return null;
         }
-        if (!verify(megapacketPoint, chain, commitments)) {
-            return null; // not anchored to the committed point / bad proof / uncommitted key
+        Set<String> remaining = new HashSet<>(commitments.keySet());
+        remaining.remove(myNick);
+        if (!verify(megapacketPoint, chain, commitments, remaining)) {
+            return null;
         }
         byte[] currentResidual = tail(megapacketPoint, chain);
         VerifiableUnlock.Step step = keyContext == null

@@ -5791,7 +5791,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 int pointIdx = i * 2 + j;
                 byte[] point = Arrays.copyOfRange(local_mega_packet, pointIdx * 32, (pointIdx + 1) * 32);
                 java.util.List<DealChain.Entry> ch = DealChain.parse(pocketChains[i][j]);
-                if (ch == null || !DealChain.verify(point, ch, peer_k_pocket)) {
+                if (!DealChain.verifyForRecipient(point, ch, peer_k_pocket,
+                        currentRing, currentRing[i])) {
                     LOGGER.log(Level.SEVERE, "ZERO-TRUST: pocket chain for slot {0} point {1} failed verification", new Object[]{i, j});
                     cancelarManoYDevolverApuestas("zero_trust.card_resolve_failed");
                     return false;
@@ -20093,7 +20094,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             int pointIdx = straddlerSlot * 2 + j;
             byte[] point = Arrays.copyOfRange(this.local_mega_packet, pointIdx * 32, (pointIdx + 1) * 32);
             java.util.List<DealChain.Entry> ch = DealChain.parse(chainS[j]);
-            if (ch == null || !DealChain.verify(point, ch, this.peer_k_pocket)) {
+            if (!DealChain.verifyForRecipient(point, ch, this.peer_k_pocket,
+                    ring, ring[straddlerSlot])) {
                 LOGGER.log(Level.SEVERE, "Deferred straddler pocket chain failed verification (point {0})", pointIdx);
                 return null;
             }
@@ -21420,7 +21422,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 int pointIdx = offset + j;
                 byte[] point = Arrays.copyOfRange(this.local_mega_packet, pointIdx * 32, (pointIdx + 1) * 32);
                 java.util.List<DealChain.Entry> ch = DealChain.parse(e.getValue()[j]);
-                if (ch == null || !DealChain.verify(point, ch, peer_k_community)) {
+                if (!DealChain.verifyForRecipient(point, ch, peer_k_community,
+                        this.active_crypto_ring, e.getKey())) {
                     LOGGER.log(Level.SEVERE, "ZERO-TRUST: community chain for recipient {0} piece {1} failed verification", new Object[]{e.getKey(), j});
                     if (abortOnFail) {
                         cancelarManoYDevolverApuestas("zero_trust.card_resolve_failed");

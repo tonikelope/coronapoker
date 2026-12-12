@@ -2621,6 +2621,13 @@ class GdxMultiprocessScenarioTest {
         }
     }
 
+    private static void awaitHostExitTurn(NodeProcess host, String nickname,
+            long hand) throws Exception {
+        assertTrue(host.await("CP_GDX_E2E_HOST_EXIT_TURN_READY nick="
+                        + nickname + " hand=" + hand, Duration.ofSeconds(80)),
+                host.diagnostic());
+    }
+
     private static void runNewlyAdmittedHotJoinExitScenario(Path root)
             throws Exception {
         int port;
@@ -2657,6 +2664,8 @@ class GdxMultiprocessScenarioTest {
             assertTrue(newcomer.await(
                     "CP_GDX_E2E_HOT_JOIN_ADMISSION_BOUNDARY nick=client2",
                     Duration.ofSeconds(180)), newcomer.diagnostic());
+            // The joining client's local turn can precede the host's turn.
+            awaitHostExitTurn(host, "client2", 2L);
             newcomer.send("EXIT_AFTER_ADMISSION");
             assertTrue(newcomer.await(
                     "CP_GDX_E2E_HOT_JOIN_EXITED nick=client2 phase=admission",
@@ -3066,6 +3075,7 @@ class GdxMultiprocessScenarioTest {
             // Tell the host to snapshot the owner's effective stack before
             // allowing the old process to deliver its authenticated EXIT.
             host.send("EXPECT_ACTIVE_EXIT");
+            awaitHostExitTurn(host, "client1", 1L);
             departing.send("EXIT_ACTIVE_PLAYER");
             assertTrue(departing.await(
                     "CP_GDX_E2E_ACTIVE_REENTRY_EXITED nick=client1",
@@ -3286,6 +3296,7 @@ class GdxMultiprocessScenarioTest {
                     Duration.ofSeconds(210)), departing.diagnostic());
 
             host.send("EXPECT_ADMITTED_EXIT");
+            awaitHostExitTurn(host, "client2", 2L);
             departing.send("EXIT_ADMITTED_OWNER");
             assertTrue(departing.await(
                     "CP_GDX_E2E_ADMITTED_REENTRY_EXITED nick=client2",

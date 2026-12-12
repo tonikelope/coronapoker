@@ -784,6 +784,7 @@ public final class GdxMultiprocessNodeMain {
                     }
                 }
                 if (exitAtAdmission) {
+                    awaitHostExitTurn(renderer, newcomerNickname, 2L);
                     await(() -> !renderer.activeNicknames().contains(
                                     newcomerNickname),
                             Duration.ofSeconds(90),
@@ -1411,6 +1412,7 @@ public final class GdxMultiprocessNodeMain {
 
             if (config.host()) {
                 requireCommand("EXPECT_ACTIVE_EXIT");
+                awaitHostExitTurn(renderer, owner, 1L);
                 await(() -> !renderer.activeNicknames().contains(owner),
                         Duration.ofSeconds(60),
                         "active owner removal at host");
@@ -1854,6 +1856,7 @@ public final class GdxMultiprocessNodeMain {
                 marker("ADMITTED_REENTRY_FIRST_ADMITTED", "nick=" + owner);
 
                 requireCommand("EXPECT_ADMITTED_EXIT");
+                awaitHostExitTurn(renderer, owner, 2L);
                 await(() -> !renderer.activeNicknames().contains(owner),
                         Duration.ofSeconds(90),
                         "admitted late owner removal");
@@ -4636,6 +4639,13 @@ public final class GdxMultiprocessNodeMain {
             }
             Thread.sleep(10L);
         }
+    }
+
+    private static void awaitHostExitTurn(GdxScenarioRenderer renderer,
+            String nickname, long hand) throws Exception {
+        await(() -> renderer.isCurrentTurnOf(nickname, hand),
+                Duration.ofSeconds(75), "host turn before remote exit");
+        marker("HOST_EXIT_TURN_READY", "nick=" + nickname + " hand=" + hand);
     }
 
     private static void await(BooleanSupplier condition, Duration timeout,

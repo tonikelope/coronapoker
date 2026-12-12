@@ -99,11 +99,10 @@ public interface GameAsync {
     final class OwnedAsync implements GameAsync, AutoCloseable {
         private static final long CLOSE_AWAIT_SECONDS = 5L;
         private static final AtomicLong OWNER_SEQUENCE = new AtomicLong();
+        private static final ThreadLocal<OwnedAsync> WORKER_OWNER = new ThreadLocal<>();
 
         private final AtomicBoolean closed = new AtomicBoolean();
         private final ExecutorService executor;
-        private final java.util.Set<Thread> workerThreads
-                = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
         private OwnedAsync(String threadPrefix) {
             String prefix = java.util.Objects.requireNonNull(
@@ -114,10 +113,15 @@ public interface GameAsync {
             long owner = OWNER_SEQUENCE.incrementAndGet();
             AtomicLong taskSequence = new AtomicLong();
             executor = Executors.newCachedThreadPool(task -> {
-                Thread thread = new Thread(task, prefix + "-" + owner + "-"
-                        + taskSequence.incrementAndGet());
+                Thread thread = new Thread(() -> {
+                    WORKER_OWNER.set(this);
+                    try {
+                        task.run();
+                    } finally {
+                        WORKER_OWNER.remove();
+                    }
+                }, prefix + "-" + owner + "-" + taskSequence.incrementAndGet());
                 thread.setDaemon(true);
-                workerThreads.add(thread);
                 return thread;
             });
         }
@@ -167,7 +171,7 @@ public interface GameAsync {
                 // attempt to persist into the closed database.  Wait for owned
                 // work when close comes from outside this executor.  A worker is
                 // never allowed to wait for its own termination.
-                if (!workerThreads.contains(Thread.currentThread())) {
+                if (WORKER_OWNER.get() != this) {
                     boolean interrupted = false;
                     try {
                         executor.awaitTermination(CLOSE_AWAIT_SECONDS,

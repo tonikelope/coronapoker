@@ -19,62 +19,23 @@ package com.tonikelope.coronapoker.crypto;
 import java.math.BigInteger;
 
 /**
- * Verifiable shuffle argument (Bayer–Groth assembly) for one cascade step:
- * given PUBLIC input deck {@code A} and output deck {@code B}, proves there
- * exist a hidden permutation {@code π} and a hidden common scalar {@code k}
- * with {@code B[i] = k·A[π(i)]} for all {@code i} — in zero knowledge of
- * {@code π} and {@code k}. This is the missing half of the SRA mental-poker
- * engine: it forces the deck to be an HONEST re-encryption shuffle (a real
- * permutation of distinct cards, uniformly relocked), which closes the
- * rotation-smuggle vulnerability (a smuggled duplicate is not a permutation, so
- * the proof fails). See {@code docs/SECURITY.md}.
+ * Checks the relations used by the SRA shuffle argument for one cascade step.
+ * The intended statement is that a common nonzero scalar {@code k} and a
+ * permutation {@code π} satisfy {@code B[i] = k·A[π(i)]} at every position.
  *
- * <p>
- * Construction (Neff/Bayer–Groth). A challenge vector {@code e = H(A, B)} is
- * drawn (Fiat–Shamir). The prover commits the permuted challenges
- * {@code f_i = e[π(i)]} and shows:
- * <ol>
- * <li><b>{@code f} is a permutation of {@code e}</b> —
- * {@link PermutationArgument} (so {@code f_i = e_{σ(i)}} for some committed
- * {@code σ});</li>
- * <li><b>{@code Q = Σ f_i·B_i}</b> for a revealed point {@code Q} —
- * {@link WeightedSumArgument};</li>
- * <li><b>{@code Q = k·P_A}</b> where {@code P_A = Σ e_j·A_j} is public — a
- * Schnorr proof of the common scalar.</li>
- * </ol>
- * Combining: {@code Σ_j e_j·(B_{σ⁻¹(j)} − k·A_j) = 0} for the random {@code e}.
- * Forcing each bracket to zero (hence {@code B_i = k·A_{σ(i)}}) is the
- * random-linear-combination step, and it is sound
- * <b>only because the deck points {@code A_j} are discrete-log-independent</b>
- * random group elements: with no prover-known relation {@code Σ_j λ_j·A_j = O},
- * the formal coefficient of each {@code A_j} must vanish independently.
- * Honest-verifier ZK from the sub-protocols; the single revealed point
- * {@code Q = k·P_A} leaks neither {@code k} (a discrete log) nor {@code σ}
- * ({@code Q} is permutation-invariant).
+ * <p>The bound path derives a vector {@code e} from the ordered decks, the
+ * contribution context and the expected public key. The prover commits to
+ * {@code f_i = e[π(i)]}. The verifier checks a committed product relation for
+ * the multiset of weights and verifies the announced aggregate
+ * {@code Q = Σ f_i·B_i}. A DLEQ proof connects {@code Q = k·P_A},
+ * where {@code P_A = Σ e_j·A_j}, to the expected key {@code Kp = k·G}.
  *
- * <p>
- * <b>SECURITY PRECONDITION — discrete-log independence of {@code A}
- * (load-bearing).</b> The soundness above collapses if a malicious prover knows
- * a linear relation among the input points {@code A_j}: it could then satisfy
- * the combined equation with a non-permutation {@code B} (a smuggled/duplicated
- * card it can read). The genesis deck (NUMS hash-to-group card points) is
- * DL-independent; and an honest re-encryption shuffle of DL-independent points
- * stays DL-independent (scalar-mul + reorder introduces no relation). So the
- * caller MUST verify each cascade step against an {@code A} that is provably
- * anchored to the recomputable genesis: step 0's input equals genesis, and step
- * {@code m}'s input equals step {@code m−1}'s ALREADY-VERIFIED output. Under
- * that induction every {@code A} is DL-independent and the smuggle is
- * impossible. <b>Verifying an isolated step against an unanchored /
- * caller-supplied {@code A} is NOT sound</b> — {@link #verify} cannot detect
- * provenance, so the cascade wiring is responsible for the anchor + chain (as
- * {@link ShuffleCascade#verifyChain} does, via
- * {@code decksEqual(genesis, decks[0])}).
- *
- * <p>
- * Defensive hygiene: {@link #verify} additionally rejects identity deck points
- * / {@code Q} / {@code P_A} (which would attest a degenerate all-identity deck,
- * i.e. {@code k = 0}) and rejects out-of-range response scalars (canonical
- * proofs only).
+ * <p>{@link ShuffleCascade} supplies the ordered inputs, starting at the
+ * recomputed genesis deck. The challenge precedes the commitments to the
+ * permuted weights. Full soundness requires an adaptive-permutation and
+ * composition argument. The published {@code Q} also affects what a simulator
+ * can reproduce from externally fixed points. See Sections 5 and 7 of the
+ * <a href="https://doi.org/10.5281/zenodo.24279299">CoronaPoker paper</a>.
  */
 public final class ShuffleArgument {
 

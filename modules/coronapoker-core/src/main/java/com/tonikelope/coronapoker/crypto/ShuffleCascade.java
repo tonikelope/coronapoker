@@ -19,23 +19,15 @@ package com.tonikelope.coronapoker.crypto;
 import java.math.BigInteger;
 
 /**
- * Orchestrates the {@link ShuffleArgument} (Bayer–Groth) engine over a whole
- * SRA cascade, and is the component that <b>enforces the
- * discrete-log-independence precondition</b> that {@code ShuffleArgument} alone
- * cannot (see its class javadoc): it anchors the chain to the public genesis
- * deck and verifies every step against the previous ALREADY-VERIFIED deck. By
- * induction each step's input is then a genuine shuffle of DL-independent
- * points, so the per-step soundness holds and a rotation smuggle (a
- * duplicated/relocated card) is impossible — the dishonest step would not be a
- * real shuffle and cannot be proven.
+ * Applies the shuffle verifier to an ordered SRA cascade. The first input must
+ * match independently recomputed genesis and each accepted output becomes
+ * the input for the next step.
  *
- * <p>
- * Layout: {@code decks[0]} is the genesis deck,
- * {@code decks[m+1] = shuffle_m(decks[m])} peer {@code m}'s output,
- * {@code proofs[m]} attests that step. The anchor ({@code decks[0] == genesis})
- * + chain logic here is the load-bearing property the audit flagged: it pins
- * each step's input to DL-independent points. Wired live and validated by smoke
- * (host self-verify + each peer re-verifies the broadcast bundle).
+ * <p>{@code decks[m+1]} is the output for peer {@code m} and
+ * {@code proofs[m]} is its argument. Live verification additionally binds the
+ * hand, contributor, step and expected key via {@link ShuffleProofContext}.
+ * The anchor establishes input provenance for the step checks. The limits of
+ * the shuffle argument are described in {@link ShuffleArgument}.
  */
 public final class ShuffleCascade {
 

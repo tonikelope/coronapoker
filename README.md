@@ -59,7 +59,7 @@ Select a snapshot to open it at full resolution.
 CoronaPoker is built around one security goal: **detect or prevent cheating, spying and tampering even when the host is not trusted**.
 
 ### Zero-trust deck protocol
-Every card is shuffled and locked collectively by **every human member of the hand's cryptographic ring** through a commutative Mental Poker (SRA) protocol, with a zero-knowledge **verifiable shuffle** that every ring member re-checks independently, so a malicious host cannot silently peek, duplicate or relocate a card in a completed deal. Each player opens their own pocket cards locally. Other peers can check the cards that player reveals at showdown. Community cards unlock per street. **No single participant, not even the host, can learn another player's hole cards or the board before its legitimate reveal**. *(Built from scratch over Ristretto255, with DLEQ-chained dealing and a Bayer-Groth shuffle.)*
+The hand's cryptographic ring collectively shuffles and locks the deck using **Ristretto255 SRA**. Each peer checks the shuffle and community rotations against its installed deck before serving card unlocks. **DLEQ proofs** bind partial unlocks to the announced hand keys. Each player opens their own pocket cards locally. Peers can check the cards revealed at showdown, and the community cards unlock per street. The linked paper sets out the authentication assumptions and the limits of the shuffle argument, fairness and execution privacy.
 
 Pending Zero Trust operations show a wait notice after three seconds. During an animated shuffle, the notice also waits for the second pass to start.
 
@@ -351,7 +351,7 @@ languages use the general effects.
   from the game core, assets and GDX frontend
 - **Alberta** poker hand evaluator for true equity computation
 - **SQLite** (via `sqlite-jdbc`) for local hand history
-- Pure-Java **SRA / Ristretto255** implementation (RFC 9496) with DLEQ-proof verifiable dealing and a zero-knowledge **Bayer-Groth verifiable shuffle**, no native crypto dependencies
+- Pure-Java **SRA / Ristretto255** implementation (RFC 9496) with DLEQ-proof verifiable dealing and a **shuffle argument adapted from Bayer–Groth**
 
 ---
 
@@ -399,7 +399,7 @@ duplicated product classes.
 - `coronaupdater.jar`: special root-level updater artifact required by the
   GitHub self-update mechanism.
 
-The cryptographic subsystem, covering verifiable **SRA / Ristretto255** dealing with DLEQ proofs, the zero-knowledge **Bayer-Groth** shuffle, per-nick **Ed25519** identity, the per-hand `H_t` ratchet and the receipt consensus, has three diagrams (component architecture, per-hand protocol sequence and denial-of-service resistance) embedded in **[`docs/SECURITY.md`](docs/SECURITY.md)**.
+The cryptographic subsystem covers verifiable **SRA / Ristretto255** dealing with DLEQ proofs, the shuffle and rotation arguments, per-nick **Ed25519** identity, the per-hand `H_t` ratchet and receipt consensus. **[`docs/SECURITY.md`](docs/SECURITY.md)** contains diagrams of the component architecture, per-hand protocol and denial-of-service checks.
 
 The **bot AI**, covering its architecture, hand-evaluation maths, style model and per-turn decision pipeline, is documented in depth, with its own two diagrams (a component architecture and a decision-flow chart), in **[`docs/BOTS.md`](docs/BOTS.md)**.
 

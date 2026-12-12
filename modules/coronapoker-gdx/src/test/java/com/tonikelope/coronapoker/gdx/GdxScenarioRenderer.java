@@ -111,6 +111,12 @@ final class GdxScenarioRenderer implements TableRenderer {
     private final AtomicInteger doubleRabbitRequests = new AtomicInteger();
     private final CompletableFuture<Void> tenCentRabbitFeeObserved
             = new CompletableFuture<>();
+    private final AtomicReference<String> lateRabbitAdmissionNickname
+            = new AtomicReference<>();
+    private final CompletableFuture<Void> freeRabbitObserved
+            = new CompletableFuture<>();
+    private final CompletableFuture<Void> lateRabbitSeatRoster
+            = new CompletableFuture<>();
     private final Set<String> rabbitHighlightNicknames
             = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final AtomicLong allInThroughHand = new AtomicLong(-1L);
@@ -280,6 +286,14 @@ final class GdxScenarioRenderer implements TableRenderer {
     void requestTwoRabbitCardsOnHand(long handId) {
         doubleRabbitHand.set(handId);
         doubleRabbitRequests.set(0);
+    }
+
+    void deferSecondRabbitUntilAdmission(String nickname) {
+        lateRabbitAdmissionNickname.set(nickname);
+    }
+
+    void releaseLateRabbitSeatRoster() {
+        lateRabbitSeatRoster.complete(null);
     }
 
     boolean sawTenCentRabbitFee() {
@@ -744,9 +758,16 @@ final class GdxScenarioRenderer implements TableRenderer {
                 && doubleRabbitRequests.compareAndSet(0, 1)) {
             table.commands().submit(new TableCommand.RequestRabbit());
         } else if (event instanceof TableVisualEvent.RabbitResult rabbit) {
-            if (doubleRabbitHand.get() == currentHand.get()
-                    && doubleRabbitRequests.compareAndSet(1, 2)) {
-                table.commands().submit(new TableCommand.RequestRabbit());
+            if (doubleRabbitHand.get() == currentHand.get()) {
+                if (lateRabbitAdmissionNickname.get() == null) {
+                    if (doubleRabbitRequests.compareAndSet(1, 2)) {
+                        table.commands().submit(new TableCommand.RequestRabbit());
+                    }
+                } else if (doubleRabbitRequests.get() == 1) {
+                    assertEquals(0L, Math.round(rabbit.fee() * 100d),
+                            "the first Rabbit in this fixture must be free");
+                    freeRabbitObserved.complete(null);
+                }
             }
             if (Math.round(rabbit.fee() * 100d) == 10L) {
                 tenCentRabbitFeeObserved.complete(null);
@@ -759,7 +780,21 @@ final class GdxScenarioRenderer implements TableRenderer {
                 && currentHand.get() == doubleRabbitHand.get()) {
             // The carry fixture needs the paid request to finish within the
             // previous hand's fee window, before the next balances are sealed.
-            return tenCentRabbitFeeObserved;
+            return lateRabbitAdmissionNickname.get() == null
+                    ? tenCentRabbitFeeObserved : freeRabbitObserved;
+        }
+        String admittedNickname = lateRabbitAdmissionNickname.get();
+        if (admittedNickname != null && freeRabbitObserved.isDone()
+                && event instanceof TableVisualEvent.SeatRoster roster
+                && roster.players().stream().anyMatch(player
+                        -> player.nickname().equals(admittedNickname)
+                        && player.active() && !player.warming()
+                        && !player.spectator() && !player.exited())
+                && doubleRabbitRequests.compareAndSet(1, 2)) {
+            // The admission roster is awaited after START has sealed the
+            // balances and before the dealer clears the previous Rabbit ledger.
+            table.commands().submit(new TableCommand.RequestRabbit());
+            return lateRabbitSeatRoster;
         }
         // The dealer awaits the turn reveal, after publishing the flop's
         // partial result. PartialHand itself is a non-blocking notification.

@@ -1861,6 +1861,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private LiveHoleFold liveHoleFold;
     private LiveAllInRunoutPause liveAllInRunoutPause;
     private String liveShowdownHoverNickname;
+    private final GdxBundledDeckFaces deckFaceSources;
     private final Map<String, Texture> liveCardFaces = new HashMap<>();
     private final Map<String, Texture> liveCardBacks = new HashMap<>();
     private String liveDeck = "goliat";
@@ -3083,6 +3084,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 () -> audioControl.enabled() ? effectsVolume : 0d,
                 this::setChatTextToSpeechDucking);
         this.presentationSettings = presentationSettings;
+        deckFaceSources = new GdxBundledDeckFaces(
+                deck -> presentationSettings != null && presentationSettings.modDeck(deck),
+                Path.of("images", "decks"));
         communityDealByStreet = configuredCommunityDealByStreet();
         gameText = new GdxGameText(presentationSettings == null
                 ? "es" : presentationSettings.interfaceLanguage());
@@ -3957,10 +3961,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         while (creationCardIndex < INTRO_CARD_COUNT) {
             String code = introCardCode(creationCardIndex++);
             String filename = code + ".jpg";
-            if (liveCardFaces.containsKey(deck + "/hq/" + filename)) continue;
-            if (deck.equals(shuffleWarmupDeck)) {
-                wantedDeckImages.remove(new GdxDeckImageLoader.Card(deck, filename));
-            }
+            String source = deckFaceSources.sourceDeck(deck, filename);
+            if (liveCardFaces.containsKey(source + "/hq/" + filename)) continue;
             liveCardFace(code);
             return false;
         }
@@ -20311,16 +20313,33 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (code == null || code.isBlank()) {
             return activeCardBack();
         }
-        String deck = availableDeck(liveDeck);
         String filename = code + ".jpg";
+        String source = deckFaceSources.sourceDeck(availableDeck(liveDeck), filename);
+        Texture texture = acquireDeckFace(source, filename);
         if (!startupIntroOnly && creationComplete) {
             drawnDeckFaces.add(filename);
             if (!warmedDeckFaces.isEmpty()) {
-                warmedDeckFaces.remove(new GdxDeckImageLoader.Card(deck, filename));
+                warmedDeckFaces.remove(new GdxDeckImageLoader.Card(source, filename));
             }
         }
-        return liveCardFaces.computeIfAbsent(deck + "/hq/" + filename,
-                ignored -> deckCardTexture(deck, filename));
+        return texture;
+    }
+
+    private Texture acquireDeckFace(String source, String filename) {
+        String key = source + "/hq/" + filename;
+        Texture texture = liveCardFaces.get(key);
+        if (texture == null) {
+            texture = deckCardTexture(source, filename);
+            liveCardFaces.put(key, texture);
+            if (!wantedDeckImages.isEmpty()) {
+                wantedDeckImages.remove(new GdxDeckImageLoader.Card(source, filename));
+            }
+        }
+        return texture;
+    }
+
+    private boolean belongsToDeck(GdxDeckImageLoader.Card card, String deck) {
+        return deck != null && card.deck().equals(deckFaceSources.sourceDeck(deck, card.filename()));
     }
 
     /** Warm the shuffle artwork and alternate artwork for already visible cards. */
@@ -20386,8 +20405,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         // the animation does not have to load the deck in one render frame.
         if (shuffleWarmupDeck != null) {
             for (int id = 0; id < INTRO_CARD_COUNT; id++) {
-                wantedDeckImages.add(new GdxDeckImageLoader.Card(shuffleWarmupDeck,
-                        introCardCode(id) + ".jpg"));
+                String filename = introCardCode(id) + ".jpg";
+                String source = deckFaceSources.sourceDeck(shuffleWarmupDeck, filename);
+                wantedDeckImages.add(new GdxDeckImageLoader.Card(source, filename));
             }
         }
         List<String> decks = GdxGamePresentationSettings.OFFICIAL_DECKS;
@@ -20398,27 +20418,28 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             String deck = decks.get((index + step) % decks.size());
             if (deck.equals(current)) break;
             for (String filename : drawnDeckFaces) {
-                wantedDeckImages.add(new GdxDeckImageLoader.Card(deck, filename));
+                String source = deckFaceSources.sourceDeck(deck, filename);
+                wantedDeckImages.add(new GdxDeckImageLoader.Card(source, filename));
             }
         }
         // Never evict artwork already presented. Only trim speculative
         // textures for cards no longer relevant to the next switch.
         warmedDeckFaces.removeIf(card -> {
-            if (card.deck().equals(current) || wantedDeckImages.contains(card)) return false;
+            if (belongsToDeck(card, current) || wantedDeckImages.contains(card)) return false;
             Texture old = liveCardFaces.remove(card.deck() + "/hq/" + card.filename());
             if (old != null) old.dispose();
             return true;
         });
         boolean alternateFull = alternateDeckWarmupFull(current);
         wantedDeckImages.removeIf(card -> failedDeckImages.contains(card)
-                || alternateFull && !card.deck().equals(shuffleWarmupDeck)
+                || alternateFull && !belongsToDeck(card, shuffleWarmupDeck) && !belongsToDeck(card, current)
                 || liveCardFaces.containsKey(card.deck() + "/hq/" + card.filename()));
     }
 
     private boolean alternateDeckWarmupFull(String current) {
         int alternateFaces = 0;
         for (var card : warmedDeckFaces) {
-            if (!card.deck().equals(current)) alternateFaces++;
+            if (!belongsToDeck(card, current)) alternateFaces++;
         }
         return alternateFaces >= MAX_WARM_DECK_FACES;
     }
@@ -20429,9 +20450,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         Texture texture = null;
         try {
             String faceKey = card.deck() + "/hq/" + card.filename();
+            String current = availableDeck(liveDeck);
             if (liveCardFaces.containsKey(faceKey)
-                    || !card.deck().equals(shuffleWarmupDeck)
-                            && alternateDeckWarmupFull(availableDeck(liveDeck))) return;
+                    || !belongsToDeck(card, shuffleWarmupDeck) && !belongsToDeck(card, current)
+                            && alternateDeckWarmupFull(current)) return;
             texture = new Texture(new FileTextureData(
                     image.file(), pixels, null, cardMipMapsEnabled()));
             configureCardTexture(texture);
@@ -33747,9 +33769,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(defaultCardBack);
         disposeSafely(rabbitCardBack);
         disposeSafely(pot);
-        if (introCardFaces != null) {
-            for (Texture texture : introCardFaces) disposeSafely(texture);
-        }
+        // The introduction borrows its face textures from liveCardFaces.
+        introCardFaces = null;
         if (flyingChips != null) {
             for (Texture texture : flyingChips) disposeSafely(texture);
         }
@@ -34757,11 +34778,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 faceOrder = new Texture[GdxShuffleGeometry.CARDS];
                 for (int i = 0; i < faceOrder.length; i++) {
                     String filename = GdxShuffleArtwork.code(i) + ".jpg";
-                    var card = new GdxDeckImageLoader.Card(deck, filename);
+                    String source = deckFaceSources.sourceDeck(deck, filename);
+                    faceOrder[i] = acquireDeckFace(source, filename);
+                    var card = new GdxDeckImageLoader.Card(source, filename);
                     warmedDeckFaces.remove(card);
                     wantedDeckImages.remove(card);
-                    faceOrder[i] = liveCardFaces.computeIfAbsent(deck + "/hq/" + filename,
-                            unused -> deckCardTexture(deck, filename));
                 }
             }
             if (faceCycle != cycle) {

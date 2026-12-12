@@ -29,6 +29,7 @@ import java.text.MessageFormat;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -71,7 +72,8 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private CoronaPokerGdxTable startupIntro;
     private ShaderProgram allInFireShader;
     private volatile CoronaPokerGdxTable table;
-    private PendingTableOpen pendingTableOpen;
+    private TableOpen pendingTableOpen;
+    private TableOpen activeTableOpen;
     private CoronaPokerGdxTable suspendedFinalTable;
     private boolean splashCloseScheduled;
     private float frameRateMonitorPollClock = 1f;
@@ -311,10 +313,10 @@ final class GdxApplicationShell extends ApplicationAdapter {
                         return;
                     }
                     if (failure == null) {
-                        application.tableEntered();
+                        if (renderer.isRendering(table)) application.tableEntered();
                     } else {
                         renderer.close();
-                        menu.showSessionError(rootMessage(failure));
+                        if (!renderer.openingWasCancelled()) menu.showSessionError(rootMessage(failure));
                     }
                 }));
     }
@@ -487,12 +489,19 @@ final class GdxApplicationShell extends ApplicationAdapter {
 
     void openTable(TableSnapshot initialState, TableCommandSink commands,
             Consumer<CoronaPokerGdxTable> opened,
-            CompletableFuture<Void> openingBarrier) {
+            CompletableFuture<Void> openingBarrier, BooleanSupplier cancelled) {
         Objects.requireNonNull(initialState, "initialState");
         Objects.requireNonNull(commands, "commands");
         Objects.requireNonNull(opened, "opened");
         Objects.requireNonNull(openingBarrier, "openingBarrier");
+        Objects.requireNonNull(cancelled, "cancelled");
+        LobbySession owner = lobby;
         Gdx.app.postRunnable(() -> {
+            if (openingBarrier.isDone()) return;
+            if (cancelled.getAsBoolean() || lobby != owner) {
+                openingBarrier.cancel(false);
+                return;
+            }
             if (table != null || pendingTableOpen != null) {
                 openingBarrier.completeExceptionally(
                         new IllegalStateException("A GDX table scene is already open"));
@@ -501,8 +510,8 @@ final class GdxApplicationShell extends ApplicationAdapter {
             CoronaPokerGdxTable candidate = null;
             try {
                 gameLog.reset();
-                LobbySnapshot lobbyState = lobby == null
-                        ? null : lobby.snapshot();
+                LobbySnapshot lobbyState = owner == null
+                        ? null : owner.snapshot();
                 for (String endpointLine : tableConnectionEndpointLines(
                         lobbyState != null && lobbyState.host(),
                         lobbyState == null ? "unknown" : menu.displayedLobbyEndpoint(lobbyState),
@@ -513,35 +522,35 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 flushPendingIdentityGameLogNotices();
                 candidate = new CoronaPokerGdxTable(
                         refreshRate, new GdxTableViewState(initialState), commands,
-                        () -> opened.accept(table), gameLog, preferences, lobby,
+                        () -> {
+                            TableOpen active = activeTableOpen;
+                            if (active == null || active.openingBarrier != openingBarrier
+                                    || table != active.table || openingBarrier.isDone()) return;
+                            if (active.owner != lobby || cancelled.getAsBoolean()) {
+                                closeTable(openingBarrier);
+                            } else {
+                                opened.accept(active.table);
+                            }
+                        }, gameLog, preferences, owner,
                         presentationSettings, identityTrust);
                 candidate.shareBackgroundMusic(menu.tableBackgroundMusic());
                 candidate.shareMediaFrontend(menu);
                 candidate.shareAllInFireShader(allInFireShader);
                 candidate.beginCreate();
-                pendingTableOpen = new PendingTableOpen(candidate,
-                        openingBarrier);
+                pendingTableOpen = new TableOpen(candidate, owner, openingBarrier, cancelled);
             } catch (Throwable error) {
-                error.printStackTrace(System.err);
-                if (candidate != null) {
-                    try {
-                        candidate.disposeFailedCreation();
-                    } catch (Throwable cleanupError) {
-                        error.addSuppressed(cleanupError);
-                    }
-                }
-                table = null;
-                restoreFrontendInput();
-                menu.showSessionError(gameText.translate(
-                        "gdx.table.open_failed_detail", rootMessage(error)));
-                openingBarrier.completeExceptionally(error);
+                failTableOpening(candidate, openingBarrier, false, error);
             }
         });
     }
 
     private void advancePendingTableOpen() {
-        PendingTableOpen pending = pendingTableOpen;
+        TableOpen pending = pendingTableOpen;
         if (pending == null) return;
+        if (pending.owner != lobby || pending.cancelled.getAsBoolean() || pending.openingBarrier.isDone()) {
+            cancelPendingTableOpen(pending);
+            return;
+        }
         try {
             if (!pending.creationComplete) {
                 if (!pending.table.createNextPhase()) return;
@@ -555,6 +564,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 case 2 -> flushPendingIdentityGameLogNotices();
                 case 3 -> {
                     table = pending.table;
+                    activeTableOpen = pending;
                     menu.transferLobbyNoticeTo(table);
                     table.continuePreparationAnimation(
                             menu.preparationAnimationTime());
@@ -577,18 +587,32 @@ final class GdxApplicationShell extends ApplicationAdapter {
             }
         } catch (Throwable error) {
             pendingTableOpen = null;
-            error.printStackTrace(System.err);
-            try {
-                pending.table.disposeFailedCreation();
-            } catch (Throwable cleanupError) {
-                error.addSuppressed(cleanupError);
-            }
+            boolean handedOff = activeTableOpen == pending;
+            activeTableOpen = null;
             table = null;
+            failTableOpening(pending.table, pending.openingBarrier, handedOff, error);
+        }
+    }
+
+    private void failTableOpening(CoronaPokerGdxTable scene, CompletableFuture<Void> openingBarrier,
+            boolean handedOff, Throwable failure) {
+        try {
+            if (scene != null) scene.disposeFailedCreation();
+        } catch (Throwable cleanupFailure) {
+            failure.addSuppressed(cleanupFailure);
+        }
+        try {
             restoreFrontendInput();
+            if (handedOff) menu.pokerVideoOverlay().restoreAfterTable();
             menu.resumeMusic();
-            menu.showSessionError(gameText.translate(
-                    "gdx.table.open_failed_detail", rootMessage(error)));
-            pending.openingBarrier.completeExceptionally(error);
+            if (!openingBarrier.isCancelled()) {
+                menu.showSessionError(gameText.translate("gdx.table.open_failed_detail", rootMessage(failure)));
+            }
+        } catch (Throwable restoreFailure) {
+            failure.addSuppressed(restoreFailure);
+        } finally {
+            openingBarrier.completeExceptionally(failure);
+            LOGGER.log(Level.WARNING, "Could not open the GDX table scene", failure);
         }
     }
 
@@ -613,9 +637,37 @@ final class GdxApplicationShell extends ApplicationAdapter {
                         publicEndpoint));
     }
 
-    void closeTable(CoronaPokerGdxTable expected) {
+    private void cancelPendingTableOpen(TableOpen pending) {
+        pendingTableOpen = null;
+        try {
+            pending.table.disposeFailedCreation();
+        } catch (Throwable error) {
+            LOGGER.log(Level.WARNING, "Could not release a cancelled GDX table opening", error);
+        } finally {
+            try {
+                restoreFrontendInput();
+                menu.resumeMusic();
+            } finally {
+                pending.openingBarrier.cancel(false);
+            }
+        }
+    }
+
+    void closeTable(CompletableFuture<Void> openingBarrier) {
         Gdx.app.postRunnable(() -> {
-            if (table == expected && table != null) {
+            TableOpen pending = pendingTableOpen;
+            if (pending != null && pending.openingBarrier == openingBarrier) {
+                cancelPendingTableOpen(pending);
+                return;
+            }
+            TableOpen active = activeTableOpen;
+            if (active == null || active.openingBarrier != openingBarrier || table != active.table) {
+                openingBarrier.cancel(false);
+                return;
+            }
+            CoronaPokerGdxTable expected = active.table;
+            activeTableOpen = null;
+            try {
                 long closeStarted = System.nanoTime();
                 boolean continueRequested = table.finalContinueRequested();
                 boolean statsRequested = table.finalStatsRequested();
@@ -626,7 +678,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 restoreFrontendInput();
                 menu.pokerVideoOverlay().restoreAfterTable();
                 long menuReady = System.nanoTime();
-                LobbySession completedLobby = lobby;
+                LobbySession completedLobby = lobby == active.owner ? active.owner : null;
                 if (statsRequested && completedLobby != null) {
                     suspendFinalSummaryForStats(expected);
                     return;
@@ -654,6 +706,8 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 } else {
                     disposeTableAfterAudioHandoff(expected);
                 }
+            } finally {
+                openingBarrier.cancel(false);
             }
         });
     }
@@ -881,16 +935,21 @@ final class GdxApplicationShell extends ApplicationAdapter {
         if (intro != null) intro.dispose();
         CoronaPokerGdxTable current = table;
         table = null;
-        if (current != null) {
-            current.dispose();
+        TableOpen active = activeTableOpen;
+        activeTableOpen = null;
+        try {
+            if (current != null) current.dispose();
+        } finally {
+            if (active != null) active.openingBarrier.cancel(false);
         }
-        PendingTableOpen pending = pendingTableOpen;
+        TableOpen pending = pendingTableOpen;
         pendingTableOpen = null;
         if (pending != null) {
-            pending.table.disposeFailedCreation();
-            pending.openingBarrier.completeExceptionally(
-                    new java.util.concurrent.CancellationException(
-                            "GDX table creation was cancelled"));
+            try {
+                pending.table.disposeFailedCreation();
+            } finally {
+                pending.openingBarrier.cancel(false);
+            }
         }
         CoronaPokerGdxTable suspended = suspendedFinalTable;
         suspendedFinalTable = null;
@@ -903,17 +962,21 @@ final class GdxApplicationShell extends ApplicationAdapter {
         ACTIVE.compareAndSet(this, null);
     }
 
-    private static final class PendingTableOpen {
+    private static final class TableOpen {
 
         private final CoronaPokerGdxTable table;
+        private final LobbySession owner;
         private final CompletableFuture<Void> openingBarrier;
+        private final BooleanSupplier cancelled;
         private boolean creationComplete;
         private int handoffStep;
 
-        private PendingTableOpen(CoronaPokerGdxTable table,
-                CompletableFuture<Void> openingBarrier) {
+        private TableOpen(CoronaPokerGdxTable table, LobbySession owner,
+                CompletableFuture<Void> openingBarrier, BooleanSupplier cancelled) {
             this.table = table;
+            this.owner = owner;
             this.openingBarrier = openingBarrier;
+            this.cancelled = cancelled;
         }
     }
 }

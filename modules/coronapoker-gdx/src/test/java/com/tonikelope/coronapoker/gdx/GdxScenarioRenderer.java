@@ -130,6 +130,8 @@ final class GdxScenarioRenderer implements TableRenderer {
     private final AtomicBoolean sawHotJoinPartialHand
             = new AtomicBoolean();
     private final AtomicBoolean sawHotJoinSettlement = new AtomicBoolean();
+    private final Set<String> observedWarmingSeatRosters
+            = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final Set<String> warmingAwaitingAdmission
             = java.util.concurrent.ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.ConcurrentHashMap<String, Double>
@@ -1382,6 +1384,10 @@ final class GdxScenarioRenderer implements TableRenderer {
                 .collect(java.util.stream.Collectors.toUnmodifiableSet());
     }
 
+    boolean sawWarmingSeatRoster(String nickname) {
+        return observedWarmingSeatRosters.contains(nickname);
+    }
+
     boolean hasUsableLatency(String nickname) {
         GdxTableViewState projection = state.get();
         assertNotNull(projection);
@@ -1944,7 +1950,12 @@ final class GdxScenarioRenderer implements TableRenderer {
         snapshot.players().stream()
                 .filter(TableSnapshot.PlayerSnapshot::warming)
                 .map(TableSnapshot.PlayerSnapshot::nickname)
-                .forEach(warmingAwaitingAdmission::add);
+                .forEach(nickname -> {
+                    warmingAwaitingAdmission.add(nickname);
+                    if (event instanceof TableVisualEvent.SeatRoster) {
+                        observedWarmingSeatRosters.add(nickname);
+                    }
+                });
     }
 
     void assertComplete(int expectedHands) {

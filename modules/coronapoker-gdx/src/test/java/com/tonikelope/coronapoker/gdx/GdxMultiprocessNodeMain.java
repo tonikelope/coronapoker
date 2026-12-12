@@ -529,6 +529,9 @@ public final class GdxMultiprocessNodeMain {
             if (remainderScenario && config.host()) {
                 renderer.foldOnHand(1L);
                 renderer.requestTwoRabbitCardsOnHand(1L);
+                if (Boolean.getBoolean("coronapoker.qa.rabbitAfterBalanceSeal")) {
+                    renderer.deferSecondRabbitUntilAdmission(newcomerNickname);
+                }
             }
             if (allInBootstrap && !late) {
                 renderer.enableAllInEveryHand();
@@ -1204,10 +1207,19 @@ public final class GdxMultiprocessNodeMain {
             }
 
             if (remainderScenario && config.host()) {
-                await(renderer::sawTenCentRabbitFee,
-                        Duration.ofSeconds(60),
-                        "ten-cent carry before hot-join admission");
-                marker("HOT_JOIN_REMAINDER_FEE", "cents=10");
+                if (Boolean.getBoolean("coronapoker.qa.rabbitAfterBalanceSeal")) {
+                    requireCommand("RELEASE_REJECTED_RABBIT");
+                    if (renderer.sawTenCentRabbitFee()) {
+                        throw new AssertionError("late Rabbit changed the sealed balance");
+                    }
+                    renderer.releaseLateRabbitSeatRoster();
+                    marker("HOT_JOIN_LATE_RABBIT_REJECTED", "cents=0");
+                } else {
+                    await(renderer::sawTenCentRabbitFee,
+                            Duration.ofSeconds(60),
+                            "ten-cent carry before hot-join admission");
+                    marker("HOT_JOIN_REMAINDER_FEE", "cents=10");
+                }
             }
 
             if (stopWhileWarming) {

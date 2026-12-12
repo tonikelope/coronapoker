@@ -1595,9 +1595,17 @@ class GdxMultiprocessScenarioTest {
                     "CP_GDX_E2E_HOT_JOIN_LOCAL_CARDS_INTACT nick=server",
                     Duration.ofSeconds(45)), host.diagnostic());
             if ("live-hot-join-remainder".equals(scenario)) {
-                assertTrue(host.await(
-                        "CP_GDX_E2E_HOT_JOIN_REMAINDER_FEE cents=10",
-                        Duration.ofSeconds(90)), host.diagnostic());
+                if (Boolean.getBoolean("coronapoker.qa.rabbitAfterBalanceSeal")) {
+                    assertTrue(host.await("Rejecting stale Rabbit request for server",
+                            Duration.ofSeconds(90)), host.diagnostic());
+                    host.send("RELEASE_REJECTED_RABBIT");
+                    assertTrue(host.await("CP_GDX_E2E_HOT_JOIN_LATE_RABBIT_REJECTED cents=0",
+                            Duration.ofSeconds(20)), host.diagnostic());
+                } else {
+                    assertTrue(host.await(
+                            "CP_GDX_E2E_HOT_JOIN_REMAINDER_FEE cents=10",
+                            Duration.ofSeconds(90)), host.diagnostic());
+                }
             }
             for (int index = 1; index <= incumbentClients; index++) {
                 NodeProcess incumbent = nodes.get(index);

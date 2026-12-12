@@ -90,8 +90,15 @@ public class CriticalCommunityDeliveryFailureTest {
         int dealEnd = source.indexOf("private ArrayList<String> recibirMisCartas", dealStart);
         assertTrue(dealStart >= 0 && dealEnd > dealStart,
                 "initial pocket delivery source not found");
-        assertTrue(source.substring(dealStart, dealEnd)
-                        .contains("if (!sendGAMECommandToParticipant"),
+        String deal = source.substring(dealStart, dealEnd);
+        int sendNotice = deal.indexOf("boolean delivered = sendGAMECommandToParticipant(sp, \"POCKET_DEFERRED#");
+        int checkNotice = deal.indexOf("if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;", sendNotice);
+        int handleFailure = deal.indexOf("if (!delivered)", checkNotice);
+        assertTrue(sendNotice >= 0 && checkNotice > sendNotice && handleFailure > checkNotice,
+                "POCKET_DEFERRED must check cancellation after its ACK and handle delivery failure");
+        int abortDeal = deal.indexOf("return false;", handleFailure);
+        int nextBranch = deal.indexOf("} else {", handleFailure);
+        assertTrue(abortDeal > handleFailure && nextBranch > abortDeal,
                 "a failed POCKET_DEFERRED notice must abort the deal explicitly");
     }
 

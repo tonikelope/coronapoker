@@ -54,13 +54,23 @@ public class CooperativeTeardownPolicyTest {
     public void criticalCrupierResponseLoopsReturnInsteadOfRetryingWithInterruptSet() throws Exception {
         String source = Files.readString(sourceRoot().resolve("Crupier.java"));
         for (String method : List.of("requestRemoteCascade", "requestRemoteRotation",
-                "requestRemoteUnlockChain", "solicitarYRecibirCartasVisuales")) {
+                "solicitarYRecibirCartasVisuales")) {
             String body = methodBody(source, method);
             assertTrue(Pattern.compile(
                     "catch \\(InterruptedException ex\\) \\{[^}]*interrupt\\(\\);[^}]*return(?: null)?;",
                     Pattern.DOTALL).matcher(body).find(),
                     method + " must return immediately when teardown interrupts its response wait");
         }
+    }
+
+    @Test
+    public void unlockWaitReturnsTheCurrentCancellationAfterReassertingInterrupt() throws Exception {
+        String source = Files.readString(sourceRoot().resolve("Crupier.java"));
+        String body = methodBody(source, "requestRemoteUnlockChain");
+        assertTrue(Pattern.compile(
+                "catch \\(InterruptedException ex\\) \\{\\s*Thread\\.currentThread\\(\\)\\.interrupt\\(\\);"
+                + "\\s*return new UnlockReply\\(currentUnlockWaitEnd\\(deck, handId, ring, hand\\), null\\);",
+                Pattern.DOTALL).matcher(body).find());
     }
 
     private static String methodBody(String source, String methodName) {

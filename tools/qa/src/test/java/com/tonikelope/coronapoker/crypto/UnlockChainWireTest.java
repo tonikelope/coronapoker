@@ -20,6 +20,7 @@ import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -97,6 +98,18 @@ public class UnlockChainWireTest {
             assertNotNull(ext, "host A extend must succeed");
             aChains.add(ext.wire);
         }
+        byte[] deck = new byte[64];
+        System.arraycopy(point[0], 0, deck, 0, 32);
+        System.arraycopy(point[1], 0, deck, 32, 32);
+
+        // Same responder and slot number, with a different committed point.
+        var current = UnlockChainWire.expectResponse(
+                List.of(new UnlockChainWire.ReqItem(0, 1, List.of(""))),
+                deck, "A", commitments.get("A"));
+        assertNotNull(current);
+        assertFalse(current.verifies(List.of(new UnlockChainWire.RespItem(0, List.of(aChains.get(0))))));
+        assertTrue(current.verifies(List.of(new UnlockChainWire.RespItem(0, List.of(aChains.get(1))))));
+        assertFalse(current.verifies(List.of(new UnlockChainWire.RespItem(0, List.of(aChains.get(1) + ":")))));
 
         // Pack REQ for helper B (slot 0, points at offset 0..1), send over the wire.
         List<UnlockChainWire.ReqItem> req = new ArrayList<>();
@@ -120,6 +133,18 @@ public class UnlockChainWireTest {
         // Host collects RESP, tails (A+B stripped) reveal the original cards.
         List<UnlockChainWire.RespItem> respRecv = UnlockChainWire.parseResp(UnlockChainWire.serializeResp(resp));
         assertNotNull(respRecv);
+        var expected = UnlockChainWire.expectResponse(req, deck, "B", commitments.get("B"));
+        assertNotNull(expected);
+        assertTrue(expected.verifies(respRecv));
+        byte[] otherCommitment = RistrettoSRA.commitment(RistrettoSRA.generateLockScalar());
+        var wrongPhase = UnlockChainWire.expectResponse(req, deck, "B", otherCommitment);
+        assertNotNull(wrongPhase);
+        assertFalse(wrongPhase.verifies(respRecv));
+        assertFalse(expected.verifies(List.of(new UnlockChainWire.RespItem(0,
+                List.of(respRecv.get(0).chains.get(1), respRecv.get(0).chains.get(0))))));
+        var empty = UnlockChainWire.expectResponse(List.of(), deck, "B", commitments.get("B"));
+        assertNotNull(empty);
+        assertTrue(empty.verifies(List.of()));
         for (int j = 0; j < 2; j++) {
             List<DealChain.Entry> chain = DealChain.parse(respRecv.get(0).chains.get(j));
             assertNotNull(chain);

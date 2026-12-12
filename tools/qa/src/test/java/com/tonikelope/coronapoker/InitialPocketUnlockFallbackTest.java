@@ -96,6 +96,8 @@ class InitialPocketUnlockFallbackTest {
         final byte[] unlock = RistrettoSRA.getUnlockScalar(scalar(3));
 
         Fixture() {
+            dealer.active_crypto_ring = ring;
+            dealer.current_hand_id = new byte[CanonicalActionRecord.HAND_ID_BYTES];
             byte[] deck = Arrays.copyOf(RistrettoSRA.getGenesisDeck(), ring.length * 64);
             for (int i = 0; i < ring.length; i++) {
                 byte[] lock = scalar(2 + i);

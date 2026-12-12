@@ -16,16 +16,25 @@ final class GdxPocketOrder {
     private static final float SEPARATED_X = GdxPerspectiveTable.EDGE_MARGIN_SCALE * .5f + .028f;
 
     record Pose(int slot, float x, float fan, float layers) {
+        private static final Pose FIRST = new Pose(0, .18f, -3f, 0f);
+        private static final Pose SECOND = new Pose(1, -.18f, 3f, 1f);
+
         static Pose resting(int slot) {
-            return new Pose(slot, slot == 0 ? .18f : -.18f, slot == 0 ? -3f : 3f, slot);
+            return switch (slot) {
+                case 0 -> FIRST;
+                case 1 -> SECOND;
+                default -> new Pose(slot, -.18f, 3f, slot);
+            };
         }
     }
     private final String[] dealt = {"", ""};
     private boolean animateDeal, complete;
+    private Boolean crossing;
     private float elapsed = -1f;
 
     void reset() {
         dealt[0] = dealt[1] = "";
+        crossing = null;
         animateDeal = complete = false;
         elapsed = -1f;
     }
@@ -35,12 +44,19 @@ final class GdxPocketOrder {
     void deal(int slot, String code, boolean animate) {
         if (slot == 0) reset();
         animateDeal = animate;
-        if (slot >= 0 && slot < 2 && code != null && !code.isBlank()) dealt[slot] = code;
+        if (slot >= 0 && slot < 2 && code != null && !code.isBlank()) {
+            dealt[slot] = code;
+            crossing = null;
+        }
     }
 
     void remember(List<TableSnapshot.CardSnapshot> cards) {
         for (int i = 0; i < Math.min(2, cards.size()); i++) {
-            if (dealt[i].isBlank() && !cards.get(i).code().isBlank()) dealt[i] = cards.get(i).code();
+            String code = cards.get(i).code();
+            if (dealt[i].isBlank() && !code.isBlank()) {
+                dealt[i] = code;
+                crossing = null;
+            }
         }
     }
 
@@ -56,8 +72,11 @@ final class GdxPocketOrder {
     boolean busy() { return animateDeal && known() && crossing() && !complete; }
     private boolean known() { return !dealt[0].isBlank() && !dealt[1].isBlank(); }
     private boolean crossing() {
-        return CardCode.parseShortCode(dealt[0]).rank().aceHighValue()
-                > CardCode.parseShortCode(dealt[1]).rank().aceHighValue();
+        if (crossing == null) {
+            crossing = CardCode.parseShortCode(dealt[0]).rank().aceHighValue()
+                    > CardCode.parseShortCode(dealt[1]).rank().aceHighValue();
+        }
+        return crossing;
     }
 
     int dealtSlot(String code, int fallbackSlot) {

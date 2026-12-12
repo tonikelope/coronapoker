@@ -111,6 +111,20 @@ final class GdxPocketOrderTest {
         assertEquals(-.18f,order.pose("K_P",0).x());
     }
 
+    @Test void newCardIdentitiesInvalidateThePreviousOrder() {
+        var order = dealt("9_C", "K_P");
+        assertFalse(order.busy());
+
+        order.deal(1, "2_T");
+        assertTrue(order.busy());
+        finish(order);
+        assertEquals(GdxPocketOrder.Pose.resting(1), order.pose("9_C", 0));
+
+        order.deal(0, "4_P");
+        order.remember(cards("4_P", "K_C"));
+        assertFalse(order.busy());
+    }
+
     @Test void markerThicknessScalesWithItsDiameter() {
         assertEquals(3.8f,GdxPerspectiveTable.positionMarkerThickness(40),.0001f);
         assertEquals(7.6f,GdxPerspectiveTable.positionMarkerThickness(80),.0001f);

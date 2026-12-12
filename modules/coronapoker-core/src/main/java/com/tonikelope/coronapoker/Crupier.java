@@ -5043,94 +5043,178 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         return newPieces;
     }
 
-    /**
-     * Verifiable variant of the unlock batch. Sends per-item DealChain proofs
-     * per point (not the bare residue); the peer verifies them against its
-     * committed MEGAPACKET and returns the extended chains with its own proof.
-     * The host never sends the point to decrypt — only the offset and prior
-     * proofs — so blinding it is impossible.
-     *
-     * @return the RespItem list per nick, or null on failure/timeout.
-     */
-    private java.util.List<UnlockChainWire.RespItem> requestRemoteUnlockChain(
-            String nick, GamePeerController p, int phase, java.util.List<UnlockChainWire.ReqItem> items) {
+    enum UnlockWaitEnd {
+        MATCHED, NO_REPLY, CLOSED, PENDING_MISDEAL, INTERRUPTED, INVALID_REQUEST
+    }
+
+    enum UnlockWaitAction {
+        CONTINUE, STOP, REFUND, RECOVER_SIDE_B, CONTAIN_FAILURE
+    }
+
+    record UnlockReply(UnlockWaitEnd end, List<UnlockChainWire.RespItem> items) {}
+
+    private static final class UnlockWaitFailure extends IllegalStateException {
+        UnlockWaitFailure(UnlockWaitEnd end) {
+            super("Card unlock wait ended with " + end);
+        }
+    }
+
+    private UnlockWaitEnd currentUnlockWaitEnd() {
+        if (tableShutdownRequested() || this.mano_anulada) return UnlockWaitEnd.CLOSED;
+        if (hasPendingDealerMisdeal()) return UnlockWaitEnd.PENDING_MISDEAL;
+        return Thread.currentThread().isInterrupted() ? UnlockWaitEnd.INTERRUPTED : null;
+    }
+
+    private UnlockWaitEnd currentUnlockWaitEnd(byte[] deck, byte[] handId, String[] ring, int hand) {
+        if (this.local_mega_packet != deck || this.current_hand_id != handId
+                || this.active_crypto_ring != ring || this.conta_mano != hand) {
+            return UnlockWaitEnd.CLOSED;
+        }
+        return currentUnlockWaitEnd();
+    }
+
+    static UnlockWaitAction unlockWaitAction(UnlockWaitEnd end, int phase) {
+        if (end == null || end == UnlockWaitEnd.MATCHED || end == UnlockWaitEnd.NO_REPLY) {
+            return UnlockWaitAction.CONTINUE;
+        }
+        if (end == UnlockWaitEnd.CLOSED
+                || (phase >= UNLOCK_PHASE_RABBIT_FLOP && phase <= UNLOCK_PHASE_RABBIT_RIVER)
+                || (end == UnlockWaitEnd.PENDING_MISDEAL && phase == UNLOCK_PHASE_POCKET_STRADDLE)) {
+            return UnlockWaitAction.STOP;
+        }
+        if (phase >= UNLOCK_PHASE_RIT2_FLOP && phase <= UNLOCK_PHASE_RIT2_RIVER) {
+            return UnlockWaitAction.RECOVER_SIDE_B;
+        }
+        return end == UnlockWaitEnd.PENDING_MISDEAL ? UnlockWaitAction.REFUND : UnlockWaitAction.CONTAIN_FAILURE;
+    }
+
+    private boolean stopAfterUnlockWait(UnlockWaitEnd end, int phase) {
+        // A superseded hand cannot materialize a signal belonging to its successor.
+        if (end == UnlockWaitEnd.CLOSED) return true;
+        UnlockWaitEnd current = currentUnlockWaitEnd();
+        if (current != null) end = current;
+        UnlockWaitAction action = unlockWaitAction(end, phase);
+        if (action == UnlockWaitAction.CONTINUE) return false;
+        if (!tableShutdownRequested() && !this.mano_anulada) {
+            switch (action) {
+                case REFUND -> cancelPendingDealerMisdeal();
+                case RECOVER_SIDE_B -> abortRunItTwiceSideBToRecover("unlock wait ended with " + end);
+                // The dealer loop owns containment and finishing the table.
+                case CONTAIN_FAILURE -> throw new UnlockWaitFailure(end);
+                default -> { }
+            }
+        }
+        return true;
+    }
+
+    /** Waits for a reply matching one host-built batch and leaves table recovery to the caller. */
+    UnlockReply requestRemoteUnlockChain(String nick, GamePeerController peer, int phase,
+            List<UnlockChainWire.ReqItem> items) {
+        final byte[] deck = this.local_mega_packet;
+        final byte[] handId = this.current_hand_id;
+        final String[] ring = this.active_crypto_ring;
+        final int hand = this.conta_mano;
+        UnlockWaitEnd end = currentUnlockWaitEnd(deck, handId, ring, hand);
+        if (end != null) return new UnlockReply(end, null);
+
+        boolean pocketPhase = phase == UNLOCK_PHASE_POCKET || phase == UNLOCK_PHASE_POCKET_STRADDLE;
+        byte[] commitment = (pocketPhase ? this.peer_k_pocket : this.peer_k_community).get(nick);
+        UnlockChainWire.ExpectedResponse expected = UnlockChainWire.expectResponse(items, deck, nick, commitment);
+        if (expected == null || ring == null || handId == null) {
+            return new UnlockReply(UnlockWaitEnd.INVALID_REQUEST, null);
+        }
+
         int id = GameCommandId.next();
         byte[] iv = new byte[16];
         CryptoRandom.fill(iv);
         String payload = UnlockChainWire.serializeReq(items);
+        end = currentUnlockWaitEnd(deck, handId, ring, hand);
+        if (end != null) return new UnlockReply(end, null);
         try {
-            String cmd = "GAME#" + id + "#REQ_SRA_UNLOCK_CHAIN#" + phase + "#" + this.conta_mano + "#" + payload;
-            p.writeGameCommandFromServer(cmd, iv);
-        } catch (Exception e) {
-            return null;
+            String cmd = "GAME#" + id + "#REQ_SRA_UNLOCK_CHAIN#" + phase + "#" + hand + "#" + payload;
+            peer.writeGameCommandFromServer(cmd, iv);
+        } catch (Exception ex) {
+            end = currentUnlockWaitEnd(deck, handId, ring, hand);
+            return new UnlockReply(end == null ? UnlockWaitEnd.NO_REPLY : end, null);
         }
 
-        boolean ok = false;
-        java.util.List<UnlockChainWire.RespItem> result = null;
-        long deadlineMs = System.currentTimeMillis() + REMOTE_SRA_PEER_TIMEOUT_MS;
-        do {
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(REMOTE_SRA_PEER_TIMEOUT_MS);
+        while (true) {
+            end = currentUnlockWaitEnd(deck, handId, ring, hand);
+            if (end != null) return new UnlockReply(end, null);
+            if (System.nanoTime() - deadline >= 0L) break;
+
             long observedArrival;
-            synchronized (this.getReceived_commands()) {
+            String candidate = null;
+            String responsePayload = null;
+            synchronized (this.received_commands) {
                 observedArrival = this.received_commands.arrivalSequence();
-                java.util.ArrayList<String> rejected = new java.util.ArrayList<>();
-                while (!ok && !this.getReceived_commands().isEmpty()) {
+                ArrayList<String> rejected = new ArrayList<>();
+                while (candidate == null && !this.received_commands.isEmpty()) {
                     String cmd = this.received_commands.poll();
                     String[] partes = cmd.split("#", -1);
                     if (partes.length >= 3 && partes[2].equals("RESP_SRA_UNLOCK_CHAIN")) {
                         if (!sraPeerResponseHasCurrentShape(partes)) {
-                            LOGGER.log(Level.SEVERE,
-                                    "Malformed critical RESP_SRA_UNLOCK_CHAIN. Closing authenticated source");
-                            this.received_commands.reject(cmd);
+                            candidate = cmd;
                             continue;
                         }
                         String senderNick;
                         try {
-                            senderNick = new String(Base64.getDecoder().decode(partes[3]), "UTF-8");
-                        } catch (Exception e) {
-                            this.received_commands.reject(cmd);
+                            senderNick = new String(Base64.getDecoder().decode(partes[3]), java.nio.charset.StandardCharsets.UTF_8);
+                        } catch (IllegalArgumentException ex) {
+                            candidate = cmd;
                             continue;
                         }
                         if (senderNick.equals(nick)) {
-                            try {
-                                java.util.List<UnlockChainWire.RespItem> parsed = UnlockChainWire.parseResp(partes[4]);
-                                if (parsed != null) {
-                                    result = parsed;
-                                    ok = true;
-                                } else {
-                                    this.received_commands.reject(cmd);
-                                }
-                            } catch (Exception e) {
-                                this.received_commands.reject(cmd);
-                            }
-                        } else {
-                            rejected.add(cmd);
+                            candidate = cmd;
+                            responsePayload = partes[4];
+                            continue;
                         }
-                    } else {
-                        rejected.add(cmd);
                     }
+                    rejected.add(cmd);
                 }
-                if (!rejected.isEmpty()) {
-                    restoreRejectedCommands(rejected);
-                }
+                if (!rejected.isEmpty()) restoreRejectedCommands(rejected);
             }
-            if (!ok) {
-                long remainingMs = deadlineMs - System.currentTimeMillis();
-                if (remainingMs <= 0) {
-                    LOGGER.log(Level.WARNING,
-                            "REQ_SRA_UNLOCK_CHAIN to {0} (phase {1}) timed out after {2}ms",
-                            new Object[]{nick, phase, REMOTE_SRA_PEER_TIMEOUT_MS});
-                    return null;
-                }
-                try {
-                    this.received_commands.awaitAfterScan(observedArrival, Math.min(WAIT_QUEUES, remainingMs));
-                } catch (InterruptedException ex) {
-                    Thread.currentThread().interrupt();
-                    return null;
-                }
 
+            if (candidate != null) {
+                end = currentUnlockWaitEnd(deck, handId, ring, hand);
+                if (end != null) return new UnlockReply(end, null);
+                String cmd = candidate;
+                List<UnlockChainWire.RespItem> parsed = responsePayload == null
+                        ? null : UnlockChainWire.parseResp(responsePayload);
+                if (parsed == null) {
+                    LOGGER.log(Level.SEVERE, "Malformed critical RESP_SRA_UNLOCK_CHAIN. Closing authenticated source");
+                    this.received_commands.reject(cmd);
+                } else if (expected.verifies(parsed)) {
+                    end = currentUnlockWaitEnd(deck, handId, ring, hand);
+                    return end == null ? new UnlockReply(UnlockWaitEnd.MATCHED, parsed) : new UnlockReply(end, null);
+                }
+                // Continue scanning before waiting for a notification from a new arrival.
+                continue;
             }
-        } while (!ok && !isFin_de_la_transmision() && !this.termination_pending && !p.isExit() && System.currentTimeMillis() < deadlineMs);
-        return ok ? result : null;
+
+            if (peer.isExit()) {
+                end = currentUnlockWaitEnd(deck, handId, ring, hand);
+                return new UnlockReply(end == null ? UnlockWaitEnd.NO_REPLY : end, null);
+            }
+            long remainingNanos = deadline - System.nanoTime();
+            if (remainingNanos <= 0L) break;
+            long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(remainingNanos));
+            try {
+                this.received_commands.awaitAfterScan(observedArrival, Math.min(WAIT_QUEUES, remainingMs));
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return new UnlockReply(currentUnlockWaitEnd(deck, handId, ring, hand), null);
+            }
+        }
+        end = currentUnlockWaitEnd(deck, handId, ring, hand);
+        if (end != null) return new UnlockReply(end, null);
+        if (!peer.isExit()) {
+            LOGGER.log(Level.WARNING,
+                    "REQ_SRA_UNLOCK_CHAIN to {0} (phase {1}) timed out after {2}ms",
+                    new Object[]{nick, phase, REMOTE_SRA_PEER_TIMEOUT_MS});
+        }
+        return new UnlockReply(UnlockWaitEnd.NO_REPLY, null);
     }
 
     // Unicasts a critical GAME command to ONE participant and requires its ACK.
@@ -5248,6 +5332,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     boolean extendInitialRemotePocketChains(String[][] chains, String[] ring, int signerSlot,
             int straddlerSlot, GamePeerController peer) {
         String nick = ring[signerSlot];
+        if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
         boolean wasLive = !peer.isExit();
         if (wasLive) {
             List<UnlockChainWire.ReqItem> request = new ArrayList<>();
@@ -5256,8 +5341,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                     request.add(new UnlockChainWire.ReqItem(i, i * 2, Arrays.asList(chains[i])));
                 }
             }
-            List<UnlockChainWire.RespItem> response = requestRemoteUnlockChain(
-                    nick, peer, UNLOCK_PHASE_POCKET, request);
+            UnlockReply reply = requestRemoteUnlockChain(nick, peer, UNLOCK_PHASE_POCKET, request);
+            if (stopAfterUnlockWait(reply.end(), UNLOCK_PHASE_POCKET)) return false;
+            List<UnlockChainWire.RespItem> response = reply.items();
             if (response != null) {
                 var covered = new HashSet<Integer>();
                 for (UnlockChainWire.RespItem item : response) {
@@ -5801,6 +5887,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             pockets[i] = pc;
         }
 
+        if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
         // All normal pocket residues have passed their complete DLEQ chains.
         // Blind straddle keeps its separately confirmed notice and release path.
         if (straddlerSlot < 0) {
@@ -5808,7 +5895,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             for (int i = 0; i < currentRing.length; i++) {
                 delivery.put(currentRing[i], pockets[i]);
             }
-            if (!broadcastCardDelivery(CardDeliveryBatch.Phase.POCKET_CARDS, delivery)) {
+            boolean delivered = broadcastCardDelivery(CardDeliveryBatch.Phase.POCKET_CARDS, delivery);
+            if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
+            if (!delivered) {
                 cancelarManoYDevolverApuestas("peer.broadcast_failed");
                 return false;
             }
@@ -5816,6 +5905,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
 
         // Notify a blind straddler and resolve the host and bot cards locally.
         for (int i = 0; i < currentRing.length; i++) {
+            if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
             String targetNick = currentRing[i];
             if (i == straddlerSlot) {
                 // Blind straddle: neither broadcast nor resolved now (deferred until the signed
@@ -5824,8 +5914,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 // recibirMisCartas) and resolves its cards locally after deciding.
                 if (!targetNick.equals(hostNick)) {
                     GamePeerController sp = peers().get(targetNick);
-                    if (!sendGAMECommandToParticipant(sp, "POCKET_DEFERRED#"
-                            + Base64.getEncoder().encodeToString(targetNick.getBytes(java.nio.charset.StandardCharsets.UTF_8)))) {
+                    boolean delivered = sendGAMECommandToParticipant(sp, "POCKET_DEFERRED#"
+                            + Base64.getEncoder().encodeToString(targetNick.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+                    if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
+                    if (!delivered) {
                         LOGGER.log(Level.SEVERE, "Failed to deliver POCKET_DEFERRED to {0}", targetNick);
                         cancelarManoYDevolverApuestas("peer.broadcast_failed");
                         return false;
@@ -5847,10 +5939,12 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                     broadcastGAMECommandFromServer("POCKET_CARDS#" + nickB64 + "#" + pcB64, null, true);
                 }
             } catch (Exception e) {
+                if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
                 LOGGER.log(Level.SEVERE, "Error broadcasting POCKET_CARDS for " + targetNick, e);
                 cancelarManoYDevolverApuestas("peer.broadcast_failed");
                 return false;
             }
+            if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
 
             if (targetNick.equals(hostNick)) {
                 byte[] myPocket = RistrettoSRA.applyCommutativeLock(pocketCards, this.local_sra_unlock);
@@ -5881,6 +5975,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             }
         }
 
+        if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET)) return false;
         // Persist the dealt cards and their verified deck together for recovery.
         if (guardarFosilSRA()) {
             markShuffleProofPersisted(workingDeck);
@@ -12627,16 +12722,14 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     // with all keys back; if the dropped peer never returns, the recover's missing-preflop-player
     // guard skips the hand and the bets revert. Safe either way.
     private void abortRunItTwiceSideBToRecover() {
-        LOGGER.log(Level.WARNING, "RECOVERY: run-it-twice SIDE-B peer drop -> leaving hand in progress and forcing recover (no malicious flag, no void)");
+        abortRunItTwiceSideBToRecover("peer disconnected");
+    }
+
+    private void abortRunItTwiceSideBToRecover(String cause) {
+        LOGGER.log(Level.WARNING, "RECOVERY: Run It Twice SIDE-B remains in progress ({0})", cause);
+        // Settlement restores SIDE-A under lock_contabilidad. The dealer sends the
+        // terminal frame after leaving that lock and before returning to the factory.
         this.rit_sideb_interrupted = true;
-        // Halt the run() loop SYNCHRONOUSLY (mirrors cancelarManoYDevolverApuestas): abortAndRecover
-        // only spawns finTransmision on a background thread, which sets fin_de_la_transmision late
-        // (after it acquires lock_contabilidad). Without this, the crupier can race back to
-        // `while (!fin_de_la_transmision)` and enter NUEVA_MANO, writing a phantom hand row that
-        // desyncs conta_mano/max(hand.id) between host and clients on recover. Sets only the crupier
-        // flag, not GameFrame.fin, so finTransmision's teardown still runs.
-        setFin_de_la_transmision(true);
-        abortAndRecover();
     }
 
     private void abortAndExit() {
@@ -19330,6 +19423,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
     // it. With STRADDLE off, heads-up, or <=2 active players, this is a total no-op.
     private void resolveVoluntaryStraddle() {
         boolean released_ok = true; // true if there were no deferred cards to release, or they released OK
+        boolean unlockWaitFailed = false;
         try {
             if (!configuration().straddle() || getJugadoresActivos() <= 2 || isFin_de_la_transmision()) {
                 return;
@@ -19450,7 +19544,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 }
             }
 
-            if (tableShutdownRequested()) return;
+            if (tableShutdownRequested() || shuffleHandCancelled()) return;
 
             // ZERO-TRUST STRADDLE: for a blinded HUMAN straddler, the amount is governed by
             // their SIGNED decision (verified by every peer from the broadcast
@@ -19520,6 +19614,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                     launchChipToPot(straddler_f);
                 }
             }
+        } catch (UnlockWaitFailure failure) {
+            unlockWaitFailed = true;
+            throw failure;
         } finally {
             // Closes the local dialog if it was still open (idempotent).
             GameDecisionSink.StraddleHandle d = this.straddle_local_dialog;
@@ -19532,16 +19629,18 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             // left during the decision window, missing signature, timeout...), they can't
             // play blind -> clean MISDEAL. Covers both the host (unreleased slot) and the
             // local straddler (pending cards).
-            boolean straddlerStuck = !isFin_de_la_transmision()
-                    && ((gameSession().isHost() && this.deferred_straddle_slot >= 0)
-                    || this.straddle_cards_pending);
+            boolean straddlerStuck = (gameSession().isHost() && this.deferred_straddle_slot >= 0)
+                    || this.straddle_cards_pending;
             if (straddlerStuck) {
-                LOGGER.log(Level.SEVERE, "Straddle ciego: no se pudieron liberar las cartas del straddler. MISDEAL");
                 this.deferred_straddle_slot = -1;
                 this.deferred_straddle_nick = null;
                 this.straddle_cards_pending = false;
-                cancelarManoYDevolverApuestas("straddle.deferred_release_failed");
-            } else if (this.straddle_local_cards_deferred) {
+                if (!unlockWaitFailed && !tableShutdownRequested() && !this.mano_anulada && !cancelPendingDealerMisdeal()) {
+                    LOGGER.log(Level.SEVERE, "Straddle ciego: no se pudieron liberar las cartas del straddler. MISDEAL");
+                    cancelarManoYDevolverApuestas("straddle.deferred_release_failed");
+                }
+            } else if (!unlockWaitFailed && this.straddle_local_cards_deferred
+                    && !tableShutdownRequested() && !shuffleHandCancelled()) {
                 // Guaranteed reveal of the local UTG's face-down hole cards left that way by
                 // the deal (already resolved via the deferred release). In finally to cover
                 // every exit path. On recover this flag is false (the deal revealed normally).
@@ -20050,14 +20149,14 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 continue;
             }
 
+            if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET_STRADDLE)) return null;
             boolean applied = false;
             if (!ph.isExit()) {
-                java.util.List<UnlockChainWire.ReqItem> reqItems = new java.util.ArrayList<>();
-                reqItems.add(new UnlockChainWire.ReqItem(straddlerSlot, straddlerSlot * 2,
-                        java.util.Arrays.asList(chainS[0], chainS[1])));
-                java.util.List<UnlockChainWire.RespItem> resp
-                        = requestRemoteUnlockChain(hNick, ph, UNLOCK_PHASE_POCKET_STRADDLE, reqItems);
-                if (resp == null && tableShutdownRequested()) return null;
+                List<UnlockChainWire.ReqItem> reqItems = List.of(new UnlockChainWire.ReqItem(
+                        straddlerSlot, straddlerSlot * 2, Arrays.asList(chainS)));
+                UnlockReply reply = requestRemoteUnlockChain(hNick, ph, UNLOCK_PHASE_POCKET_STRADDLE, reqItems);
+                if (stopAfterUnlockWait(reply.end(), UNLOCK_PHASE_POCKET_STRADDLE)) return null;
+                List<UnlockChainWire.RespItem> resp = reply.items();
                 if (resp != null) {
                     for (UnlockChainWire.RespItem ri : resp) {
                         if (ri.peerIdx == straddlerSlot && ri.chains.size() == 2) {
@@ -20161,6 +20260,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         // Deferred cascade (blocks; clients already saw STRADDLE_DECISION and serve the
         // unlock).
         byte[] residue = resolveDeferredStraddlerResidue(straddlerSlot);
+        if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET_STRADDLE)) return false;
         if (residue == null) {
             if (tableShutdownRequested()) return false;
             LOGGER.log(Level.SEVERE, "Straddle ciego: cascada diferida falló para {0}. MISDEAL", straddlerNick);
@@ -20194,6 +20294,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                     "Failed to broadcast deferred POCKET_CARDS for " + straddlerNick, ex);
             return false;
         }
+        if (stopAfterUnlockWait(null, UNLOCK_PHASE_POCKET_STRADDLE)) return false;
         // Persists the fossil NOW that the straddler's residue is in
         // single_locked_pocket_cards (POCKETS@) and, if the host is the straddler, their
         // cards are already resolved (VISUAL@). Essential for HOST recovery when the
@@ -20424,6 +20525,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             } catch (RuntimeException ex) {
                 LOGGER.log(Level.SEVERE, "Failed to broadcast COMM_REVEAL for street " + street, ex);
             }
+            if (stopAfterUnlockWait(null, unlockPhase)) return false;
             if (broadcastOk) {
                 // Host absorbs with its own nick (always in active_crypto_ring, so
                 // the isInActiveCryptoRing guard passes).
@@ -20776,6 +20878,10 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         rebobinarComunitariasSideB();
         setRunItTwiceSideB(true);
         boolean dealt = repartirSideB(resisten);
+        if (gameSession().isHost() && rit_allin_street < RIVER
+                && stopAfterUnlockWait(null, rit2PhaseForStreet(street))) {
+            dealt = false;
+        }
         setRunItTwiceSideB(false);
 
         // Same as after the normal run-out: hides the street's bet_label before
@@ -20822,13 +20928,6 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             }
             this.rit_suppress_showdown_sql = false;
             this.rit_sideb_interrupted = true;
-            // Halt the run() loop SYNCHRONOUSLY here too (the common funnel for EVERY interrupt
-            // cause, including a manual stop where abortRunItTwiceSideBToRecover is never called):
-            // the external finTransmision sets fin_de_la_transmision only after it acquires
-            // lock_contabilidad (which this crupier still holds), so without this the crupier could
-            // race back to `while (!fin_de_la_transmision)` and enter NUEVA_MANO, writing a phantom
-            // hand row that desyncs conta_mano/max(hand.id) between peers on recover.
-            setFin_de_la_transmision(true);
             return;
         }
 
@@ -21177,10 +21276,12 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                     + "#" + Base64.getEncoder().encodeToString(sig);
             broadcastGAMECommandFromServer(comando, null);
         } catch (RuntimeException ex) {
+            if (stopAfterUnlockWait(null, unlockPhase)) return false;
             LOGGER.log(Level.SEVERE, "Failed to broadcast SIDE-B COMM_REVEAL for street " + street, ex);
             cancelarManoYDevolverApuestas("peer.state_inconsistent");
             return false;
         }
+        if (stopAfterUnlockWait(null, unlockPhase)) return false;
         absorbActionIntoChain(gameSession().localNickname(), record, sig);
 
         return true;
@@ -21301,6 +21402,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 return null;
             }
 
+            if (stopAfterUnlockWait(null, unlockPhase)) return null;
             if (!ph.isExit()) {
                 java.util.List<UnlockChainWire.ReqItem> reqItems = new java.util.ArrayList<>();
                 for (java.util.Map.Entry<String, String[]> e : commChains.entrySet()) {
@@ -21309,8 +21411,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                                 java.util.Arrays.asList(e.getValue())));
                     }
                 }
-                java.util.List<UnlockChainWire.RespItem> resp
-                        = requestRemoteUnlockChain(h, ph, unlockPhase, reqItems);
+                UnlockReply reply = requestRemoteUnlockChain(h, ph, unlockPhase, reqItems);
+                if (stopAfterUnlockWait(reply.end(), unlockPhase)) return null;
+                List<UnlockChainWire.RespItem> resp = reply.items();
                 if (resp != null) {
                     java.util.Set<String> covered = new java.util.HashSet<>();
                     for (UnlockChainWire.RespItem ri : resp) {
@@ -21450,12 +21553,15 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             hostIndices[i] = idx;
         }
 
+        if (stopAfterUnlockWait(null, unlockPhase)) return null;
         if (!remoteHumans.isEmpty() && !pieceCommand.startsWith("RABBIT_")) {
             Map<String, byte[]> delivery = new java.util.LinkedHashMap<>();
             for (String nick : remoteHumans) {
                 delivery.put(nick, copies.get(nick));
             }
-            if (!broadcastCardDelivery(CardDeliveryBatch.Phase.valueOf(pieceCommand), delivery)) {
+            boolean delivered = broadcastCardDelivery(CardDeliveryBatch.Phase.valueOf(pieceCommand), delivery);
+            if (stopAfterUnlockWait(null, unlockPhase)) return null;
+            if (!delivered) {
                 if (abortOnFail) {
                     cancelarManoYDevolverApuestas("peer.broadcast_failed");
                 }
@@ -21466,6 +21572,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
 
         // Rabbit uses its separate authorization and consumer.
         for (String r : remoteHumans) {
+            if (stopAfterUnlockWait(null, unlockPhase)) return null;
             try {
                 String nickB64 = Base64.getEncoder().encodeToString(r.getBytes("UTF-8"));
                 String payloadB64 = Base64.getEncoder().encodeToString(copies.get(r));
@@ -29270,6 +29377,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                                 }
                             }
 
+                            // Leave the accounting lock before sending the recovery notice.
+                            if (this.rit_sideb_interrupted) break;
                             table_display.setPotCentered(true);
 
                             this.bote_total = 0f;
@@ -29551,12 +29660,28 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                     setFin_de_la_transmision(true);
                 }
             } catch (Exception ex) {
-                if (!fin_de_la_transmision) {
+                if (ex instanceof UnlockWaitFailure && tableShutdownRequested()) {
+                    awaitCommittedTermination();
+                } else if (!fin_de_la_transmision) {
                     containTableFailure(ex);
                 }
             }
         }
 
+        if (this.rit_sideb_interrupted && !tableShutdownRequested() && game_window.isOpen()) {
+            // A local interrupt ends the deal, but the terminal frame still needs its ACKs.
+            boolean interrupted = Thread.interrupted();
+            try {
+                requestTableExit(true);
+            } catch (RuntimeException failure) {
+                containTableFailure(failure);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+        }
+        if (this.rit_sideb_interrupted && game_window.isOpen()) {
+            awaitCommittedTermination();
+        }
         if (!game_window.isOpen()) {
             // The socket consumer already completed an authoritative teardown.
             return;
@@ -29609,6 +29734,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
         setFin_de_la_transmision(true);
 
         if (gameSession().isHost()) {
+            // Confirm the recovery notice without undoing the collector's cancellation.
+            boolean interrupted = cause instanceof UnlockWaitFailure && Thread.interrupted();
             try {
                 String passSuffix = "";
                 if (game_transport.tablePassword() != null) {
@@ -29619,6 +29746,8 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
             } catch (Exception broadcastFailure) {
                 LOGGER.log(Level.WARNING,
                         "Unable to broadcast SERVEREXITRECOVER after table failure", broadcastFailure);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
             }
         }
 

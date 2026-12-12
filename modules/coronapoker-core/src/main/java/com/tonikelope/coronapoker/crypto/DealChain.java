@@ -114,6 +114,15 @@ public final class DealChain {
         return out;
     }
 
+    static Entry parseCanonicalEntry(String wire) {
+        if (wire == null || wire.indexOf(';') >= 0) {
+            return null;
+        }
+        List<Entry> entries = parse(wire);
+        return entries != null && entries.size() == 1 && wire.equals(serialize(entries))
+                ? entries.get(0) : null;
+    }
+
     /**
      * Verifies a point's chain against the committed MEGAPACKET point.
      *

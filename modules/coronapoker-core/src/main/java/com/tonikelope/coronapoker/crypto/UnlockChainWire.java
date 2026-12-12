@@ -18,8 +18,11 @@ package com.tonikelope.coronapoker.crypto;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Wire (de)serialization for the verifiable unlock batch. The whole item list
@@ -28,12 +31,11 @@ import java.util.List;
  * '\t'-separated (DealChain chains use only ':' ';' Base64, never '\t'/'\n').
  *
  * REQ item: peerIdx, offsetBase (first MEGAPACKET point index), and one
- * DealChain wire per point. RESP item: peerIdx and the extended chains. This is
- * pure string plumbing, unit-tested for round-trip and for the full
- * host->peer->host flow, so the only thing left to manual smoke is the socket
- * I/O and orchestration.
+ * DealChain wire per point. RESP item: peerIdx and the extended chains.
  */
 public final class UnlockChainWire {
+
+    private static final int POINT_BYTES = 32;
 
     /**
      * Tope defensivo del indice de punto que admite el wire. El MEGAPACKET
@@ -79,6 +81,93 @@ public final class UnlockChainWire {
         public RespItem(int peerIdx, List<String> chains) {
             this.peerIdx = peerIdx;
             this.chains = chains;
+        }
+    }
+
+    /**
+     * Captures the expected predecessor at each requested position before
+     * sending the batch. The caller supplies its installed deck and phase key.
+     */
+    public static ExpectedResponse expectResponse(List<ReqItem> request,
+            byte[] deck, String contributor, byte[] commitment) {
+        if (request == null || deck == null || deck.length % POINT_BYTES != 0
+                || contributor == null || commitment == null
+                || commitment.length != POINT_BYTES) {
+            return null;
+        }
+        Map<Integer, List<ExpectedLink>> slots = new HashMap<>();
+        for (ReqItem item : request) {
+            if (item == null || item.peerIdx < 0 || item.offsetBase < 0
+                    || item.chains == null || item.chains.isEmpty()
+                    || item.offsetBase + (long) item.chains.size() > deck.length / POINT_BYTES
+                    || slots.containsKey(item.peerIdx)) {
+                return null;
+            }
+            List<ExpectedLink> links = new ArrayList<>(item.chains.size());
+            for (int i = 0; i < item.chains.size(); i++) {
+                String prefix = item.chains.get(i);
+                if (prefix == null) return null;
+                byte[] before;
+                if (prefix.isEmpty()) {
+                    int start = (item.offsetBase + i) * POINT_BYTES;
+                    before = Arrays.copyOfRange(deck, start, start + POINT_BYTES);
+                } else {
+                    DealChain.Entry previous = DealChain.parseCanonicalEntry(
+                            prefix.substring(prefix.lastIndexOf(';') + 1));
+                    if (previous == null) return null;
+                    before = previous.residualAfter;
+                }
+                links.add(new ExpectedLink(prefix, before));
+            }
+            slots.put(item.peerIdx, links);
+        }
+        return new ExpectedResponse(contributor, commitment.clone(), slots);
+    }
+
+    private record ExpectedLink(String prefix, byte[] before) {
+        boolean verifies(String chain, String contributor, byte[] commitment) {
+            if (chain == null) return false;
+            int appendedStart = 0;
+            if (!prefix.isEmpty()) {
+                int separator = prefix.length();
+                if (chain.length() <= separator || !chain.startsWith(prefix)
+                        || chain.charAt(separator) != ';') {
+                    return false;
+                }
+                appendedStart = separator + 1;
+            }
+            DealChain.Entry added = DealChain.parseCanonicalEntry(chain.substring(appendedStart));
+            return added != null && contributor.equals(added.nick)
+                    && VerifiableUnlock.verifyStep(before, added.residualAfter, commitment, added.proof);
+        }
+    }
+
+    /** Expected response to one locally constructed batch. */
+    public static final class ExpectedResponse {
+        private final String contributor;
+        private final byte[] commitment;
+        private final Map<Integer, List<ExpectedLink>> slots;
+
+        private ExpectedResponse(String contributor, byte[] commitment,
+                Map<Integer, List<ExpectedLink>> slots) {
+            this.contributor = contributor;
+            this.commitment = commitment;
+            this.slots = slots;
+        }
+
+        /** Verifies exactly one newly appended link for each requested point. */
+        public boolean verifies(List<RespItem> response) {
+            if (response == null || response.size() != slots.size()) return false;
+            Map<Integer, List<ExpectedLink>> remaining = new HashMap<>(slots);
+            for (RespItem item : response) {
+                if (item == null || item.chains == null) return false;
+                List<ExpectedLink> links = remaining.remove(item.peerIdx);
+                if (links == null || links.size() != item.chains.size()) return false;
+                for (int i = 0; i < links.size(); i++) {
+                    if (!links.get(i).verifies(item.chains.get(i), contributor, commitment)) return false;
+                }
+            }
+            return true;
         }
     }
 

@@ -41,8 +41,8 @@ public class SraPeerResponseShapeTest {
         assertFailClosedConsumer(source, "private byte[] requestRemoteCascade(",
                 "DECK_CASCADE_RESP", "private static String joinB64(");
         assertFailClosedConsumer(source, "private byte[] requestRemoteRotation(",
-                "DECK_ROTATION_RESP", "private java.util.List<UnlockChainWire.RespItem> requestRemoteUnlockChain(");
-        assertFailClosedConsumer(source, "private java.util.List<UnlockChainWire.RespItem> requestRemoteUnlockChain(",
+                "DECK_ROTATION_RESP", "UnlockReply requestRemoteUnlockChain(");
+        assertFailClosedConsumer(source, "UnlockReply requestRemoteUnlockChain(",
                 "RESP_SRA_UNLOCK_CHAIN", "private boolean sendGAMECommandToParticipant(");
 
         int proofStart = source.indexOf("private java.util.Map<String, byte[]> collectAsyncCascadeProofs(");

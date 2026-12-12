@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Executor;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Event adapter for the table scene hosted by the single GDX window. */
 public final class GdxTableRenderer implements TableRenderer {
@@ -33,41 +32,55 @@ public final class GdxTableRenderer implements TableRenderer {
     private final GdxFrameTaskPump eventPump = new GdxFrameTaskPump(
             runnable -> Gdx.app.postRunnable(runnable), System::nanoTime,
             MAX_EVENTS_PER_FRAME, EVENT_FRAME_BUDGET_NANOS);
-    private final AtomicBoolean opened = new AtomicBoolean();
-    private final AtomicBoolean closed = new AtomicBoolean();
+    private CompletableFuture<Void> opening;
+    private volatile boolean closed;
     private volatile CoronaPokerGdxTable table;
 
     public GdxTableRenderer(TableCommandSink commands) {
         this.commands = Objects.requireNonNull(commands, "commands");
     }
 
+    boolean isRendering(CoronaPokerGdxTable expected) {
+        return expected != null && table == expected && !closed;
+    }
+
+    synchronized boolean openingWasCancelled() {
+        return opening != null && opening.isCancelled();
+    }
+
     @Override
     public CompletionStage<Void> open(TableSnapshot initialState) {
         Objects.requireNonNull(initialState, "initialState");
-        if (closed.get()) {
-            throw new IllegalStateException("GDX table renderer is closed");
-        }
-        if (!opened.compareAndSet(false, true)) {
-            throw new IllegalStateException("GDX table renderer is already open");
-        }
         CompletableFuture<Void> ready = new CompletableFuture<>();
+        synchronized (this) {
+            if (closed) throw new IllegalStateException("GDX table renderer is closed");
+            if (opening != null) throw new IllegalStateException("GDX table renderer is already open");
+            opening = ready;
+        }
         try {
             GdxApplicationShell.requireActive().openTable(initialState, commands,
-                    openedTable -> {
-                        table = openedTable;
-                        ready.complete(null);
-                    }, ready);
+                    openedTable -> publishOpened(ready, openedTable), ready, () -> closed);
         } catch (Throwable error) {
-            opened.set(false);
+            synchronized (this) {
+                if (!closed) opening = null;
+            }
             ready.completeExceptionally(error);
         }
         return ready;
     }
 
+    private void publishOpened(CompletableFuture<Void> ready, CoronaPokerGdxTable openedTable) {
+        synchronized (this) {
+            if (closed || opening != ready) return;
+            table = openedTable;
+        }
+        ready.complete(null);
+    }
+
     @Override
     public CompletionStage<Void> render(TableVisualEvent event) {
         Objects.requireNonNull(event, "event");
-        if (!opened.get() || closed.get() || table == null) {
+        if (closed || table == null) {
             throw new IllegalStateException("GDX table renderer is not open");
         }
         CompletableFuture<Void> barrier = new CompletableFuture<>();
@@ -119,13 +132,22 @@ public final class GdxTableRenderer implements TableRenderer {
 
     @Override
     public void close() {
-        if (closed.compareAndSet(false, true) && opened.getAndSet(false)) {
-            eventPump.close();
-            GdxApplicationShell shell = GdxApplicationShell.active();
-            if (shell != null) {
-                shell.closeTable(table);
-            }
+        CompletableFuture<Void> ready;
+        boolean cancelOpening;
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            ready = opening;
+            cancelOpening = table == null;
             table = null;
+        }
+        eventPump.close();
+        if (ready == null) return;
+        GdxApplicationShell shell = GdxApplicationShell.active();
+        try {
+            if (shell != null) shell.closeTable(ready);
+        } finally {
+            if (cancelOpening) ready.cancel(false);
         }
     }
 }

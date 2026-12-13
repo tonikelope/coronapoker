@@ -56,11 +56,32 @@ final class GdxChipAmountText {
         }
 
         String display(String label) {
-            if (label.indexOf('.') < 0) return label;
+            int dot = label.indexOf('.');
+            if (dot < 0) return label;
+            // Stack labels pass through both formatting and fitting each frame.
+            // Avoid regex matchers for a single signed decimal. Mixed labels,
+            // units, percentages and punctuation still use the full grammar.
+            int start = label.startsWith("+") || label.startsWith("-") ? 1 : 0;
+            if (dot > start && dot + 1 < label.length()
+                    && digits(label, start, dot) && digits(label, dot + 1, label.length())) {
+                int end = label.length();
+                while (end > dot + 1 && label.charAt(end - 1) == '0') end--;
+                if (end == dot + 1) return label.substring(0, dot);
+                if (this == NEVER) return label.substring(0, end);
+                return label.length() == dot + 2 ? label + "0" : label;
+            }
             String normalized = WHOLE_AMOUNT_DECIMALS.matcher(label).replaceAll("$1");
             return this == NEVER ? trimFractionalZeros(normalized)
                     : SINGLE_CENT_DIGIT.matcher(normalized).replaceAll(match -> match.group() + "0");
         }
+    }
+
+    private static boolean digits(String value, int start, int end) {
+        for (int i = start; i < end; i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     private static String trimFractionalZeros(String label) {

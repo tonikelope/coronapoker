@@ -14669,7 +14669,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return false;
         }
         TableSnapshot.PlayerSnapshot player = livePlayer(nickname);
-        if (player == null) return false;
+        if (player == null || !player.timedOut() || player.exited()) return false;
         LobbyParticipant participant = tableChat.snapshot().participants()
                 .stream()
                 .filter(candidate -> candidate.nickname().equals(nickname))

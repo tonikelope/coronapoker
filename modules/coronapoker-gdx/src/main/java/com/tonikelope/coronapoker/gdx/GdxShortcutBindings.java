@@ -151,7 +151,8 @@ final class GdxShortcutBindings {
                             binding.gdxKeyCode, alt, control, shift)) {
                 return definition.id;
             }
-            for (Binding alias : definition.aliases) {
+            for (int i = 0; i < definition.aliases.size(); i++) {
+                Binding alias = definition.aliases.get(i);
                 if (input.isKeyJustPressed(alias.gdxKeyCode)
                         && matches(alias, false, alias.gdxKeyCode,
                                 alt, control, shift)) {

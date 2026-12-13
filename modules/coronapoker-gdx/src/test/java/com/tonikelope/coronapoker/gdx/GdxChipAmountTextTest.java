@@ -9,6 +9,24 @@ import org.junit.jupiter.api.Test;
 
 class GdxChipAmountTextTest {
     @Test
+    void numericShortcutKeepsSignsPrecisionAndTheMixedLabelRules() {
+        for (var mode : GdxChipAmountText.ZeroMode.values()) {
+            for (String sign : List.of("", "+", "-")) {
+                for (String whole : List.of("0", "7", "003", "987654321")) {
+                    for (String fraction : List.of("0", "1", "00", "01", "30", "1200", "00010", "00000")) {
+                        String value = sign + whole + "." + fraction;
+                        assertEquals("(" + mode.display(value) + ")", mode.display("(" + value + ")"),
+                                mode + " " + value);
+                    }
+                }
+            }
+            for (String text : List.of(".50", "-.0", "1.", "12.00%", "x1.00", "01.20.30")) {
+                assertEquals(text, mode.display(text));
+            }
+        }
+    }
+
+    @Test
     void usesExactSuffixesAndPreservesSmallChipAmounts() {
         assertEquals("0.02", GdxChipAmountText.format(0.02d));
         assertEquals("0.10", GdxChipAmountText.format(0.10d));

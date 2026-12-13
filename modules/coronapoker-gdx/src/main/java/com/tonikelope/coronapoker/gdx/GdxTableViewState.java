@@ -321,10 +321,15 @@ final class GdxTableViewState {
         return returnedSidePotPlayers.contains(nickname);
     }
 
+    private TableSnapshot.PlayerSnapshot playerByNickname(String nickname) {
+        for (var player : snapshot.players()) {
+            if (player.nickname().equals(nickname)) return player;
+        }
+        return null;
+    }
+
     List<TableSnapshot.CardSnapshot> presentedHoleCards(String nickname) {
-        TableSnapshot.PlayerSnapshot player = snapshot.players().stream()
-                .filter(candidate -> candidate.nickname().equals(nickname))
-                .findFirst().orElse(null);
+        TableSnapshot.PlayerSnapshot player = playerByNickname(nickname);
         if (player != null && !player.exited()
                 && (player.spectator() || player.warming())) {
             // CALENTANDO and ESPECTADOR are seat states, not card
@@ -410,9 +415,7 @@ final class GdxTableViewState {
         if (!resolvedHandResults.contains(nickname)) {
             return null;
         }
-        TableSnapshot.PlayerSnapshot player = snapshot.players().stream()
-                .filter(candidate -> candidate.nickname().equals(nickname))
-                .findFirst().orElse(null);
+        TableSnapshot.PlayerSnapshot player = playerByNickname(nickname);
         if (player == null
                 || !Boolean.TRUE.equals(resolvedHandWinner(nickname))) {
             return false;

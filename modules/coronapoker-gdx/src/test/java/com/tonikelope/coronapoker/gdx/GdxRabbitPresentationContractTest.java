@@ -15,6 +15,36 @@ import org.junit.jupiter.api.Test;
 final class GdxRabbitPresentationContractTest {
 
     @Test
+    void neighbouringStickersBreakAwayInOrderAndFinishWithinTheOriginalClock() {
+        for (int count = 1; count <= 5; count++) {
+            for (int order = 0; order < count; order++) {
+                assertEquals(0f, GdxRabbitPeel.progress(0f, order, count));
+                assertEquals(1f, GdxRabbitPeel.progress(1f, order, count));
+                float halfway = GdxRabbitPeel.progress(.5f, order, count);
+                if (order > 0) {
+                    assertTrue(halfway < GdxRabbitPeel.progress(.5f, order - 1, count));
+                }
+                assertEquals(.5f, halfway, .09f);
+            }
+        }
+    }
+
+    @Test
+    void adhesionLineStaysPutWhileTheTipSettlesAndClearsTheWideTenIndex() {
+        float previous = GdxRabbitPeel.front(0f);
+        assertEquals(0f, previous);
+        for (int frame = 1; frame <= 240; frame++) {
+            float current = GdxRabbitPeel.front(frame / 240f);
+            assertTrue(current >= previous, "The exposed corner must not reattach");
+            previous = current;
+        }
+        // In the normalized card the diagonal through the centre is u + v = 1.
+        // Leave extra clearance for the leftmost spade in perspective.
+        assertTrue(previous >= 1.05f && previous < 1.10f);
+        assertEquals(previous, GdxRabbitPeel.front(.95f));
+    }
+
+    @Test
     void coveredRabbitCardsIgnoreTheEndedHandDisabledFade() {
         assertEquals(1f, CoronaPokerGdxTable.rabbitRestingAlpha(true, 0.30f));
         assertEquals(0.30f,

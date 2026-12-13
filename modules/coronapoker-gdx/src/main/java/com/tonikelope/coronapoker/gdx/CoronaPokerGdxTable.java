@@ -440,7 +440,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     /** Native and smooth profiles selected with the standalone render lab. */
     private static final float CARD_ARTWORK_NATIVE_LOD_BIAS = 0f;
     private static final float CARD_ARTWORK_SMOOTH_LOD_BIAS = -0.25f;
-    /** Limits Rabbit Hunting movement to the artwork's lifted corner. */
     private static final float PLAYER_POD_WIDTH = 286f;
     private static final float PLAYER_POD_HEIGHT = 120f;
     static final float RIVAL_MONEY_CELL_X = 63f;
@@ -791,9 +790,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "precision mediump float;\n"
             + "#endif\n"
             + "varying vec2 v_texCoords;\n"
-            + "varying float v_bend;\n"
-            + "varying float v_light;\n"
-            + "varying float v_lift;\n"
+            + "varying vec4 v_surface;\n"
+            + "varying vec3 v_shadow;\n"
+            + "uniform vec4 u_peel;\n"
             + "uniform sampler2D u_texture;\n"
             + "uniform float u_cornerRadius;\n"
             + "uniform float u_opacity;\n"
@@ -803,16 +802,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "void main() {\n"
             + "    float rounded = softCardCoverage(v_texCoords, " + CARD_EDGE_GUARD_UV + ");\n"
             + "    if (rounded <= 0.001) discard;\n"
-            + "    vec4 covered = sampleCardArtwork(u_texture, v_texCoords);\n"
-            + "    float undersideLight = 0.47 + 0.37 * smoothstep(0.10, 0.37, v_lift)\n"
-            + "            + 0.10 * v_light;\n"
-            + "    vec3 surface = gl_FrontFacing ? covered.rgb * mix(1.0, v_light, v_bend)\n"
-            + "            : vec3(0.96, 0.95, 0.92) * undersideLight;\n"
-            + "    vec4 pixel = vec4(surface, covered.a * rounded * u_opacity);\n"
-            + "    pixel.rgb = mix(pixel.rgb, u_highlight.rgb, u_highlight.a);\n"
-            + "    if (pixel.a <= 0.001) discard;\n"
-            + "    gl_FragColor = pixel;\n"
-            + "}\n";
+            + GdxRabbitPeel.SURFACE;
 
     private static final String AVATAR_FRAGMENT_SHADER = "#ifdef GL_ES\n"
             + "precision mediump float;\n"
@@ -16944,6 +16934,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     firstX, cardY, cardW, cardH, gap);
             if (liveRabbitReveal != null
                     && liveRabbitReveal.containsSlot(slot)) {
+                if (perspectiveActive) drawBoardContactShadow(cardBack, placement, 1f);
                 drawLiveRabbitRevealCard(slot, placement);
             } else if (liveCommunityReveal != null
                     && liveCommunityReveal.containsSlot(slot)) {
@@ -17159,10 +17150,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void drawLiveRabbitRevealCard(int slot,
             LiveCardPlacement placement) {
-        TableSnapshot.CardSnapshot card = liveRabbitReveal.card(slot);
-        float progress = Interpolation.sineOut.apply(
-                liveRabbitReveal.progress(renderElapsedSeconds(liveRabbitReveal.startedAtNanos)));
-        Texture face = liveCardFace(card.code());
+        float progress = liveRabbitReveal.progress(slot,
+                renderElapsedSeconds(liveRabbitReveal.startedAtNanos));
+        Texture face = liveCardFace(liveRabbitReveal.cards[slot].code());
         drawRabbitPeelLayer(face, placement, progress, 1f, false);
     }
 
@@ -18599,8 +18589,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         rabbitPeelShader.setUniformf("u_center", placement.x, placement.y);
         rabbitPeelShader.setUniformf("u_size", placement.width, placement.height);
         rabbitPeelShader.setUniformf("u_overhead", perspectiveBoardArtwork ? 0f : 1f);
-        rabbitPeelShader.setUniformf("u_progress",
-                MathUtils.clamp(progress, 0f, 1f));
+        GdxRabbitPeel.setProfile(rabbitPeelShader, progress);
         rabbitPeelShader.setUniformf("u_opacity", alpha);
         rabbitPeelShader.setUniformf("u_cornerRadius", CARD_CORNER_RADIUS);
         rabbitPeelShader.setUniformf("u_artworkSmooth",
@@ -34670,7 +34659,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final class LiveRabbitReveal {
 
-        final TableVisualEvent.RabbitCards event;
+        final TableSnapshot.CardSnapshot[] cards = new TableSnapshot.CardSnapshot[5];
+        final int[] order = new int[cards.length];
+        final int count;
         final long startedAtNanos;
         final CompletableFuture<Void> barrier;
         final float flipSeconds;
@@ -34678,26 +34669,27 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         LiveRabbitReveal(TableVisualEvent.RabbitCards event,
                 long startedAtNanos, CompletableFuture<Void> barrier,
                 float flipSeconds) {
-            this.event = event;
+            // A covered slot in a mixed update must stay covered. Stagger
+            // only the authorised faces, in table order, not network order.
+            for (var entry : event.cards()) {
+                if (entry.card().faceUp()) cards[entry.slot()] = entry.card();
+            }
+            int next = 0;
+            for (int slot = 0; slot < cards.length; slot++) {
+                if (cards[slot] != null) order[slot] = next++;
+            }
+            count = next;
             this.startedAtNanos = startedAtNanos;
             this.barrier = barrier;
             this.flipSeconds = flipSeconds;
         }
 
         boolean containsSlot(int slot) {
-            return event.cards().stream()
-                    .anyMatch(card -> card.slot() == slot);
+            return cards[slot] != null;
         }
 
-        TableSnapshot.CardSnapshot card(int slot) {
-            return event.cards().stream()
-                    .filter(candidate -> candidate.slot() == slot)
-                    .findFirst()
-                    .orElseThrow().card();
-        }
-
-        float progress(float elapsedSeconds) {
-            return MathUtils.clamp(elapsedSeconds / flipSeconds, 0f, 1f);
+        float progress(int slot, float elapsedSeconds) {
+            return GdxRabbitPeel.progress(elapsedSeconds / flipSeconds, order[slot], count);
         }
 
         boolean finished(float elapsedSeconds) {

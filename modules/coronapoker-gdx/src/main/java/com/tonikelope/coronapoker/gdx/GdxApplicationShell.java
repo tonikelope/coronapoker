@@ -88,6 +88,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private boolean displayWindowDragging;
     private int frameRateMonitorRefresh;
     private int appliedForegroundFps = -1;
+    private GdxWindowsFramePacer framePacer;
     private Boolean appliedVsync;
     private JvmDeadlockWatchdog deadlockWatchdog;
     private volatile boolean fatalDeadlockExitRequested;
@@ -229,6 +230,11 @@ final class GdxApplicationShell extends ApplicationAdapter {
         displayChangeEvents = GdxDisplayChangeEvents.attach(Gdx.graphics,
                 this::requestMonitorRefresh, this::windowPositionChanged, this::windowDragging);
         applySelectedVsync(true);
+        framePacer = GdxWindowsFramePacer.tryCreate(fps -> {
+            framePacer = null;
+            Gdx.graphics.setForegroundFPS(fps);
+        });
+        if (framePacer != null) Gdx.graphics.setForegroundFPS(0);
         updateForegroundFrameRate(0f);
         synchronizeScreenWakeLock();
     }
@@ -436,10 +442,12 @@ final class GdxApplicationShell extends ApplicationAdapter {
             // Refresh immediately if the player switches to a display-dependent cap.
             requestMonitorRefresh();
         }
-        if (target != appliedForegroundFps) {
+        if (framePacer != null) {
+            framePacer.schedule(target);
+        } else if (target != appliedForegroundFps) {
             Gdx.graphics.setForegroundFPS(target);
-            appliedForegroundFps = target;
         }
+        appliedForegroundFps = target;
     }
 
     void requestMonitorRefresh() {
@@ -971,6 +979,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
 
     @Override
     public void dispose() {
+        if (framePacer != null) framePacer.close();
         if (displayChangeEvents != null) displayChangeEvents.close();
         JvmDeadlockWatchdog watchdog = deadlockWatchdog;
         deadlockWatchdog = null;

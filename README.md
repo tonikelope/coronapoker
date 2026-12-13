@@ -351,7 +351,7 @@ languages use the general effects.
   from the game core, assets and GDX frontend
 - **Alberta** poker hand evaluator for true equity computation
 - **SQLite** (via `sqlite-jdbc`) for local hand history
-- Pure-Java **SRA / Ristretto255** implementation (RFC 9496) with DLEQ-proof verifiable dealing and a **shuffle argument adapted from Bayer–Groth**
+- Pure-Java **SRA / Ristretto255** implementation (RFC 9496) with DLEQ-proof verifiable dealing and a **shuffle argument adapted from Bayer-Groth**
 
 ---
 

@@ -115,7 +115,7 @@ final class GdxFramePacingWiringTest {
             shell.updateFrameRateHand(8);
             update.invoke(shell, 0f);
             assertEquals(4, monitorQueries.get());
-            assertEquals(120, caps.getLast());
+            assertEquals(120, caps.get(caps.size() - 1));
 
             properties.setProperty("gdx_vsync", "false");
             update.invoke(shell, 0.4f);
@@ -124,7 +124,7 @@ final class GdxFramePacingWiringTest {
             properties.setProperty("gdx_vsync", "true");
             update.invoke(shell, 0f);
             assertEquals(5, monitorQueries.get());
-            assertEquals(120, caps.getLast(), "preserve the last valid refresh rate");
+            assertEquals(120, caps.get(caps.size() - 1), "preserve the last valid refresh rate");
 
             refreshRate.set(75);
             shell.windowPositionChanged();
@@ -134,7 +134,7 @@ final class GdxFramePacingWiringTest {
             assertEquals(5, monitorQueries.get(), "coalesce successive GLFW window positions");
             update.invoke(shell, 0.06f);
             assertEquals(6, monitorQueries.get());
-            assertEquals(76, caps.getLast());
+            assertEquals(76, caps.get(caps.size() - 1));
             assertEquals(List.of(false, true, false, true), swapIntervals);
         } finally {
             Gdx.graphics = original;

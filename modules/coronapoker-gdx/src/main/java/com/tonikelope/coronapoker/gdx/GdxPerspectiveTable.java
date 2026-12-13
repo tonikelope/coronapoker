@@ -1041,7 +1041,7 @@ final class GdxPerspectiveTable implements Disposable {
         // Vertices are in table space. A camera move only changes projection;
         // a resized table or a landing that moves the pile changes its mesh.
         boolean moving = impact != null && impact.moving();
-        if (pile.mesh == null || moving || pile.moving || pile.count != count
+        if (pile.meshes[0] == null || moving || pile.moving || pile.count != count
                 || pile.column != column || pile.index != pileIndex || pile.seed != seed
                 || pile.x != x || pile.y != y || pile.tableWidth != width
                 || pile.boardY != boardCenterY || pile.diameter != diameter) {
@@ -1049,11 +1049,10 @@ final class GdxPerspectiveTable implements Disposable {
             FloatArray geometry = chipVertices[color];
             geometry.clear();
             resetCardBounds();
-            boolean indexed = count <= GdxStandingChipMesh.MAX_INDEXED_CHIPS;
-            if (pile.mesh != null && pile.indexed != indexed) {
-                pile.mesh.dispose();
-                pile.mesh = null;
-            }
+            // Keep tall piles indexed even when a single mesh would exceed
+            // the unsigned-short vertex limit. Only the bottom chunk has a shadow.
+            int chunkSize = GdxStandingChipMesh.MAX_INDEXED_CHIPS;
+            pile.resizeMeshes(1 + (count - 1) / chunkSize);
             for (int level = 0; level < count; level++) {
                 float offset = CoronaPokerGdxTable.detailedStackChipLateralOffset(seed, column, level, diameter);
                 float rotation = CoronaPokerGdxTable.tableChipRotation(seed, column, pileIndex, level);
@@ -1063,15 +1062,15 @@ final class GdxPerspectiveTable implements Disposable {
                 float bottom = level * thickness;
                 boolean shadow = level == 0;
                 includeChipBounds(cx, cz, diameter, bottom, thickness, shadow);
-                if (indexed) {
-                    standingChipGeometry.append(geometry, cx, cz, diameter, bottom, thickness, rotation, shadow);
-                } else {
-                    appendChip(geometry, cx, cz, diameter, bottom, thickness, rotation, shadow, false);
+                standingChipGeometry.append(geometry, cx, cz, diameter, bottom, thickness, rotation, shadow);
+                int chunkLevels = level % chunkSize + 1;
+                if (chunkLevels == chunkSize || level + 1 == count) {
+                    int chunk = level / chunkSize;
+                    pile.meshes[chunk] = GdxStandingChipMesh.upload(pile.meshes[chunk], geometry,
+                            chunkLevels, chunk == 0);
+                    geometry.clear();
                 }
             }
-            pile.mesh = indexed ? GdxStandingChipMesh.upload(pile.mesh, geometry, count)
-                    : GdxCardShell.uploadSolid(pile.mesh, geometry);
-            pile.indexed = indexed;
             pile.min.set(cardBoundsMin);
             pile.max.set(cardBoundsMax);
             pile.count = count;
@@ -1152,11 +1151,17 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     private void drawStandingChipRange(StandingChipPile pile, int first, int end) {
-        // The base level includes the contact shadow. Indexed and expanded
-        // meshes have the same number of triangle corners in each level.
-        int offset = GdxStandingChipMesh.firstIndex(first);
-        int limit = GdxStandingChipMesh.firstIndex(end);
-        pile.mesh.render(shader, GL20.GL_TRIANGLES, offset, limit - offset);
+        // A bet preview can start or stop partway through any chunk.
+        int size = GdxStandingChipMesh.MAX_INDEXED_CHIPS;
+        while (first < end) {
+            int chunk = first / size;
+            int local = first % size;
+            int levels = Math.min(end - first, size - local);
+            int offset = GdxStandingChipMesh.firstIndex(local, chunk == 0);
+            int limit = GdxStandingChipMesh.firstIndex(local + levels, chunk == 0);
+            pile.meshes[chunk].render(shader, GL20.GL_TRIANGLES, offset, limit - offset);
+            first += levels;
+        }
     }
 
     private static final class ChipPreviewFade {
@@ -1194,13 +1199,24 @@ final class GdxPerspectiveTable implements Disposable {
 
     private static final class StandingChipPile {
         private long drawnFrame;
-        private Mesh mesh;
+        private Mesh[] meshes = new Mesh[1];
         private final Vector3 min = new Vector3(), max = new Vector3();
         private int count, column, index, seed;
-        private boolean indexed;
         private ChipPreviewFade previewFade;
         private float x, y, tableWidth, boardY, diameter;
         private boolean moving;
+
+        void resizeMeshes(int size) {
+            if (size == meshes.length) return;
+            for (int i = size; i < meshes.length; i++) {
+                if (meshes[i] != null) meshes[i].dispose();
+            }
+            meshes = Arrays.copyOf(meshes, size);
+        }
+
+        void dispose() {
+            for (Mesh mesh : meshes) if (mesh != null) mesh.dispose();
+        }
     }
 
     private final Quaternion chipAttitude = new Quaternion();
@@ -1835,7 +1851,7 @@ final class GdxPerspectiveTable implements Disposable {
         composites.dispose();
         flyingChips.dispose();
         flyingShadows.dispose();
-        for (StandingChipPile pile : potPiles) if (pile != null && pile.mesh != null) pile.mesh.dispose();
-        for (StandingChipPile pile : localPiles) if (pile != null && pile.mesh != null) pile.mesh.dispose();
+        for (StandingChipPile pile : potPiles) if (pile != null) pile.dispose();
+        for (StandingChipPile pile : localPiles) if (pile != null) pile.dispose();
     }
 }

@@ -95,32 +95,32 @@ final class GdxStandingChipMesh {
         }
     }
 
-    static int firstIndex(int level) {
-        return level == 0 ? 0 : level * CHIP_INDICES + SHADOW_INDICES;
+    static int firstIndex(int level, boolean base) {
+        return level * CHIP_INDICES + (base && level > 0 ? SHADOW_INDICES : 0);
     }
 
-    static Mesh upload(Mesh mesh, FloatArray geometry, int chips) {
-        if (mesh == null || mesh.getMaxIndices() < firstIndex(chips)) {
+    static Mesh upload(Mesh mesh, FloatArray geometry, int chips, boolean base) {
+        if (mesh == null || mesh.getMaxIndices() < firstIndex(chips, base)) {
             if (mesh != null) mesh.dispose();
             int capacity = Math.min(MAX_INDEXED_CHIPS, MathUtils.nextPowerOfTwo(chips));
-            mesh = new Mesh(false, true, capacity * CHIP_VERTICES + SHADOW_VERTICES,
-                    firstIndex(capacity), new VertexAttributes(new VertexAttribute(Usage.Position, 3, "a_position"),
+            mesh = new Mesh(false, true, capacity * CHIP_VERTICES + (base ? SHADOW_VERTICES : 0),
+                    firstIndex(capacity, base), new VertexAttributes(new VertexAttribute(Usage.Position, 3, "a_position"),
                             new VertexAttribute(Usage.TextureCoordinates, 2, "a_texCoord0"),
                             new VertexAttribute(Usage.Generic, 1, "a_light"),
                             new VertexAttribute(Usage.Normal, 3, "a_normal")));
-            mesh.setIndices(indices(capacity));
+            mesh.setIndices(indices(capacity, base));
         }
         mesh.setVertices(geometry.items, 0, geometry.size);
         return mesh;
     }
 
-    private static short[] indices(int chips) {
-        short[] result = new short[firstIndex(chips)];
+    static short[] indices(int chips, boolean base) {
+        short[] result = new short[firstIndex(chips, base)];
         int at = 0;
         for (int chip = 0; chip < chips; chip++) {
-            int center = SHADOW_VERTICES + chip * CHIP_VERTICES;
+            int center = (base ? SHADOW_VERTICES : 0) + chip * CHIP_VERTICES;
             for (int edge = 0; edge < SEGMENTS; edge++) {
-                if (chip == 0) at = triangle(result, at, 0, edge + 1, edge + 2);
+                if (base && chip == 0) at = triangle(result, at, 0, edge + 1, edge + 2);
                 at = triangle(result, at, center, center + edge + 1, center + edge + 2);
                 for (int band = 0; band < 3; band++) {
                     int low = center + 1 + (band * 2 + 1) * RING + edge;

@@ -2,6 +2,7 @@
 package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.math.MathUtils;
+import java.util.Arrays;
 
 /** Table-space geometry shared by the pot and the player's physical stack. */
 final class GdxTableChipRack {
@@ -89,8 +90,53 @@ final class GdxTableChipRack {
         private long sampledAt;
         private float x, y, vx, vy, scale;
         private boolean moving;
+        private Slide[] slides;
+        private boolean sliding;
+
+        /** The new layer carries its own horizontal momentum, independently of
+         * the small reaction shared by the whole pile. Positions are in diameters. */
+        private static final class Slide {
+            long contact;
+            float dx, dy, weight;
+
+            boolean sample(long now) {
+                float t = (now - contact) * 1e-9f;
+                if (t >= .18f) {
+                    weight = 0f;
+                    return false;
+                }
+                // Damped oscillator with a small incoming velocity. Fade the
+                // subpixel tail before the rack is allowed to compact.
+                float tail = MathUtils.clamp((.18f - t) / .05f, 0f, 1f);
+                weight = (float) Math.exp(-24f * t) * (MathUtils.cos(36f * t) + 2f * MathUtils.sin(36f * t))
+                        * tail * tail * (3f - 2f * tail);
+                return true;
+            }
+        }
+
+        void land(int level, long contact, long now, float dx, float dy) {
+            if (level <= 0 || now - contact >= 180_000_000L || dx == 0f && dy == 0f) return;
+            if (slides == null) slides = new Slide[Math.max(CHIPS_PER_PILE, level + 1)];
+            if (level >= slides.length) slides = Arrays.copyOf(slides, level * 2);
+            if (slides[level] == null) slides[level] = new Slide();
+            Slide s = slides[level];
+            s.contact = contact;
+            s.dx = dx;
+            s.dy = dy;
+            sliding |= s.sample(now);
+        }
+
+        private Slide slide(int level) {
+            return sliding && level >= 0 && level < slides.length ? slides[level] : null;
+        }
 
         void advance(long frameNanos) {
+            if (sliding) {
+                sliding = false;
+                for (Slide s : slides) {
+                    if (s != null) sliding |= s.sample(frameNanos);
+                }
+            }
             if (!moving) return;
             float seconds = (frameNanos - sampledAt) / 1_000_000_000f;
             if (seconds <= 0f) return;
@@ -132,7 +178,7 @@ final class GdxTableChipRack {
         }
 
         boolean moving() {
-            return moving;
+            return moving || sliding;
         }
 
         private static float levelSway(int level) {
@@ -140,11 +186,18 @@ final class GdxTableChipRack {
         }
 
         float offsetX(int level, float diameter) {
-            return x * scale * diameter * levelSway(level);
+            Slide s = slide(level);
+            return x * scale * diameter * levelSway(level) + (s == null ? 0f : diameter * s.dx * s.weight);
         }
 
         float offsetY(int level, float diameter) {
-            return y * scale * diameter * levelSway(level);
+            return offsetY(level, diameter, 1f);
+        }
+
+        float offsetY(int level, float diameter, float depthSway) {
+            Slide s = slide(level);
+            return y * scale * diameter * levelSway(level) * depthSway
+                    + (s == null ? 0f : diameter * s.dy * s.weight);
         }
     }
 }

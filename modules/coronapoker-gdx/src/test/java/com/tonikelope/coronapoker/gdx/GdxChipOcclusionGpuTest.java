@@ -317,8 +317,27 @@ class GdxChipOcclusionGpuTest {
     private static void renderPayout(CoronaPokerGdxTable table,
             CompletableFuture<Void> barrier, long minimumStanding) throws Exception {
         long deadline = System.nanoTime() + 15_000_000_000L;
+        int[] reserved = null;
+        var slots = new IdentityHashMap<Object, Integer>();
         do {
             table.render();
+            if (field(table, "livePayout") != null) {
+                // These players have no buy-in in their snapshot. Their
+                // changing counters must never rebuild the physical rack.
+                int[] planned = (int[]) field(table, "plannedLocalChips");
+                if (reserved == null) reserved = planned.clone();
+                assertArrayEquals(reserved, planned);
+                int count = (int) field(table, "activeTableChipMoves");
+                var moves = (List<?>) field(table, "tableChipMoves");
+                for (int i = 0; i < count; i++) {
+                    var move = moves.get(i);
+                    if (field(move, "from") == null) continue;
+                    Object chip = field(move, "landingChip");
+                    int slot = (int) field(move, "destinationSlot");
+                    Integer prior = slots.put(chip, slot);
+                    if (prior != null) assertEquals(prior.intValue(), slot);
+                }
+            }
             assertTrue(visiblePotAmount(table) >= minimumStanding);
             assertTrue(Arrays.stream((int[]) field(table, "perspectivePotLevels")).sum() > 0);
         } while (!barrier.isDone() && System.nanoTime() < deadline);

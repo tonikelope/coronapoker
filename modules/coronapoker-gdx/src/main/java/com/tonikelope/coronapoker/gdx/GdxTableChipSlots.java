@@ -36,6 +36,7 @@ final class GdxTableChipSlots {
     private final boolean[] occupied;
     private final int[] localPileOrder;
     private boolean localSlotsDirty;
+    private final boolean[] paired = new boolean[COLOURS];
 
     static GdxTableChipSlots local() {
         return new GdxTableChipSlots(LOCAL_SLOT_COUNT, true);
@@ -51,9 +52,32 @@ final class GdxTableChipSlots {
         localPileOrder = local ? new int[slotCount] : null;
     }
 
+    // When a colour starts a burst into an empty pot, alternate the first
+    // two piles. Keep that mapping for withdrawals and later bets as well.
+    void arrangePot(int[] counts, int[] standing) {
+        arrange(counts);
+        for (int c = COLOURS - 1; c >= 0; c--) {
+            if (paired[c] || standing[c] > 1 || counts[c] - standing[c] < 5) continue;
+            if (used[c] == 1) {
+                int rear = side(slots[c][0]) < 0 ? POT_LEFT_REAR : POT_RIGHT_REAR;
+                if (!occupied[rear]) take(c, rear);
+            }
+            paired[c] = used[c] >= 2 && side(slots[c][0]) == side(slots[c][1]);
+        }
+    }
+
     void arrange(int[] counts) {
+        int spare = occupied.length;
+        for (int count : counts) spare -= pilesNeeded(count);
         for (int column = 0; column < COLOURS; column++) {
-            while (used[column] > pilesNeeded(counts[column])) releaseLast(column);
+            int needed = pilesNeeded(counts[column]);
+            if (paired[column] && needed < 2) {
+                if (counts[column] > 1 && spare > 0) {
+                    needed = 2;
+                    spare--;
+                } else paired[column] = false;
+            }
+            while (used[column] > needed) releaseLast(column);
         }
         // Every denomination gets a base before a second pile gets a place.
         for (int priority = 0; priority < COLOURS; priority++) {
@@ -168,6 +192,7 @@ final class GdxTableChipSlots {
     private void release(int column, int pile) {
         int slot = slots[column][pile];
         slots[column][pile] = slots[column][--used[column]];
+        if (used[column] < 2) paired[column] = false;
         occupied[slot] = false;
         localSlotsDirty = localPileOrder != null;
     }
@@ -195,19 +220,22 @@ final class GdxTableChipSlots {
     }
 
     int pileForChip(int column, int index) {
+        if (paired[column] && index < 2 * CAPACITY) return index % 2;
         int piles = Math.max(1, used[column]);
         int capacity = piles * CAPACITY;
         return index < capacity ? index / CAPACITY : (index - capacity) % piles;
     }
 
     int levelForChip(int column, int index) {
+        if (paired[column] && index < 2 * CAPACITY) return index / 2;
         int piles = Math.max(1, used[column]);
         int capacity = piles * CAPACITY;
         return index < capacity ? index % CAPACITY : CAPACITY + (index - capacity) / piles;
     }
 
     int height(int column, int pile, int chips) {
-        int base = Math.min(CAPACITY, Math.max(0, chips - pile * CAPACITY));
+        int base = paired[column] && pile < 2 ? Math.min(CAPACITY, (chips + 1 - pile) / 2)
+                : Math.min(CAPACITY, Math.max(0, chips - pile * CAPACITY));
         int piles = used[column];
         int overflow = Math.max(0, chips - piles * CAPACITY);
         return base + (overflow + piles - 1 - pile) / piles;

@@ -33,6 +33,14 @@ class GdxChipContactsTest {
     }
 
     @Test void skippedFrameCannotSwapTwoFlatChipsOrCrossAStandingChip() {
+        for (boolean directed : new boolean[]{false, true}) {
+            verifySkippedFrame(directed);
+        }
+    }
+
+    private static void verifySkippedFrame(boolean directed) {
+        var from = directed ? new GdxTableChipFlight.Contact(100, 0, 0, 0) : null;
+        var to = directed ? new GdxTableChipFlight.Contact(-100, 0, 0, 0) : null;
         for (boolean standing : new boolean[]{false, true}) {
             var scene = new GdxChipContacts();
             var first = new GdxChipContacts.Track();
@@ -43,7 +51,7 @@ class GdxChipContactsTest {
                 var b = flat(frame == 0 ? 65 : -65, 0, 0);
                 if (standing) scene.standing(0, a.x, a.y, 0);
                 else scene.place(a, first, .2f + .1f * frame, -1);
-                scene.place(b, second, .2f + .1f * frame, -1);
+                scene.place(b, second, .2f + .1f * frame, -1, from, to);
                 assertTrue(b.x - a.x >= D - .001f, "The incoming face was crossed between frames");
             }
         }

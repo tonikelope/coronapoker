@@ -287,8 +287,8 @@ class GdxPerspectivePotGeometryTest {
 
             GdxTableChipFlight.sampleParabola(pose, from, to, .25f, DIAMETER, obstacles, 0f, seed);
             float travelled = (pose.x - from.x()) / (to.x() - from.x());
-            // Cruising slightly faster leaves room to brake smoothly at the end.
-            assertTrue(travelled > .25f && travelled < .33f);
+            // Build speed after lift-off without stopping before contact.
+            assertTrue(travelled > .15f && travelled < .25f);
             assertEquals(travelled, (pose.y - from.y()) / (to.y() - from.y()), .00001f);
             float quarterLift = pose.height - (.75f * from.height() + .25f * to.height());
             assertTrue(Math.abs(pose.tumbleAngle) > .8f);
@@ -298,8 +298,9 @@ class GdxPerspectivePotGeometryTest {
             assertEquals((float) Math.PI, Math.abs(pose.tumbleAngle), 1.1f);
             assertTrue(pose.height > 160f);
             GdxTableChipFlight.sampleParabola(pose, from, to, .999f, DIAMETER, obstacles, 0f, seed);
-            assertEquals(to.x(), pose.x, .02f);
-            assertEquals(to.y(), pose.y, .02f);
+            float remaining = (to.x() - pose.x) / (to.x() - from.x());
+            assertTrue(remaining > .0001f && remaining < .001f);
+            assertEquals(remaining, (to.y() - pose.y) / (to.y() - from.y()), .00001f);
             GdxTableChipFlight.sampleParabola(pose, from, to, 1f, DIAMETER, obstacles, 0f, seed);
             assertEquals(to.y(), pose.y);
             assertEquals(to.height(), pose.height);

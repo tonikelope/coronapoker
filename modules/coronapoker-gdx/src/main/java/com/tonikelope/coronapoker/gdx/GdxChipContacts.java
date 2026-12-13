@@ -192,7 +192,12 @@ final class GdxChipContacts {
                 int end = Math.min(count - 1, start + DISCS_PER_BLOCK);
                 for (int i = start; i < end; i++) {
                     if (contact(d, discs.get(i), pass == 0)) {
-                        if (!settled || pass > 0 || !allowsPush(d.center)) {
+                        // A skipped frame can put the entire chip beyond the
+                        // incoming face. The sweep then takes priority over
+                        // the normal along-track constraint.
+                        boolean crossed = !overlap && delta.dot(entryNormal) <= -entryLimit;
+                        if (crossed) projectSweepPush();
+                        if (!settled || pass > 0 || !crossed && !allowsPush(d.center)) {
                             findSpace(d, floor);
                             settled = true;
                             break scan;
@@ -235,18 +240,28 @@ final class GdxChipContacts {
         if (length <= skin) return;
         forwardX = dx / length;
         forwardZ = dz / length;
-        float start = forwardX * from.x() - forwardZ * from.y();
-        forwardMax = forwardX * to.x() - forwardZ * to.y();
-        float previous = d.hasPrevious ? forward(d.previous) : start;
-        forwardMin = Math.min(previous, forwardMax);
-        float current = forward(d.center);
-        float correction = Math.max(forwardMin, Math.min(forwardMax, current)) - current;
+        // A slide can go around or over a neighbour. Spending the next
+        // frame's travel on a push used to leave a chip parked in mid-air.
+        forwardMin = forwardMax = forward(wanted);
+        float correction = forwardMin - forward(d.center);
         d.center.x += correction * forwardX;
         d.center.z += correction * forwardZ;
     }
 
     private float forward(Vector3 point) {
         return point.x * forwardX + point.z * forwardZ;
+    }
+
+    private void projectSweepPush() {
+        // Preserve the entry plane using a lateral or vertical slide. Only
+        // a head-on crossing has to sacrifice longitudinal travel.
+        float along = forward(entryNormal);
+        float squared = 1f - along * along;
+        if (squared < .04f) return;
+        float projection = forward(push);
+        push.x -= projection * forwardX;
+        push.z -= projection * forwardZ;
+        push.scl(1f / squared);
     }
 
     private boolean allowsPush(Vector3 center) {

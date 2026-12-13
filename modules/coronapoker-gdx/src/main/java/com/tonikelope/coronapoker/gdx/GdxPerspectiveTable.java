@@ -1057,7 +1057,7 @@ final class GdxPerspectiveTable implements Disposable {
                 float offset = CoronaPokerGdxTable.detailedStackChipLateralOffset(seed, column, level, diameter);
                 float rotation = CoronaPokerGdxTable.tableChipRotation(seed, column, pileIndex, level);
                 float dx = impact == null ? 0f : impact.offsetX(level, diameter);
-                float dy = impact == null ? 0f : impact.offsetY(level, diameter) * depthSway;
+                float dy = impact == null ? 0f : impact.offsetY(level, diameter, depthSway);
                 float cx = x + offset + dx - width * .5f, cz = boardCenterY - (y + dy);
                 float bottom = level * thickness;
                 boolean shadow = level == 0;

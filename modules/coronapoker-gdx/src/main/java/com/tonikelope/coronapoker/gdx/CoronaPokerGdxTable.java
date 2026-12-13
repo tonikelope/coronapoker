@@ -1500,6 +1500,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final int[] nextLocalFlightChip = new int[GdxChipDenominations.COLUMN_COUNT];
     private final ArrayList<TableChipMove> tableChipMoves = new ArrayList<>();
     private final GdxChipContacts chipContacts = new GdxChipContacts();
+    private final ArrayList<GdxTableChipFlight.Arc> airborneArcs = new ArrayList<>();
     private final ArrayList<GdxTableChipFlight.Pile> tableFlightPiles = new ArrayList<>();
     private final PotChipAnchor[] flightPotAnchors = new PotChipAnchor[2 * GdxChipDenominations.COLUMN_COUNT];
     private long flightPotAnchorFrame = Long.MIN_VALUE;
@@ -1609,6 +1610,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final GdxImagePreview imagePreview = new GdxImagePreview();
     private String loadedFelt;
     private GdxPerspectiveTable perspectiveTable;
+    private final GdxTableChipFlight.ProjectY projectChipY =
+            (x, y, height) -> perspectiveTable.chipPointToScreen(x, y, height).y;
     private final GdxPocketOrder pocketOrder = new GdxPocketOrder();
     private boolean perspectiveActive;
     private static final float POCKET_PEEK_DRAG_DISTANCE = 96f;
@@ -6826,7 +6829,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         livePayout = new LivePayout(transfers, payoutAmount, potAfter,
                 investedAmountAfter, event.sequence(), System.nanoTime(), barrier,
                 payoutPotBefore, liveShowdownInvestments, payoutChips,
-                liveCounterDenomination());
+                liveCounterDenomination(), perspectiveActive ? liveState.snapshot().localNickname() : null);
         syncSeatsFromLiveState();
     }
 
@@ -13732,6 +13735,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private GdxStackChipLayout.Layout stackChipLayout(Seat seat) {
         double denomination = liveCounterDenomination();
+        // During a transfer the counter can lead or trail the actual rack.
+        // In particular, without a recorded buy-in the counter doubles as
+        // the reference amount. Rebuilding from it swaps piles under live chips.
+        if (seat.stackChipLayout != null && liveInitialStackFill == null && localTableChipsMoving()
+                && Double.compare(seat.stackChipLayoutDenomination, denomination) == 0) {
+            return seat.stackChipLayout;
+        }
         TableSnapshot.PlayerSnapshot player = livePlayer(seat);
         double referenceAmount = player == null || player.buyIn() <= 0d
                 ? seat.displayedStackAmount : player.buyIn();
@@ -17501,7 +17511,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
             }
         }
-        perspectivePotRack.arrange(plannedPotChips);
+        perspectivePotRack.arrangePot(plannedPotChips, perspectivePotLevels);
         perspectiveLocalRack.arrange(plannedLocalChips);
         if (compactPot) perspectivePotRack.compactPotSides();
         if (settled) perspectiveLocalRack.compactLocalRows();
@@ -17790,7 +17800,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (impact != null) {
             x += impact.offsetX(level, tableChipDiameter) * sway;
             float depthSway = pot ? 1f : GdxTableChipRack.localDepthSway(viewport.getWorldHeight());
-            y += impact.offsetY(level, tableChipDiameter) * sway * depthSway;
+            y += impact.offsetY(level, tableChipDiameter, depthSway) * sway;
         }
         float height = level * GdxTableChipRack.thickness(tableChipDiameter);
         return new GdxTableChipFlight.Contact(x, y, height, tableChipRotation(seed, column, pileIndex, level));
@@ -17894,16 +17904,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         LivePayout payout = livePayout;
         if (payout != null) {
-            ArrayList<VisualChipSpec> visible = new ArrayList<>(inventory);
-            float elapsed = renderElapsedSeconds(payout.startedAtNanos);
-            for (LivePayoutChip chip : payout.chips) {
-                // Withdraw reserves the exact payout immediately. Keep each
-                // reserved chip in the painted pot until its own flight starts.
-                if (chip.progress(elapsed) <= 0f) {
-                    visible.add(new VisualChipSpec(chip.amount, chip.color));
-                }
-            }
-            return List.copyOf(visible);
+            return payout.visiblePot(inventory, renderElapsedSeconds(payout.startedAtNanos));
         }
         if (physicalRunItTwicePot || visualChipAmountMinor(inventory)
                 == Math.round(currentPot * 100d)) {
@@ -22450,7 +22451,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         GdxChipContacts.Track track;
         ChipLanding landingChip;
         GdxTableChipFlight.Contact from;
-        long landing, firstContact, tossSeed;
+        long launch, landing, firstContact, tossSeed;
         boolean toPot;
         boolean rebuy, rebound, falling;
         int color, destinationIndex, destinationSlot;
@@ -22467,7 +22468,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     || move.firstContact > renderFrameNanos) continue;
             var rack = move.toPot ? perspectivePotRack : perspectiveLocalRack;
             if (!rack.ownsSlot(GdxChipDenominations.columnForColor(move.color), move.destinationSlot)) continue;
-            kickChipPile(move.toPot ? potChipImpacts : localChipImpacts, move.destinationSlot, move.tossSeed);
+            var impacts = move.toPot ? potChipImpacts : localChipImpacts;
+            kickChipPile(impacts, move.destinationSlot, move.tossSeed);
+            var arc = move.landingChip.arc;
+            if (arc != null) {
+                impacts[move.destinationSlot].land(move.landingChip.plannedLandingLevel,
+                        move.firstContact, renderFrameNanos, arc.slideX(), arc.slideY());
+            }
         }
         previousTableChipFrameNanos = renderFrameNanos;
     }
@@ -22517,8 +22524,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         System.arraycopy(perspectivePotLevels, 0, nextPotFlightChip, 0, nextPotFlightChip.length);
         System.arraycopy(perspectiveLocalLevels, 0, nextLocalFlightChip, 0, nextLocalFlightChip.length);
         boolean firstFlight = true;
-        boolean flightPilesPrepared = false;
         float width = viewport.getWorldWidth(), height = viewport.getWorldHeight();
+        airborneArcs.clear();
+        for (TableChipMove move : moves) {
+            var arc = move.landingChip == null ? null : move.landingChip.arc;
+            if (arc != null && !arc.needsPreparation(width, height, tableChipDiameter)) airborneArcs.add(arc);
+        }
         for (TableChipMove move : moves) {
             int column = GdxChipDenominations.columnForColor(move.color);
             int[] next = move.toPot ? nextPotFlightChip : nextLocalFlightChip;
@@ -22536,8 +22547,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (seatPresenceAlpha(0) > 0f) addStandingChipContacts(false, perspectiveLocalLevels);
                 firstFlight = false;
             }
+            float flight = move.rebound ? move.progress / GdxTableChipFlight.TOUCHDOWN : move.progress;
             var target = tableChipAtIndex(move.toPot, column, index,
-                    move.falling ? move.progress : 1f);
+                    move.falling ? move.progress : GdxTableChipFlight.followPile(flight));
             move.landingHeight = target.height();
             int pile = move.destinationSlot + (move.toPot ? GdxTableChipSlots.LOCAL_SLOT_COUNT : 0);
             if (move.falling) {
@@ -22547,18 +22559,18 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxTableChipFlight.sample(move.pose, move.from, target, move.progress,
                         tableChipDiameter, tableChipClearance, move.lane, move.variation);
             } else {
-                if (move.landingChip.arc == null) move.landingChip.arc = new GdxTableChipFlight.Arc();
+                if (move.landingChip.arc == null) move.landingChip.arc = new GdxTableChipFlight.Arc(projectChipY);
                 var arc = move.landingChip.arc;
                 if (arc.needsPreparation(width, height, tableChipDiameter)) {
-                    if (!flightPilesPrepared) {
-                        tableFlightPiles.clear();
-                        addTableFlightPiles(true, perspectivePotRack, perspectivePotLevels);
-                        addTableFlightPiles(false, perspectiveLocalRack, perspectiveLocalLevels);
-                        flightPilesPrepared = true;
-                    }
-                    float riseOffset = move.landingChip instanceof LiveChip chip ? chip.riseOffset : 0f;
-                    arc.prepare(move.from, target, width, height, tableChipDiameter, tableFlightPiles, pile, move.tossSeed,
-                            move.toPot ? move.lane : 0f, riseOffset);
+                    // Include the layers that earlier arrivals will have added
+                    // before this chip descends past the adjacent piles.
+                    tableFlightPiles.clear();
+                    addTableFlightPiles(true, perspectivePotRack, nextPotFlightChip);
+                    addTableFlightPiles(false, perspectiveLocalRack, nextLocalFlightChip);
+                    arc.prepare(move.from, target, width, height, tableChipDiameter, tableFlightPiles,
+                            pile, move.tossSeed, move.launch, (move.firstContact - move.launch) * 1e-9f,
+                            move.landingChip.crowded, airborneArcs);
+                    airborneArcs.add(arc);
                 }
                 move.from = arc.release();
                 if (move.rebound) {
@@ -22658,7 +22670,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         for (int column = 0; column < standing.length; column++) {
             for (int pile = 0; pile < rack.piles(column); pile++) {
                 int height = rack.height(column, pile, standing[column]);
-                if (height == 0) continue;
+                // Empty, reserved piles still constrain the room for a slide.
                 int slot = rack.slot(column, pile) + (pot ? GdxTableChipSlots.LOCAL_SLOT_COUNT : 0);
                 tableFlightPiles.add(new GdxTableChipFlight.Pile(tableChipPileX(pot, column, pile),
                         tableChipPileY(pot, column, pile), height * thickness, slot));
@@ -22675,13 +22687,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             boolean localChip = local.equals(chip.nickname);
             if (actionChipDeparted(progress)) {
                 if (localChip) {
-                    int originIndex = chip.tableOriginIndex >= 0 ? chip.tableOriginIndex : perspectiveLocalLevels[column];
+                    int originIndex = chip.tableOriginIndex >= 0
+                            ? Math.max(0, chip.tableOriginIndex + chip.originOffset) : perspectiveLocalLevels[column];
                     origin = tableChipAtIndex(false, column, originIndex);
                 } else {
                     Seat rival = seatByNickname(chip.nickname);
                     if (rival != null) {
                         var point = perspectiveTable.boardAt(rival.stackX, rival.stackY);
-                        origin = new GdxTableChipFlight.Contact(point.x, point.y, 0f,
+                        origin = new GdxTableChipFlight.Contact(point.x, point.y,
+                                chip.waveLevel * GdxTableChipRack.thickness(tableChipDiameter),
                                 chip.rotation * MathUtils.degreesToRadians);
                     }
                 }
@@ -22711,6 +22725,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         move.destinationSlot = -1;
         move.color = color;
         move.flightSeconds = flightSeconds;
+        move.launch = startedAt + (long) (launchSeconds * 1_000_000_000d);
         move.landing = chipImpactNanos(startedAt, launchSeconds, flightSeconds, false);
         move.firstContact = rebound ? chipImpactNanos(startedAt, launchSeconds, flightSeconds, true) : move.landing;
         move.progress = progress;
@@ -22768,29 +22783,35 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void drawLivePayoutChip(Seat winner, LivePayoutChip chip,
             float elapsed) {
-        float raw = (elapsed - chip.startSeconds) / chip.durationSeconds;
+        float raw = chip.progress(elapsed);
         if (raw <= 0f || raw >= 1f) return;
-        float eased = Interpolation.pow2Out.apply(raw);
         float targetX = payoutTargetX(winner, chip.index);
         float targetY = payoutTargetY(winner, chip.index);
         if (!Float.isFinite(chip.originX) || !Float.isFinite(chip.originY)) {
-            PotChipAnchor origin = flightPotAnchor(chip.color, true);
+            int column = GdxChipDenominations.columnForColor(chip.color);
+            PotChipAnchor origin;
+            if (perspectiveActive) {
+                int index = Math.max(0, plannedPotChips[column] - 1 - chip.tableDepartureOrdinal);
+                var contact = tableChipAtIndex(true, column, index);
+                origin = projectChipContact(contact);
+                float edge = perspectiveTable.chipPointToScreen(contact.x() + tableChipDiameter * .5f,
+                        contact.y(), contact.height()).x;
+                chip.originSize = 2f * Math.abs(edge - origin.x());
+            } else {
+                origin = flightPotAnchor(chip.color, true);
+            }
             chip.originX = origin.x();
             chip.originY = origin.y();
         }
         GdxTableChipFlight.screenControl(chipScreenControl, chip.originX, chip.originY, targetX, targetY,
                 tableCenterX - 210f, tableCenterY + 330f);
-        float x = bezier(chip.originX, chipScreenControl.x, targetX, eased);
-        float y = bezier(chip.originY, chipScreenControl.y, targetY, eased);
+        float x = bezier(chip.originX, chipScreenControl.x, targetX, raw);
+        float y = bezier(chip.originY, chipScreenControl.y, targetY, raw);
         float size = 34f + MathUtils.sin(raw * MathUtils.PI) * 9f;
-        Texture texture = flyingChips[chip.color];
-        // Keep the chip tangible until the collision frame. Fading it during
-        // the final approach makes an impact-timed sound appear late.
-        batch.setColor(Color.WHITE);
-        batch.draw(texture, x - size / 2f, y - size / 2f,
-                size / 2f, size / 2f, size, size, 1f, 1f,
-                chip.index * 29f + raw * 240f,
-                0, 0, texture.getWidth(), texture.getHeight(), false, false);
+        if (chip.originSize > 0f && raw < .18f) {
+            size = MathUtils.lerp(chip.originSize, size, Interpolation.smooth.apply(raw / .18f));
+        }
+        drawBetChipSprite(chip.color, x, y, size, size, chip.index * 29f + raw * 240f);
     }
 
     private void drawLiveRebuyChip(Seat receiver, LiveRebuyChip chip,
@@ -22799,7 +22820,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (raw <= 0f || raw >= 1f) {
             return;
         }
-        float eased = Interpolation.pow2Out.apply(raw);
         float originX = tableCenterX;
         float originY = 24f;
         float targetX = payoutTargetX(receiver, chip.index);
@@ -22808,17 +22828,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 + MathUtils.sinDeg(chip.rotation) * 95f;
         float controlY = Math.max(originY, targetY) + 190f;
         GdxTableChipFlight.screenControl(chipScreenControl, originX, originY, targetX, targetY, controlX, controlY);
-        float x = bezier(originX, chipScreenControl.x, targetX, eased);
-        float y = bezier(originY, chipScreenControl.y, targetY, eased);
+        float x = bezier(originX, chipScreenControl.x, targetX, raw);
+        float y = bezier(originY, chipScreenControl.y, targetY, raw);
         float size = 38f + MathUtils.sin(raw * MathUtils.PI) * 11f;
-        Texture texture = flyingChips[chip.color];
-        // The impact cue is emitted at progress == 1; do not visually erase
-        // the chip before it reaches the receiving stack.
-        batch.setColor(Color.WHITE);
-        batch.draw(texture, x - size / 2f, y - size / 2f,
-                size / 2f, size / 2f, size, size, 1f, 1f,
-                chip.rotation + raw * 300f,
-                0, 0, texture.getWidth(), texture.getHeight(), false, false);
+        drawBetChipSprite(chip.color, x, y, size, size, chip.rotation + raw * 300f);
     }
 
     private float liveControlX(float from, float to, float rotation) {
@@ -22863,8 +22876,28 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 / chipFlightLaneCount(Math.max(0, chipCount));
     }
 
-    static float chipLaunchLanePhase(int chipIndex, int lanes, boolean perspective) {
-        return perspective && lanes > 1 ? (chipIndex % lanes) / (float) lanes : 0f;
+    private static GdxTableChipFlight.Stream betStream(int count, int lanes, float gap, float scale,
+            float duration, float stretch, boolean perspective) {
+        if (!perspective || count < 2) return null;
+        int last = count - 1;
+        float span = (last / (float) lanes * gap + duration + (last / lanes) * stretch) * scale;
+        return GdxTableChipFlight.Stream.plan(count, span);
+    }
+
+    // Same-colour layers released together must land bottom first. Inventory
+    // removal still runs top down, so reverse only their physical origins.
+    private static void alignWaveLayers(List<LiveChip> chips) {
+        for (int i = 0; i < chips.size(); i++) {
+            LiveChip upper = chips.get(i);
+            for (int j = i - 1; j >= 0; j--) {
+                LiveChip lower = chips.get(j);
+                if (lower.startSeconds != upper.startSeconds || !lower.nickname.equals(upper.nickname)) break;
+                if (lower.color == upper.color) {
+                    lower.originOffset--;
+                    upper.originOffset++;
+                }
+            }
+        }
     }
 
     private static float betWaveGap(float usual, int lanes, boolean perspective) {
@@ -22900,6 +22933,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     static float payoutChipStartSeconds(int chipIndex, int chipCount) {
         return PAYOUT_FLIGHT_DELAY + payoutChipSequenceIndex(chipIndex,
                 chipCount) * PAYOUT_FLIGHT_WAVE_DELAY;
+    }
+
+    static GdxTableChipFlight.Stream payoutStream(int count, boolean table) {
+        float waves = payoutChipSequenceIndex(count - 1, count) * PAYOUT_FLIGHT_WAVE_DELAY;
+        if (table) return GdxTableChipFlight.Stream.plan(count, PAYOUT_FLIGHT_SECONDS + waves);
+        // Screen sprites have no solid rims. Spread the simultaneous starts
+        // evenly so the stream does not collapse into one sprite per wave.
+        return new GdxTableChipFlight.Stream(1, count > 1 ? waves / (count - 1) : 0f, .68f);
     }
 
     static float payoutFlowDurationSeconds(int chipCount) {
@@ -34947,6 +34988,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             ArrayList<LiveChip> created = new ArrayList<>(chipCount);
             int lanes = chipFlightLaneCount(chipCount);
             float waveGap = betWaveGap(.065f, lanes, perspective);
+            var stream = betStream(chipCount, lanes, waveGap, timeScale, CHIP_FLIGHT_SECONDS, .035f, perspective);
             float sharedPathRotation = Math.floorMod(
                     event.nickname().hashCode(), 360);
             for (int chip = 0; chip < chipCount; chip++) {
@@ -34955,12 +34997,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 float rotation = Math.floorMod(event.nickname().hashCode()
                         + chip * 53, 360);
                 created.add(new LiveChip(event.nickname(),
-                        (CHIP_FLIGHT_DELAY + (sequence + chipLaunchLanePhase(chip, lanes, perspective)) * waveGap) * timeScale,
-                        (CHIP_FLIGHT_SECONDS + sequence * 0.035f) * timeScale,
+                        CHIP_FLIGHT_DELAY * timeScale + (stream == null
+                                ? sequence * waveGap * timeScale : stream.launch(chip)),
+                        stream == null ? (CHIP_FLIGHT_SECONDS + sequence * .035f) * timeScale : stream.duration(),
                         rotation, lanes > 1 ? sharedPathRotation : rotation,
                         chipFlightLaneSlot(chip, chipCount),
-                        visualChip.color(), chip, visualChip.amount(), lanes));
+                        visualChip.color(), chip, visualChip.amount(), stream));
             }
+            if (perspective) alignWaveLayers(created);
             chips = List.copyOf(created);
         }
 
@@ -35013,6 +35057,26 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final long startedAtNanos;
         final CompletableFuture<Void> barrier;
         final List<LivePayoutChip> chips;
+        private List<VisualChipSpec> potSource, visible;
+        private float visibleSince, nextDeparture;
+
+        // A withdrawal reserves all the chips immediately. Reuse the same
+        // layout until a physical departure or an inventory change.
+        List<VisualChipSpec> visiblePot(List<VisualChipSpec> inventory, float elapsed) {
+            if (inventory == potSource && elapsed >= visibleSince && elapsed <= nextDeparture) return visible;
+            potSource = inventory;
+            visibleSince = elapsed;
+            nextDeparture = Float.POSITIVE_INFINITY;
+            var remaining = new ArrayList<>(inventory);
+            for (LivePayoutChip chip : chips) {
+                if (chip.startSeconds >= elapsed) {
+                    remaining.add(new VisualChipSpec(chip.amount, chip.color));
+                    nextDeparture = Math.min(nextDeparture, chip.startSeconds);
+                }
+            }
+            visible = List.copyOf(remaining);
+            return visible;
+        }
         final double potBefore;
         final Map<String, Double> investmentsBefore;
         final double investmentTotalBefore;
@@ -35024,7 +35088,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 CompletableFuture<Void> barrier, double potBefore,
                 Map<String, Double> investmentsBefore,
                 List<VisualChipSpec> payoutVisualChips,
-                double smallBlind) {
+                double smallBlind, String tableRecipient) {
             this.transfers = List.copyOf(transfers);
             this.payoutAmount = Math.max(0d,
                     MoneyMath.clean(payoutAmount));
@@ -35045,16 +35109,19 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             for (PayoutVisualAssignment assignment : assignments) {
                 List<VisualChipSpec> visualChips = assignment.chips();
                 int chipCount = visualChips.size();
+                var stream = payoutStream(chipCount, assignment.nickname().equals(tableRecipient));
                 for (int index = 0; index < chipCount; index++) {
                     VisualChipSpec visualChip = visualChips.get(index);
-                    created.add(new LivePayoutChip(assignment.nickname(), index,
-                            payoutChipStartSeconds(index, chipCount),
-                            PAYOUT_FLIGHT_SECONDS,
-                            visualChip.color(), visualChip.amount()));
+                    var chip = new LivePayoutChip(assignment.nickname(), index,
+                            PAYOUT_FLIGHT_DELAY + stream.launch(index), stream.duration(),
+                            visualChip.color(), visualChip.amount());
+                    chip.crowded = stream.crowded();
+                    created.add(chip);
                 }
             }
             chips = List.copyOf(created);
-            created.sort(java.util.Comparator.comparingDouble(chip -> chip.startSeconds));
+            created.sort(java.util.Comparator.comparingDouble((LivePayoutChip chip) -> chip.startSeconds)
+                    .thenComparingInt(chip -> -chip.index));
             int[] departures = new int[GdxChipDenominations.COLUMN_COUNT];
             for (LivePayoutChip chip : created) {
                 int column = GdxChipDenominations.columnForColor(chip.color);
@@ -35118,6 +35185,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static class ChipLanding {
         final GdxChipContacts.Track track = new GdxChipContacts.Track();
         GdxTableChipFlight.Arc arc;
+        boolean crowded;
         int plannedLandingLevel = -1;
     }
 
@@ -35131,6 +35199,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         boolean soundPlayed;
         boolean rackMovementApplied;
         int tableDepartureOrdinal;
+        float originSize;
         float originX = Float.NaN;
         float originY = Float.NaN;
 
@@ -35393,7 +35462,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                                 37f + chipIndex * 53f,
                                 37f + chipIndex * 53f, 0f,
                                 visualChip.color(), chipIndex,
-                                visualChip.amount(), 1));
+                                visualChip.amount(), null));
                     }
                 }
                 if (bigAmount > 0.000_001d) {
@@ -35412,7 +35481,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                                 91f + chipIndex * 52f,
                                 91f + chipIndex * 52f, 0f,
                                 visualChip.color(), chipIndex,
-                                visualChip.amount(), 1));
+                                visualChip.amount(), null));
                     }
                 }
                 chips = List.copyOf(created);
@@ -35436,13 +35505,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 int lanes = chipFlightLaneCount(chipCount);
                 float timeScale = betFlightTimeScale(perspective, chipCount);
                 float waveGap = betWaveGap(.06f, lanes, perspective);
+                var stream = betStream(chipCount, lanes, waveGap, timeScale, .34f, .02f, perspective);
                 float sharedPathRotation = (transferIndex * 97f) % 360f;
                 for (int chipIndex = 0; chipIndex < chipCount; chipIndex++) {
                     int sequence = chipFlightSequenceIndex(chipIndex,
                             chipCount);
                     float start = transferIndex * 0.025f
-                            + (sequence + chipLaunchLanePhase(chipIndex, lanes, perspective)) * waveGap * timeScale;
-                    float duration = (0.34f + sequence * 0.02f) * timeScale;
+                            + (stream == null ? sequence * waveGap * timeScale : stream.launch(chipIndex));
+                    float duration = stream == null ? (.34f + sequence * .02f) * timeScale : stream.duration();
                     VisualChipSpec visualChip = visualChips.get(chipIndex);
                     float rotation = (transferIndex * 97f
                             + chipIndex * 53f) % 360f;
@@ -35450,9 +35520,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                             rotation, lanes > 1 ? sharedPathRotation : rotation,
                             chipFlightLaneSlot(chipIndex, chipCount),
                             visualChip.color(), chipIndex,
-                            visualChip.amount(), lanes));
+                            visualChip.amount(), stream));
                 }
             }
+            if (perspective) alignWaveLayers(created);
             chips = List.copyOf(created);
         }
 
@@ -35496,7 +35567,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final float rotation;
         final float pathRotation;
         final float laneSlot;
-        final float riseOffset;
+        final int waveLevel;
+        int originOffset;
         final int color;
         final int chipIndex;
         final double contribution;
@@ -35507,17 +35579,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
         LiveChip(String nickname, float startSeconds, float durationSeconds,
                 float rotation, float pathRotation, float laneSlot, int color,
-                int chipIndex, double contribution, int lanes) {
+                int chipIndex, double contribution, GdxTableChipFlight.Stream stream) {
             this.nickname = nickname;
             this.startSeconds = startSeconds;
             this.durationSeconds = durationSeconds;
             this.rotation = rotation;
             this.pathRotation = pathRotation;
             this.laneSlot = laneSlot;
-            // Use this player's launch group even when several bets share a collection.
-            this.riseOffset = lanes > 1
-                    ? .60f * Math.floorMod(chipIndex, lanes) + .21f * Math.floorMod(nickname.hashCode(), 6)
-                    : 0f;
+            crowded = stream != null && stream.crowded();
+            waveLevel = stream == null ? 0 : chipIndex % stream.burst();
             this.color = color;
             this.chipIndex = chipIndex;
             this.contribution = contribution;

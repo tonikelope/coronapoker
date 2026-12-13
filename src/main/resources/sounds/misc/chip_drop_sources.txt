@@ -11,3 +11,6 @@ chip_stack_mix.wav uses the game's existing bet.wav in mono, retaining its recor
 
 chip_stack_group.wav uses the same pile recording with softer high frequencies and the full decay.
 chip_settle_wood.wav and chip_settle_felt.wav are softer edits of the corresponding surface sounds above.
+
+chip_roll_1.wav through chip_roll_4.wav are overlapping edits of different contacts from
+chip_stack_group.wav. chip_settle_pile.wav is the final cluster and its natural decay.

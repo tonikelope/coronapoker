@@ -427,11 +427,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static final float POT_PLAYER_COUNT_INSET = 8f;
     private static final String CHIP_DROP_WOOD_SOUND = "misc/chip_drop_wood.wav";
     private static final String CHIP_DROP_FELT_SOUND = "misc/chip_drop_felt.wav";
-    private static final String CHIP_STACK_IMPACT_SOUND = "misc/chip_stack_mix.wav";
-    private static final String CHIP_GROUP_SOUND = "misc/chip_stack_group.wav";
-    private static final String CHIP_SETTLE_WOOD_SOUND = "misc/chip_settle_wood.wav";
-    private static final String CHIP_SETTLE_FELT_SOUND = "misc/chip_settle_felt.wav";
-    private static final float CHIP_CONTACT_VOLUME = .30f;
     private static final float PRIMARY_CHIP_IMPACT_VOLUME = 0.46f;
     private static final int CLASSIC_DEAL_BASE_MILLIS = 250;
     private static final float COMMUNITY_STREET_DEAL_FLIGHT_SECONDS = 0.52f;
@@ -1682,6 +1677,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private GdxTableDialog recoveryAnimationDialog;
     private boolean recoveryAnimationFailureReported;
     private long recoveryAnimationStartedAtNanos;
+    private final GdxChipLandingAudio chipLandingAudio = new GdxChipLandingAudio();
     private final Map<String, Sound> liveAudioCueSounds = new HashMap<>();
     private final Set<String> failedPreferenceSoundCues = new HashSet<>();
     private final Map<String, Music> liveAudioCueLoops = new HashMap<>();
@@ -11944,22 +11940,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
-    private void playChipContact(GdxChipLandingAudio landing, int chipCount, boolean onTable) {
-        var cue = landing.contact(chipCount, onTable, renderFrameNanos);
-        if (cue == GdxChipLandingAudio.Cue.SILENT || !tableGameplayAudioAllowed()
-                || !audioControl.enabled() || !tablePreference("sonido_efectos", true)) return;
-        String surface = chipSurfaceImpactResource(loadedFelt, secretFeltTexture);
-        String settle = CHIP_DROP_WOOD_SOUND.equals(surface)
-                ? CHIP_SETTLE_WOOD_SOUND : CHIP_SETTLE_FELT_SOUND;
-        switch (cue) {
-            case SURFACE -> playResourceSound(surface, CHIP_CONTACT_VOLUME, 1f);
-            case PILE -> playResourceSound(CHIP_STACK_IMPACT_SOUND, CHIP_CONTACT_VOLUME, 1f);
-            case SMALL_GROUP -> playResourceSound(CHIP_GROUP_SOUND, .24f, 1.08f);
-            case LARGE_GROUP -> playResourceSound(CHIP_GROUP_SOUND, .37f, 1f);
-            case SOFT_SURFACE -> playResourceSound(surface, .17f, .95f);
-            case SETTLE -> playResourceSound(settle, .10f, .94f);
-            case LAST_SETTLE -> playResourceSound(settle, .075f, .89f);
-        }
+    private void playChipContact(GdxChipLandingAudio.Transfer landing, int chipCount, boolean onTable) {
+        if (!tableGameplayAudioAllowed() || !audioControl.enabled() || !tablePreference("sonido_efectos", true)) return;
+        var cue = chipLandingAudio.contact(landing, chipCount, onTable,
+                chipSurfaceImpactResource(loadedFelt, secretFeltTexture), renderFrameNanos);
+        if (cue != null) playResourceSound(cue.resource(), cue.volume(), cue.pitch());
     }
 
     private static long chipImpactNanos(long startedAt, float launch, float duration, boolean rebound) {
@@ -34838,7 +34823,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final class LiveActionChip {
 
-        final GdxChipLandingAudio landingAudio = new GdxChipLandingAudio();
+        final GdxChipLandingAudio.Transfer landingAudio = new GdxChipLandingAudio.Transfer();
 
         final TableVisualEvent.PlayerAction event;
         final long startedAtNanos;
@@ -34914,7 +34899,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final class LivePayout {
 
-        final GdxChipLandingAudio landingAudio = new GdxChipLandingAudio();
+        final GdxChipLandingAudio.Transfer landingAudio = new GdxChipLandingAudio.Transfer();
 
         final List<TableVisualEvent.PayoutBatch.Transfer> transfers;
         final double payoutAmount;
@@ -35063,7 +35048,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final class LiveRebuy {
 
-        final GdxChipLandingAudio landingAudio = new GdxChipLandingAudio();
+        final GdxChipLandingAudio.Transfer landingAudio = new GdxChipLandingAudio.Transfer();
 
         final TableVisualEvent.Rebuy event;
         final long startedAtNanos;
@@ -35159,7 +35144,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final class LiveInitialStackFill {
 
-        final GdxChipLandingAudio landingAudio = new GdxChipLandingAudio();
+        final GdxChipLandingAudio.Transfer landingAudio = new GdxChipLandingAudio.Transfer();
         final Map<Integer, GdxChipContacts.Track> drops = new HashMap<>();
         final int[] landedChips = new int[GdxChipDenominations.COLUMN_COUNT];
 
@@ -35252,7 +35237,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private final class LiveChipBatch {
 
-        final GdxChipLandingAudio landingAudio = new GdxChipLandingAudio();
+        final GdxChipLandingAudio.Transfer landingAudio = new GdxChipLandingAudio.Transfer();
 
         final TableVisualEvent.CollectBets event;
         final long startedAtNanos;

@@ -4118,6 +4118,21 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         sharedAllInFireShader = true;
     }
 
+    // Use the real texture formats and blend modes before timing the animation.
+    // These tiny draws are cleared without a swap, even if the intro is skipped.
+    private void prepareIntroPipeline() {
+        batch.begin();
+        batch.draw(feltTexture, 0f, 0f, 16f, 16f);
+        configureCardShader(introCardFaces[0], defaultCardBack, MathUtils.PI, true,
+                GdxShuffleGeometry.STANDARD_ASPECT);
+        batch.draw(defaultCardBack, 0f, 0f, 16f, 16f);
+        batch.setShader(null);
+        batch.end();
+
+        ScreenUtils.clear(Color.BLACK);
+        Gdx.gl.glFlush();
+    }
+
     private boolean createNextSharedVisual() {
         // The intro enlarges the official logo substantially. Use its exact
         // 2x source there so the dock animation never magnifies the 525 px
@@ -4155,8 +4170,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     : availableDeck(presentationSettings.cardBackDeck());
             defaultCardBack = deckCardTexture(introBackDeck, "trasera.jpg");
             introCardFaces = new Texture[INTRO_CARD_COUNT];
+            boolean submitEarly = GdxSharedGlPipelinePreparation.supported();
             for (int card = 0; card < INTRO_CARD_COUNT; card++) {
                 introCardFaces[card] = liveCardFace(introCardCode(card));
+                if (submitEarly && card == 0) prepareIntroPipeline();
+                // Start processing mipmaps while the remaining faces are decoded.
+                if (submitEarly && (card + 1) % 8 == 0) Gdx.gl.glFlush();
             }
             initialiseStars();
             Gdx.input.setCursorCatched(false);

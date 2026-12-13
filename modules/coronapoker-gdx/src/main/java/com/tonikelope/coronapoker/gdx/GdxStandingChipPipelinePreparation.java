@@ -9,7 +9,7 @@ import org.lwjgl.system.MemoryStack;
 
 import static org.lwjgl.opengl.GL30C.*;
 
-/** Warms the standing chips and first local deal during 3D table loading. */
+/** Warms standing and flying chips and the first local deal during 3D table loading. */
 final class GdxStandingChipPipelinePreparation {
     private static final int SIZE = 64;
     private static GLCapabilities warmedContext;
@@ -24,19 +24,22 @@ final class GdxStandingChipPipelinePreparation {
         if (samples < 2 || capabilities == warmedContext && samples == warmedSamples) return;
         String vertex = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode, vertexSource);
         String fragment = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependFragmentCode, fragmentSource);
+        String flying = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode,
+                GdxFlyingChipBatch.VERTEX);
         String cardVertex = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode,
                 CoronaPokerGdxTable.CARD_VERTEX_SHADER);
         String cardFragment = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependFragmentCode,
                 GdxCardShell.CARD_COMPOSITE_FRAGMENT);
         var format = Gdx.graphics.getBufferFormat();
         if (GdxSharedGlPipelinePreparation.begin("3D table pipeline", format,
-                () -> draw(samples, vertex, fragment, cardVertex, cardFragment))) {
+                () -> draw(samples, vertex, fragment, cardVertex, cardFragment, flying))) {
             warmedContext = capabilities;
             warmedSamples = samples;
         }
     }
 
-    private static void draw(int samples, String vertex, String fragment, String cardVertex, String cardFragment) {
+    private static void draw(int samples, String vertex, String fragment,
+            String cardVertex, String cardFragment, String flying) {
         int vs = GdxSharedGlPipelinePreparation.compile(GL_VERTEX_SHADER, vertex);
         int fs = GdxSharedGlPipelinePreparation.compile(GL_FRAGMENT_SHADER, fragment);
         int program = glCreateProgram();
@@ -75,26 +78,15 @@ final class GdxStandingChipPipelinePreparation {
                      0f, .5f, 0f, .5f, .75f, 1f, 0f, 0f, 1f), GL_DYNAMIC_DRAW);
             glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
             glBufferData(GL_ELEMENT_ARRAY_BUFFER, stack.shorts((short) 0, (short) 1, (short) 2), GL_STATIC_DRAW);
-            pointer(program, "a_position", 3, 0);
-            pointer(program, "a_texCoord0", 2, 3);
-            pointer(program, "a_light", 1, 5);
-            pointer(program, "a_normal", 3, 6);
-
-            glUseProgram(program);
-            glUniformMatrix4fv(glGetUniformLocation(program, "u_projection"), false,
-                    stack.floats(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f));
-            glUniform3f(glGetUniformLocation(program, "u_eye"), 0f, 0f, 4f);
-            glUniform1f(glGetUniformLocation(program, "u_opacity"), 1f);
-            glUniform1i(glGetUniformLocation(program, "u_reverse"), 1);
-            glUniform1i(glGetUniformLocation(program, "u_material"), GdxPerspectiveTable.STANDING_CHIP_MATERIAL);
             glViewport(0, 0, SIZE, SIZE);
             glEnable(GL_MULTISAMPLE);
             glEnable(GL_DEPTH_TEST);
             glDepthFunc(GL_LEQUAL);
             glEnable(GL_BLEND);
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ZERO, GL_ONE, GL_ZERO);
-            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-            glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L);
+            drawChip(stack, program, false);
+            prepareFlyingChip(stack, flying, fs);
+            glUseProgram(program);
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
             prepareDealShadow(stack, program);
             prepareCardComposite(stack, cardVertex, cardFragment);
@@ -111,6 +103,48 @@ final class GdxStandingChipPipelinePreparation {
             glDeleteBuffers(buffer);
             glDeleteBuffers(indices);
             glDeleteTextures(texture);
+        }
+    }
+
+    private static void drawChip(MemoryStack stack, int program, boolean flying) {
+        pointer(program, "a_position", 3, 0);
+        pointer(program, "a_texCoord0", 2, 3);
+        pointer(program, flying ? "a_slot" : "a_light", 1, 5);
+        pointer(program, "a_normal", 3, 6);
+
+        glUseProgram(program);
+        glUniformMatrix4fv(glGetUniformLocation(program, "u_projection"), false,
+                stack.floats(1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 1f));
+        glUniform3f(glGetUniformLocation(program, "u_eye"), 0f, 0f, 4f);
+        glUniform1f(glGetUniformLocation(program, "u_opacity"), 1f);
+        glUniform1i(glGetUniformLocation(program, "u_material"), GdxPerspectiveTable.STANDING_CHIP_MATERIAL);
+        if (flying) {
+            // The test triangle's light attribute doubles as slot 1 in the batched flight shader.
+            glUniform4f(glGetUniformLocation(program, "u_centers[1]"), 0f, 0f, 0f, 1f);
+            glUniform4f(glGetUniformLocation(program, "u_rotations[1]"), 0f, 0f, 0f, 1f);
+            glUniform4f(glGetUniformLocation(program, "u_surfaces[1]"), 1f, 0f, .4f, 0f);
+        } else {
+            glUniform1i(glGetUniformLocation(program, "u_reverse"), 1);
+        }
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glDrawElements(GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, 0L);
+    }
+
+    private static void prepareFlyingChip(MemoryStack stack, String source, int fs) {
+        int vs = GdxSharedGlPipelinePreparation.compile(GL_VERTEX_SHADER, source);
+        int program = glCreateProgram();
+        try {
+            glAttachShader(program, vs);
+            glAttachShader(program, fs);
+            glLinkProgram(program);
+            if (glGetProgrami(program, GL_LINK_STATUS) == 0) {
+                throw new IllegalStateException(glGetProgramInfoLog(program));
+            }
+            drawChip(stack, program, true);
+        } finally {
+            glUseProgram(0);
+            glDeleteProgram(program);
+            glDeleteShader(vs);
         }
     }
 

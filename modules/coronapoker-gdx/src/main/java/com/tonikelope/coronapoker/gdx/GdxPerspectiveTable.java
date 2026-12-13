@@ -215,7 +215,10 @@ final class GdxPerspectiveTable implements Disposable {
                     vec3 eye = normalize(u_eye - v_position);
                     float diffuse = max(0.0, dot(normal, key));
                     float light = min(1.015, 0.76 + 0.24 * diffuse / key.y);
-                    float coat = 0.035 * pow(max(0.0, dot(normal, normalize(key + eye))), 72.0);
+                    // A broad satin reflection follows the bend of the plastic.
+                    float tilt = smoothstep(0.0, 0.16, 1.0 - abs(normal.y));
+                    float specular = max(0.0, dot(normal, normalize(key + eye)));
+                    float coat = (0.035 + 0.060 * tilt) * pow(specular, 72.0 - 32.0 * tilt);
                     vec3 litInk = ink.rgb * light + vec3(coat);
                     // Positive tint selects the top, negative tint the reverse.
                     float faceTint = max(0.0, u_cardSide == 0 ? u_showdownTint : -u_showdownTint);
@@ -264,7 +267,6 @@ final class GdxPerspectiveTable implements Disposable {
     private float pocketAnchorZ;
     private float packetLayerHeight;
     private int activePocketSlot = -1;
-    private float revealBaseHeight;
     private final GdxCardPickMesh[] pocketPicks = {new GdxCardPickMesh(), new GdxCardPickMesh()};
     private GdxCardPickMesh pocketTopPick;
     private final Vector3 dealTarget = new Vector3();
@@ -298,7 +300,7 @@ final class GdxPerspectiveTable implements Disposable {
     private final FloatArray markerVertices = new FloatArray();
     private int meshColumns;
     private int meshRows;
-    private float cardWorldWidth;
+    private float cardWorldThickness;
     private FrameBuffer backdrop;
     private Texture backdropFelt;
     private boolean backdropStretch;
@@ -727,7 +729,7 @@ final class GdxPerspectiveTable implements Disposable {
                 PocketDraw draw = pocketDraws[reverse ? 1 - i : i];
                 boolean last = i == pocketDrawCount - 1;
                 drawShell(pocketShell, draw.vertices, draw.columns, draw.rows, draw.material,
-                        draw.top, draw.bottom, draw.cardWidth, draw.aspect,
+                        draw.top, draw.bottom, draw.thickness, draw.aspect,
                         draw.opacity, draw.highlight, draw.pickTarget, last, mixedOpacity && last);
             }
         } finally {
@@ -787,7 +789,7 @@ final class GdxPerspectiveTable implements Disposable {
     private static final class PocketDraw {
         final FloatArray vertices = new FloatArray(GRID_FLOATS);
         int columns, rows, material;
-        float cardWidth, aspect, opacity, highlight;
+        float thickness, aspect, opacity, highlight;
         Texture top, bottom;
         GdxCardPickMesh pickTarget;
     }
@@ -817,7 +819,11 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     static float pocketLayerHeight(int slot, float width) {
-        return Math.max(0, slot) * (GdxPlasticCard.thickness(width) + 0.10f);
+        return Math.max(0, slot) * pocketLayerSpacing(GdxPlasticCard.thickness(width));
+    }
+
+    private static float pocketLayerSpacing(float thickness) {
+        return thickness + .10f;
     }
 
     private static float coveredFan(int slot) {
@@ -1532,7 +1538,7 @@ final class GdxPerspectiveTable implements Disposable {
         if (shadow > 0f) drawContact(back, cx, cz, w, h, fan, shadow);
         meshColumns = 1;
         meshRows = CARD_STRIPS;
-        cardWorldWidth = w;
+        cardWorldThickness = GdxPlasticCard.thickness(w);
         cardGrid.clear();
         for (int row = 0; row <= meshRows; row++) {
             float v = row / (float) meshRows;
@@ -1597,47 +1603,48 @@ final class GdxPerspectiveTable implements Disposable {
 
     void drawBoardPacketCard(Texture back, Texture face, float sourceX, float sourceY,
             float x, float y, float w, float h, boolean flying, float flightProgress,
-            float turn, float direction, GdxPlasticCard.Motion motion, float layer, int slot, DealRoute route) {
+            float turn, float direction, GdxPlasticCard.Motion motion, float spread, int slot, DealRoute route) {
+        float layer = slot * GdxPlasticCard.thickness(w);
         if (flying) {
             dealTarget.set(x - width * 0.5f, layer, boardCenterY - y);
             drawDeal(back, sourceX, sourceY, w, h, 0f, flightProgress, 0, 0f, route, true);
-        } else {
-            revealBaseHeight = layer;
-            try {
-                drawPlasticReveal(back, face, x - width * 0.5f, boardCenterY - y,
-                        w, h, 0f, turn, direction, 1f, motion);
-            } finally { revealBaseHeight = 0f; }
+            return;
         }
+        // Until the flop opens only the two outer skins and the combined
+        // cut edge are exposed. A single shell also avoids coplanar faces
+        // as the three cards rotate through vertical.
+        boolean stacked = spread == 0f;
+        float separation = Interpolation.smooth.apply(spread);
+        float elevation = stacked ? GdxPlasticCard.thickness(w) : layer * (1f - separation);
+        float shadow = stacked || slot == 0 ? 1f : separation;
+        drawPlasticReveal(back, face, x, y, w, h, turn, direction, motion,
+                elevation, stacked ? 3 : 1, shadow);
     }
 
     void drawBoardReveal(Texture back, Texture face, float x, float y,
             float w, float h, float progress, float direction, GdxPlasticCard.Motion motion) {
-        drawPlasticReveal(back, face, x - width * 0.5f, boardCenterY - y,
-                w, h, 0f, progress, direction, 1f, motion);
+        drawPlasticReveal(back, face, x, y, w, h, progress, direction, motion, 0f, 1, 1f);
     }
 
-    private void drawPlasticReveal(Texture back, Texture face, float cx, float cz,
-            float w, float h, float fan, float progress, float direction, float opacity,
-            GdxPlasticCard.Motion motion) {
-        float p = MathUtils.clamp(progress, 0f, 1f);
-        communityTurn.set(w, h, p, direction, motion);
-        float flex = MathUtils.sin(MathUtils.PI * p);
-        float projectedWidth = MathUtils.lerp(w, w * 0.20f, flex);
-        drawContact(back, cx, cz, projectedWidth, h, fan, (1f - flex * 0.42f) * opacity);
+    private void drawPlasticReveal(Texture back, Texture face, float x, float y,
+            float w, float h, float progress, float direction, GdxPlasticCard.Motion motion,
+            float elevation, int sheets, float shadow) {
+        communityTurn.set(w, h, progress, direction, motion);
+        float cx = x - width * .5f, cz = boardCenterY - y;
+        shadowGrid.clear();
         meshColumns = REVEAL_COLUMNS;
         meshRows = REVEAL_ROWS;
-        cardWorldWidth = w;
-        float cosine = MathUtils.cosDeg(fan);
-        float sine = MathUtils.sinDeg(fan);
+        cardWorldThickness = sheets * GdxPlasticCard.thickness(w);
         cardGrid.clear();
         for (int row = 0; row <= REVEAL_ROWS; row++) {
             float v = row / (float) REVEAL_ROWS;
             for (int column = 0; column <= REVEAL_COLUMNS; column++) {
                 float u = column / (float) REVEAL_COLUMNS;
-                putReveal(cx, cz, u, v, cosine, sine);
+                putReveal(cx, cz, u, v, elevation, w);
             }
         }
-        renderPocket(4, back, face, opacity, h / w);
+        renderPocket(CARD_CONTACT_MATERIAL, back, back, .16f * shadow, h / w);
+        renderPocket(4, back, face, 1f, h / w);
     }
 
     private void triangulateShadow() {
@@ -1658,14 +1665,19 @@ final class GdxPerspectiveTable implements Disposable {
         }
     }
 
-    private void putReveal(float cx, float cz, float u, float v,
-            float cosine, float sine) {
+    private void putReveal(float cx, float cz, float u, float v, float elevation, float w) {
         float artU = (u - 0.5f) * EDGE_MARGIN_SCALE + 0.5f;
         float artV = (v - 0.5f) * EDGE_MARGIN_SCALE + 0.5f;
         communityTurn.sample(cardSample, artU, artV);
-        put(cardGrid, cx + cardSample.x * cosine - cardSample.z * sine,
-                CARD_REST_HEIGHT + revealBaseHeight + cardSample.y,
-                cz + cardSample.x * sine + cardSample.z * cosine, u, v, 1f);
+        put(cardGrid, cx + cardSample.x, CARD_REST_HEIGHT + elevation + cardSample.y,
+                cz + cardSample.z, u, v, 1f);
+        // Project the curved sheet along the light direction. Match the
+        // resting contact footprint exactly as the last corner comes down.
+        float lift = Math.max(0f, cardSample.y);
+        float margin = 1.10f / EDGE_MARGIN_SCALE;
+        float weight = 1f / (1f + 4f * lift / w);
+        put(shadowGrid, cx + cardSample.x * margin + .45f + lift * .31f, .32f,
+                cz + cardSample.z * margin + 1.2f - lift * .36f, u, v, weight);
     }
 
     private void fillPocket(float x, float z, float w, float h, float fan,
@@ -1677,7 +1689,7 @@ final class GdxPerspectiveTable implements Disposable {
         pocketShape.set(liftAngle);
         meshRows = liftAngle > 0.001f ? CARD_STRIPS : 1;
         meshColumns = liftAngle > 0.001f ? POCKET_COLUMNS : 1;
-        cardWorldWidth = w / EDGE_MARGIN_SCALE;
+        cardWorldThickness = GdxPlasticCard.thickness(w / EDGE_MARGIN_SCALE);
         for (int row = 0; row <= meshRows; row++) {
             float v = row / (float) meshRows;
             for (int column = 0; column <= meshColumns; column++) {
@@ -1700,7 +1712,7 @@ final class GdxPerspectiveTable implements Disposable {
                         flatX / w + 0.5f, (flatZ - pocketAnchorZ) / h + 0.5f);
                 // Turning a packet reverses which sheet is on top. Lift the
                 // support by one thickness when its normal points downwards.
-                cardSample.y += pocketLayerHeight(1, cardWorldWidth) * Math.max(0f, -pocketNormal.y);
+                cardSample.y += pocketLayerSpacing(cardWorldThickness) * Math.max(0f, -pocketNormal.y);
             } else {
                 light = pocketShape.sample(cardSample, pocketNormal, w, h,
                         flatX / w + 0.5f, (flatZ - pocketAnchorZ) / h + 0.5f);
@@ -1739,7 +1751,7 @@ final class GdxPerspectiveTable implements Disposable {
                 draw.material = material;
                 draw.top = top;
                 draw.bottom = bottom;
-                draw.cardWidth = cardWorldWidth;
+                draw.thickness = cardWorldThickness;
                 draw.aspect = aspect;
                 draw.opacity = opacity;
                 draw.highlight = highlight;
@@ -1754,7 +1766,7 @@ final class GdxPerspectiveTable implements Disposable {
                 beginCroppedCardLayer(target);
                 try {
                     drawShell(target, cardGrid, meshColumns, meshRows,
-                            material, top, bottom, cardWorldWidth, aspect, opacity,
+                            material, top, bottom, cardWorldThickness, aspect, opacity,
                             highlight, boardCardPass ? null : pick, true, false);
                 } finally {
                     target.endPair();
@@ -1782,7 +1794,7 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     private void drawShell(GdxCardShell target, FloatArray vertices, int columns, int rows,
-            int material, Texture top, Texture bottom, float cardWidth, float aspect,
+            int material, Texture top, Texture bottom, float thickness, float aspect,
             float opacity, float highlight, GdxCardPickMesh pickTarget, boolean resolveColour,
             boolean clearPreviousDepth) {
         begin(material, top, bottom, opacity);
@@ -1791,7 +1803,7 @@ final class GdxPerspectiveTable implements Disposable {
         target.pickTarget = pickTarget;
         try {
             target.render(shader, vertices, columns, rows, material, top, bottom,
-                    cardWidth, aspect, width, height, resolveColour, clearPreviousDepth);
+                    thickness, aspect, width, height, resolveColour, clearPreviousDepth);
         } finally {
             target.pickTarget = null;
         }

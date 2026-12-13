@@ -26,6 +26,61 @@ final class GdxPlasticCardTest {
         }
     }
 
+    @Test void pairTurnsInLayerOrderWithoutPausingOrOvershooting() {
+        for (int layer = 0; layer < 2; layer++) {
+            float last = GdxPlasticCard.pairTurn(0f, layer);
+            assertEquals(0f, last);
+            for (int frame = 1; frame <= 240; frame++) {
+                float p = frame / 240f;
+                float turn = GdxPlasticCard.pairTurn(p, layer);
+                assertTrue(turn > last && turn <= 1f);
+                assertTrue(Math.abs(turn - p) < .04f);
+                last = turn;
+            }
+            assertEquals(1f, last);
+        }
+        assertTrue(GdxPlasticCard.pairTurn(.5f, 0) < .5f);
+        assertTrue(GdxPlasticCard.pairTurn(.5f, 1) > .5f);
+    }
+
+    @Test void lightFollowsBothSidesOfTheBendThroughEdgeOnAndRelease() {
+        var shape = new GdxPlasticCard.CommunityTurn();
+        var normal = new Vector3();
+        var point = new Vector3();
+        var across = new Vector3();
+        var along = new Vector3();
+        for (int direction : new int[]{-1, 1}) {
+            for (int frame = 0; frame <= 80; frame++) {
+                shape.set(124f, 172f, frame / 80f, direction, GdxPlasticCard.motion(42));
+                for (int i = 1; i < 20; i++) {
+                    float u = i * .05f;
+                    shape.sample(point, normal, u, .4f);
+                    shape.sample(across, u + .005f, .4f);
+                    shape.sample(point, u - .005f, .4f);
+                    across.sub(point);
+                    shape.sample(along, u, .405f);
+                    shape.sample(point, u, .395f);
+                    along.sub(point);
+                    assertEquals(1f, normal.len(), .00001f);
+                    assertTrue(along.crs(across).nor().dot(normal) > .9999f);
+                }
+            }
+        }
+    }
+
+    @Test void aLightPeekLiftsOnlyTheNearPartBeforeTheBendTravelsInward() {
+        var peek = new GdxPlasticCard.PeekShape();
+        var point = new Vector3();
+        peek.set(.15f);
+        peek.sample(point, 100f, 140f, .5f, .35f);
+        assertEquals(0f, point.y);
+        peek.sample(point, 100f, 140f, .5f, 1f);
+        assertTrue(point.y > 1f);
+        peek.set(.85f);
+        peek.sample(point, 100f, 140f, .5f, .35f);
+        assertTrue(point.y > 1f);
+    }
+
     @Test void communityTurnKeepsBothDimensionsAndContactsTheFelt() {
         var shape = new GdxPlasticCard.CommunityTurn();
         var point = new Vector3();

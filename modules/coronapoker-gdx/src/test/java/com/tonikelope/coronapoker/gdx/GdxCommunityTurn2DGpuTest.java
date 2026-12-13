@@ -133,8 +133,9 @@ final class GdxCommunityTurn2DGpuTest {
     private static void drawTurn(SpriteBatch batch, ShaderProgram shader, Texture face,
             Texture back, GdxCommunityTurn2D turn, float x, float progress, int direction) {
         turn.prepare(x, 260f, CARD_WIDTH, CARD_HEIGHT, 0f, 1f, progress, direction,
-                GdxPlasticCard.STANDARD, CANVAS);
+                GdxPlasticCard.STANDARD, CANVAS, 1);
         configure(batch, shader, face, back, 0f);
+        shader.setUniformf("u_sheetLighting", 1f);
         turn.drawShadow(batch, back);
         turn.drawBack(batch, back);
         configure(batch, shader, face, back, MathUtils.PI);
@@ -147,6 +148,7 @@ final class GdxCommunityTurn2DGpuTest {
         batch.setShader(shader);
         batch.begin();
         configure(batch, shader, face, back, progress * MathUtils.PI);
+        shader.setUniformf("u_sheetLighting", 0f);
         batch.setColor(Color.WHITE);
         batch.draw(back, WIDTH / 2f - CARD_WIDTH * CANVAS / 2f,
                 260f - CARD_HEIGHT * CANVAS / 2f, CARD_WIDTH * CANVAS, CARD_HEIGHT * CANVAS);

@@ -196,11 +196,11 @@ final class GdxCardShell implements Disposable {
     }
 
     void render(ShaderProgram shader, FloatArray source, int cols, int strips,
-            int material, Texture top, Texture bottom, float cardWidth, float aspect,
+            int material, Texture top, Texture bottom, float thickness, float aspect,
             float worldWidth, float worldHeight, boolean resolveColour, boolean clearPreviousDepth) {
         columns = cols;
         rows = strips;
-        halfThickness = GdxPlasticCard.thickness(cardWidth) * 0.5f;
+        halfThickness = thickness * 0.5f;
         captureSurface(source);
         contour = contours.computeIfAbsent(new Grid(cols, strips, aspect),
                 key -> new GdxCardContour(key.columns(), key.rows(), key.aspect()));

@@ -42,11 +42,14 @@ final class GdxPlasticCard {
             amount = lift;
             if (lift < 0.00001f) return;
             double tip = Math.toRadians(155.0) * lift;
+            // Initially the fingers curl just the near end. As the hand rises,
+            // more of the sheet leaves the felt and takes up that curvature.
+            double contact = .28 * (1.0 - lift) * (1.0 - lift);
             double ramp = .12;
             double ds = LENGTH / STEPS;
             arc[0] = forward[0] = up[0] = turn[0] = 0.0;
             for (int i = 1; i <= STEPS; i++) {
-                double q = i / (double) STEPS;
+                double q = Math.max(0.0, (i / (double) STEPS - contact) / (1.0 - contact));
                 double integrated = q < ramp ? q * q / (2.0 * ramp)
                         : q > 1.0 - ramp ? 1.0 - ramp - (1.0 - q) * (1.0 - q) / (2.0 * ramp)
                         : q - ramp * .5;
@@ -120,9 +123,12 @@ final class GdxPlasticCard {
             // The free edge describes an ellipse: it travels farther per
             // degree near the felt than when upright. Ease the wrist there.
             double pitch = Math.PI * travel - .13 * Math.sin(2.0 * Math.PI * travel);
-            double grip = (1.0 - phase) * (1.0 - phase);
+            // Start the release at the same velocity as the grip. A held
+            // peek must not straighten abruptly before the wrist starts moving.
+            double grip = (1.0 - travel) * (1.0 - travel);
             double load = Math.sin(Math.PI * phase);
             double bow = Math.toRadians(65) * load * load;
+            double recovery = landingFlex(phase);
             floor = 0.0;
             z[0] = -extent * Math.cos(pitch);
             y[0] = 0.0;
@@ -133,7 +139,8 @@ final class GdxPlasticCard {
                 double along = Math.max(0.0, Math.min(1.0, v));
                 // Keep the average pitch while letting the free half bend more.
                 double flex = along * (.70 + .30 * along) - .45;
-                angle[i] = pitch + grip * heldAngle + bow * flex;
+                angle[i] = pitch + grip * heldAngle + bow * flex
+                        + recovery * (along - .5);
                 if (i > 0) {
                     z[i] = z[i - 1] + (Math.cos(angle[i - 1]) + Math.cos(angle[i])) * range / (2.0 * STEPS);
                     y[i] = y[i - 1] + (Math.sin(angle[i - 1]) + Math.sin(angle[i])) * range / (2.0 * STEPS);
@@ -200,7 +207,22 @@ final class GdxPlasticCard {
                 (c < 0.5f ? -1f : 1f) * (0.14f + 0.08f * Math.abs(c * 2f - 1f)));
     }
 
-    /** Bends the gripped side first and releases it during a 3D community turn. */
+    // The free edge keeps moving as the hand brakes. Distribute that
+    // short-lived arch along the material, with zero speed at both ends.
+    private static double landingFlex(double phase) {
+        if (phase <= .76 || phase >= .94) return 0.0;
+        double pulse = Math.sin(Math.PI * (phase - .76) / .18);
+        return .145 * pulse * pulse;
+    }
+
+    /** The top sheet of an overlapping pair leads by a fraction of a turn. */
+    static float pairTurn(float progress, int layer) {
+        float p = MathUtils.clamp(progress, 0f, 1f);
+        float weight = 4f * p * (1f - p);
+        return p + (layer == 0 ? -.035f : .035f) * weight * weight;
+    }
+
+    /** A lateral turn shared by the projected 3D and overhead 2D meshes. */
     static final class CommunityTurn {
         private static final int STEPS = 96;
         private static final float RELEASED_AT = 0.91f;
@@ -238,11 +260,17 @@ final class GdxPlasticCard {
                     MathUtils.clamp((p - 0.11f) / 0.46f, 0f, 1f));
             double gripStart = 0.66 - 0.45 * spread + 0.16 * motion.corner();
             double bend = BEND_RADIANS * motion.bend() * load;
-            double turn = Math.PI * Interpolation.smooth.apply(p) - bend * gripCurve(0.5, gripStart);
+            // Take up the bend before rotating the supported edge. The grip
+            // then rolls through vertical and releases into a small elastic arch.
+            double pickup = p < .5f ? Math.sin(2.0 * Math.PI * p) : 0.0;
+            double turn = Math.PI * Interpolation.smooth.apply(p)
+                    - .11 * pickup * pickup - bend * gripCurve(0.5, gripStart);
+            double recovery = landingFlex(p) * motion.bend();
             floor = 0.0;
             for (int step = 1; step <= STEPS; step++) {
                 double distance = (step - 0.5) / STEPS;
-                double tangent = turn + bend * gripCurve(distance, gripStart);
+                double tangent = turn + bend * gripCurve(distance, gripStart)
+                        + recovery * (distance - .5);
                 forward[step] = forward[step - 1] + Math.cos(tangent) / STEPS;
                 lift[step] = lift[step - 1] + Math.sin(tangent) / STEPS;
                 floor = Math.min(floor, lift[step]);
@@ -250,10 +278,15 @@ final class GdxPlasticCard {
         }
 
         void sample(Vector3 out, float u, float v) {
+            sample(out, null, u, v);
+        }
+
+        void sample(Vector3 out, Vector3 normal, float u, float v) {
             float x = (u - 0.5f) * width;
             float z = (v - 0.5f) * height;
             if (flatDirection != 0) {
                 out.set(x * flatDirection, 0f, z);
+                if (normal != null) normal.set(0f, flatDirection, 0f);
                 return;
             }
             double along = x * skewCos + z * skewSin;
@@ -265,6 +298,18 @@ final class GdxPlasticCard {
             double fraction = index - cell;
             double distance = forward[cell] + fraction * (forward[cell + 1] - forward[cell]);
             double elevation = lift[cell] + fraction * (lift[cell + 1] - lift[cell]);
+            if (normal != null) {
+                // Use the same arc as the surface. Interpolate the midpoint
+                // tangents so a travelling reflection crosses cells smoothly.
+                int first = MathUtils.clamp((int) (index - .5), 0, STEPS - 2);
+                double t = Math.max(0.0, Math.min(1.0, index - .5 - first));
+                double up = (lift[first + 1] - lift[first]) * (1.0 - t)
+                        + (lift[first + 2] - lift[first + 1]) * t;
+                double alongEdge = (forward[first + 1] - forward[first]) * (1.0 - t)
+                        + (forward[first + 2] - forward[first + 1]) * t;
+                normal.set((float) (sign * skewCos * up), (float) alongEdge,
+                        (float) (sign * skewSin * up)).nor();
+            }
             double rotated = sign * span * (forward[STEPS / 2] - distance);
             out.set((float) (rotated * skewCos - across * skewSin),
                     (float) ((elevation - floor) * span),

@@ -145,10 +145,13 @@ final class GdxCardSmaaRendererContractTest {
         assertTrue(holeCards.contains("drawDisabledHoleCardsLayer("));
         assertTrue(holeCards.contains("drawLiveHoleFoldLayer("));
         assertTrue(holeCards.contains("drawLiveHoleSwap("));
-        assertTrue(holeCards.contains("drawLiveHoleRevealResting("));
+        int reveal = holeCards.indexOf("drawLiveHoleReveal(seat, cardBack)");
+        int flight = holeCards.indexOf("drawDealtCardFlight(");
+        assertTrue(reveal > holeCards.indexOf("if (!foregroundFlights)") && reveal < flight,
+                "The seat must keep ownership of a turning pair until it settles");
         assertTrue(holeCards.contains("drawLiveRestingCard("));
         assertTrue(holeCards.contains("TableVisualEvent.DealHoleCard"));
-        assertTrue(holeCards.contains("drawLiveHoleRevealFlights("));
+        assertTrue(holeCards.contains("drawFlatPlasticReveal("));
 
         assertTrue(communityCards.contains("drawLiveRabbitRevealCard("));
         assertTrue(communityCards.contains("drawLiveCommunityRevealCard("));

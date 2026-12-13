@@ -7,13 +7,16 @@ import com.badlogic.gdx.graphics.g2d.SpriteBatch;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector3;
 
-/** Projects a gently flexing plastic sheet into the overhead 2D board. */
+/** Projects the flexible sheet onto the overhead board and seat overlays. */
 final class GdxCommunityTurn2D {
     private static final int COLUMNS = 80;
     private static final int ROWS = 8;
     private static final int STRIDE = COLUMNS + 1;
     private static final int QUAD_FLOATS = 20;
     private static final float GUARD = CoronaPokerGdxTable.cardEdgeGuardUv();
+    // A soft shadow can follow every fourth column of the printed mesh.
+    private static final int SHADOW_STEP = 4;
+    private static final int SHADOW_COLUMNS = COLUMNS / SHADOW_STEP;
     private static final int SHADOW_TAPS = 9;
     private static final float[] TAP_X = new float[SHADOW_TAPS];
     private static final float[] TAP_Y = new float[SHADOW_TAPS];
@@ -24,11 +27,10 @@ final class GdxCommunityTurn2D {
             TAP_Y[tap] = MathUtils.sin(angle);
         }
     }
-    private static final int LAYER_FLOATS = COLUMNS * ROWS * QUAD_FLOATS;
+    private static final int LAYER_FLOATS = SHADOW_COLUMNS * ROWS * QUAD_FLOATS;
     private final GdxPlasticCard.CommunityTurn sheet = new GdxPlasticCard.CommunityTurn();
     private final Vector3 point = new Vector3();
-    private final Vector3 across = new Vector3();
-    private final Vector3 along = new Vector3();
+    private final float[] rimVertices = new float[ROWS * QUAD_FLOATS];
     private final Vector3 normal = new Vector3();
     private final Color color = new Color();
     private final float[] projected = new float[STRIDE * (ROWS + 1) * 2];
@@ -36,24 +38,24 @@ final class GdxCommunityTurn2D {
     private final float[] backVertices = new float[COLUMNS * ROWS * QUAD_FLOATS];
     private final float[] faceVertices = new float[COLUMNS * ROWS * QUAD_FLOATS];
     private final float[] shadowVertices = new float[LAYER_FLOATS * SHADOW_TAPS];
-    private int backCount, faceCount, shadowCount;
+    private int backCount, faceCount, shadowCount, rimCount;
 
     /** No rotation of a flat sprite: each vertex follows the actual sheet above the felt. */
     void prepare(float x, float y, float width, float height, float rotation,
             float scale, float progress, int direction, GdxPlasticCard.Motion motion,
-            float shaderCanvasScale) {
+            float shaderCanvasScale, int sheets) {
         sheet.set(width, height, progress, direction, motion);
         float cos = MathUtils.cosDeg(rotation), sin = MathUtils.sinDeg(rotation);
         float cameraHeight = width * 4f;
-        float shadowWeight = MathUtils.sin(MathUtils.PI * MathUtils.clamp(progress, 0f, 1f));
+        float shadowWeight = 4f * progress * (1f - progress);
         shadowCount = progress > 0f && progress < 1f ? LAYER_FLOATS : 0;
         for (int row = 0; row <= ROWS; row++) {
             for (int column = 0; column <= COLUMNS; column++) {
                 int index = row * STRIDE + column;
                 float u = coordinate(column, COLUMNS), v = coordinate(row, ROWS);
-                sheet.sample(point, u, v);
-                if (shadowCount > 0) {
-                    shadowVertex(column, row, x, y, scale, cos, sin, width, shadowWeight,
+                sheet.sample(point, normal, u, v);
+                if (shadowCount > 0 && column % SHADOW_STEP == 0) {
+                    shadowVertex(column / SHADOW_STEP, row, x, y, scale, cos, sin, width, shadowWeight,
                             (u - .5f) / shaderCanvasScale + .5f, (.5f - v) / shaderCanvasScale + .5f);
                 }
                 // A high, nearly overhead viewpoint keeps the flat board's footprint
@@ -63,19 +65,24 @@ final class GdxCommunityTurn2D {
                 float py = point.z * perspective + point.y * .10f;
                 projected[index * 2] = x + scale * (px * cos - py * sin);
                 projected[index * 2 + 1] = y + scale * (px * sin + py * cos);
-                sheet.sample(across, u + .0005f, v);
-                sheet.sample(along, u, v + .0005f);
-                across.sub(point);
-                along.sub(point);
-                normal.set(along).crs(across).nor();
                 float facing = normal.y * (cameraHeight - point.y)
                         - normal.x * point.x - normal.z * point.z;
                 float side = facing >= 0f ? 1f : -1f;
-                float light = MathUtils.clamp(.78f + .22f * Math.abs(normal.y)
-                        + .085f * normal.x * side + .035f * normal.z * side, .64f, 1f);
-                colors[index] = color.set(light, light, light, 1f).toFloatBits();
+                float nx = side * (normal.x * cos - normal.z * sin);
+                float nz = side * (normal.x * sin + normal.z * cos);
+                float tilt = Math.abs(normal.y);
+                float light = MathUtils.clamp(.73f + .27f * tilt - .105f * nx
+                        + .045f * nz, .62f, 1f);
+                // Diffuse and reflected light travel separately in R and G.
+                // The satin highlight also reaches the dark printed areas.
+                float hx = nx + .24f + point.x / (2f * cameraHeight);
+                float hz = nz - .08f + point.z / (2f * cameraHeight);
+                float highlight = Math.max(0f, 1f - 18f * (hx * hx + hz * hz));
+                float sheen = .095f * shadowWeight * highlight * highlight;
+                colors[index] = color.set(light, sheen, 0f, 1f).toFloatBits();
             }
         }
+        prepareRim(x, y, width, height, scale, cos, sin, cameraHeight, direction, shadowWeight, sheets);
         backCount = faceCount = 0;
         for (int row = 0; row < ROWS; row++) {
             for (int column = 0; column < COLUMNS; column++) {
@@ -96,6 +103,44 @@ final class GdxCommunityTurn2D {
         }
     }
 
+    // Project the cut edge between the two skins. Even when the printing
+    // turns edge-on, a plastic card has a narrow, pale edge.
+    private void prepareRim(float x, float y, float width, float height, float scale,
+            float cos, float sin, float cameraHeight, int direction, float weight, int sheets) {
+        rimCount = 0;
+        if (weight <= 0f) return;
+        float half = .5f * sheets * GdxPlasticCard.thickness(width);
+        float inset = GdxPlasticCard.CORNER_FRACTION * width / height;
+        float shade = color.set(0f, .87f, 0f, weight).toFloatBits();
+        for (int row = 0; row <= ROWS; row++) {
+            float v = MathUtils.lerp(inset, 1f - inset, row / (float) ROWS);
+            sheet.sample(point, normal, direction > 0 ? 0f : 1f, v);
+            float perspective = cameraHeight / (cameraHeight - point.y);
+            float px = point.x * perspective;
+            float py = point.z * perspective + point.y * .10f;
+            float cx = x + scale * (px * cos - py * sin);
+            float cy = y + scale * (px * sin + py * cos);
+            float dx = half * scale * perspective * (normal.x * cos - normal.z * sin);
+            float dy = half * scale * perspective * (normal.x * sin + normal.z * cos);
+            if (row > 0) {
+                putRim(rimCount + 5, cx - dx, cy - dy, shade);
+                putRim(rimCount + 10, cx + dx, cy + dy, shade);
+                rimCount += QUAD_FLOATS;
+            }
+            if (row < ROWS) {
+                putRim(rimCount, cx - dx, cy - dy, shade);
+                putRim(rimCount + 15, cx + dx, cy + dy, shade);
+            }
+        }
+    }
+
+    private void putRim(int offset, float x, float y, float shade) {
+        rimVertices[offset] = x;
+        rimVertices[offset + 1] = y;
+        rimVertices[offset + 2] = shade;
+        rimVertices[offset + 3] = rimVertices[offset + 4] = .5f;
+    }
+
     void drawShadow(SpriteBatch batch, Texture back) {
         if (shadowCount == 0) return;
         for (int tap = 0; tap < SHADOW_TAPS; tap++) {
@@ -104,6 +149,7 @@ final class GdxCommunityTurn2D {
     }
 
     void drawBack(SpriteBatch batch, Texture back) {
+        if (rimCount > 0) batch.draw(back, rimVertices, 0, rimCount);
         if (backCount > 0) batch.draw(back, backVertices, 0, backCount);
     }
 
@@ -148,7 +194,7 @@ final class GdxCommunityTurn2D {
         // tap follows the same material, so the penumbra stays at the contact.
         float centerColor = color.set(0f, 0f, 0f, alpha * .2f).toFloatBits();
         float outerColor = color.set(0f, 0f, 0f, alpha * .1f).toFloatBits();
-        int quad = (row * COLUMNS + column) * QUAD_FLOATS;
+        int quad = (row * SHADOW_COLUMNS + column) * QUAD_FLOATS;
         for (int tap = 0; tap < SHADOW_TAPS; tap++, quad += LAYER_FLOATS) {
             float sx = px + softness * TAP_X[tap], sy = py + softness * TAP_Y[tap];
             float wx = x + scale * (sx * cos - sy * sin);
@@ -156,9 +202,9 @@ final class GdxCommunityTurn2D {
             float packed = tap == 0 ? centerColor : outerColor;
             // SpriteBatch consumes independent quads. Fill each adjoining corner
             // from the single projection of this physical point.
-            if (row < ROWS && column < COLUMNS) putShadow(quad, wx, wy, packed, u, v);
-            if (row > 0 && column < COLUMNS) putShadow(quad - COLUMNS * QUAD_FLOATS + 5, wx, wy, packed, u, v);
-            if (row > 0 && column > 0) putShadow(quad - STRIDE * QUAD_FLOATS + 10, wx, wy, packed, u, v);
+            if (row < ROWS && column < SHADOW_COLUMNS) putShadow(quad, wx, wy, packed, u, v);
+            if (row > 0 && column < SHADOW_COLUMNS) putShadow(quad - SHADOW_COLUMNS * QUAD_FLOATS + 5, wx, wy, packed, u, v);
+            if (row > 0 && column > 0) putShadow(quad - (SHADOW_COLUMNS + 1) * QUAD_FLOATS + 10, wx, wy, packed, u, v);
             if (row < ROWS && column > 0) putShadow(quad - QUAD_FLOATS + 15, wx, wy, packed, u, v);
         }
     }

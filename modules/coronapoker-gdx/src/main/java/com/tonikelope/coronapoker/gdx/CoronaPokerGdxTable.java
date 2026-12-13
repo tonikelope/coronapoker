@@ -727,6 +727,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "uniform float u_canvasScale;\n"
             + "uniform vec4 u_overlay;\n"
             + "uniform float u_tableSilhouette;\n"
+            + "uniform float u_sheetLighting;\n"
             + ROUNDED_CARD_COVERAGE_GLSL
             + CARD_ARTWORK_SAMPLING_GLSL
             + GdxPrintedCardFrame.GLSL
@@ -760,6 +761,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "    float mask = u_tableSilhouette > 0.5\n"
             + "        ? softCardCoverage(sourceUv, " + CARD_EDGE_GUARD_UV + ") : roundedCardCoverage(sourceUv);\n"
             + "    if (mask <= 0.001) discard;\n"
+            // Shadow and rim carry no artwork. Skip all texture taps for both.
+            + "    if (u_sheetLighting > 0.5 && v_color.r == 0.0) {\n"
+            + "        gl_FragColor = vec4(vec3(v_color.g), v_color.a * mask);\n"
+            + "        return;\n"
+            + "    }\n"
             + "    vec4 pixel;\n"
             + "    if (abs(u_flipAngle) > 1.5707963) {\n"
             + "        pixel = sampleCardArtwork(u_frontTexture, sourceUv);\n"
@@ -767,7 +773,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "    } else {\n"
             + "        pixel = sampleCardArtwork(u_texture, sourceUv);\n"
             + "    }\n"
-            + "    pixel *= v_color;\n"
+            + "    if (u_sheetLighting > 0.5) {\n"
+            + "        pixel.rgb = pixel.rgb * v_color.r + vec3(v_color.g);\n"
+            + "        pixel.a *= v_color.a;\n"
+            + "    } else {\n"
+            + "        pixel *= v_color;\n"
+            + "    }\n"
             + "    pixel.rgb = mix(pixel.rgb, u_overlay.rgb, u_overlay.a);\n"
             + "    pixel.a *= mask;\n"
             + "    if (pixel.a <= 0.001) discard;\n"
@@ -1426,7 +1437,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private ShapeRenderer shapes;
     private SpriteBatch batch;
     private ShaderProgram roundedCardShader;
-    private final GdxCommunityTurn2D communityTurn2D = new GdxCommunityTurn2D();
+    private final GdxCommunityTurn2D flatTurn = new GdxCommunityTurn2D();
     private ShaderProgram rabbitPeelShader;
     private GdxRabbitPeel rabbitPeel;
     /*
@@ -12721,9 +12732,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         prepareTableChipFlights();
         drawTableChipFlights(true);
         drawChipTrails();
-        // Hidden cards and completed showdown hands live behind their PlayerPod.
-        // A revealing card temporarily moves to the foreground while airborne,
-        // then lands at the exact same coordinates behind its owner's HUD.
+        // In the flat view the lifted corner can reach the lower board strip.
+        if (!perspectiveActive) drawCommunityControls(tableCx, tableCy - boardCardH * .36f, boardCardW);
+        // A flat hand turns in its seat layer, keeping the name and badge
+        // visible throughout. Only deals in flight and the raised 3D pocket
+        // need to cross in front of the table.
         drawHoleCards(false);
         if (perspectiveActive) {
             drawPerspectiveChipRack(true, 1f);
@@ -16003,7 +16016,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (usesTransientHolePresentation(player)
                         && liveHoleReveal != null
                         && liveHoleReveal.event.nickname().equals(player.nickname())) {
-                    drawLiveHoleRevealResting(seat, cardBack);
+                    drawLiveHoleReveal(seat, cardBack);
                     continue;
                 }
                 List<TableSnapshot.CardSnapshot> holeCards
@@ -16019,7 +16032,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
                 for (int layer = 0; layer < visibleSlots; layer++) {
                     int slot = visibleSlots == 1 ? 0 : layer == 0 ? 1 - upperSlot : upperSlot;
-                    if (hasActiveHoleFlight(player.nickname(), slot)) {
+                    LiveCardPlacement placement = slot == 0 ? first : second;
+                    LiveCardFlight flight = activeHoleFlight(player.nickname(), slot);
+                    if (flight != null) {
+                        if (flight.flightProgress() >= 1f
+                                && flight.event instanceof TableVisualEvent.DealHoleCard deal) {
+                            drawFlatPlasticReveal(liveCardFace(deal.card().code()), cardBack,
+                                    placement, placement.x, placement.y, flight.revealProgress(),
+                                    flight.flipDirection, flight.route.style, 1);
+                        }
                         continue;
                     }
                     TableSnapshot.CardSnapshot card = holeCards.get(slot);
@@ -16030,7 +16051,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     if (!isRestingHoleCardVisible(card)) {
                         continue;
                     }
-                    LiveCardPlacement placement = slot == 0 ? first : second;
                     if (compositeDisabledCards && liveRestingCardAlpha(card, player.nickname(), slot,
                             false, placement) < 1f) {
                         // Dimmed cards are already behind the opaque pass.
@@ -16043,7 +16063,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         } else {
             for (LiveCardFlight flight : liveCardFlights) {
                 if (!(flight.event instanceof TableVisualEvent.DealHoleCard deal)
-                        || flight.visualFinished()) {
+                        || flight.flightProgress() >= 1f) {
                     continue;
                 }
                 TableSnapshot.PlayerSnapshot player = livePlayer(deal.nickname());
@@ -16065,32 +16085,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         fanY = towardX / length;
                     }
                     if (usesPerspectivePocket(player)) {
-                        if (flightProgress < 1f) {
-                            drawPerspectivePocketFlight(cardBack, target, flightProgress,
-                                    deal.slot(), flight.dealOrder, flight.route);
-                        }
+                        drawPerspectivePocketFlight(cardBack, target, flightProgress,
+                                deal.slot(), flight.dealOrder, flight.route);
                         continue;
                     }
-                    float reveal = flight.revealProgress();
-                    if (reveal > 0f) {
-                        configureCardShader(liveCardFace(deal.card().code()), cardBack,
-                                cardFlipAngle(reveal, flight.flipDirection), true,
-                                target.height / target.width, FlatCardSurface.TABLE);
-                    } else {
-                        configureCardShader(cardBack, cardBack, 0f, false,
-                                target.height / target.width, FlatCardSurface.TABLE);
-                    }
+                    configureCardShader(cardBack, cardBack, 0f, false,
+                            target.height / target.width, FlatCardSurface.TABLE);
                     drawDealtCardFlight(target, flightProgress, fanX, fanY,
-                            flight.dealOrder, cardFlipScale(reveal), cardBack, flight.route.style);
-                }
-            }
-            if (liveHoleReveal != null) {
-                TableSnapshot.PlayerSnapshot player = livePlayer(
-                        liveHoleReveal.event.nickname());
-                Seat seat = seatByNickname(liveHoleReveal.event.nickname());
-                if (seat != null && !usesPerspectivePocket(player)
-                        && usesTransientHolePresentation(player)) {
-                    drawLiveHoleRevealFlights(seat, cardBack);
+                            flight.dealOrder, cardBack, flight.route.style);
                 }
             }
         }
@@ -16101,7 +16103,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void drawDealtCardFlight(LiveCardPlacement target,
             float flightProgress, float fanX, float fanY, int dealOrder,
-            float flipScale, Texture cardBack, GdxPlasticCard.Motion style) {
+            Texture cardBack, GdxPlasticCard.Motion style) {
         float progress = Interpolation.pow2Out.apply(flightProgress);
         // The curve follows the fan direction with a small lift above it.
         float fanDistance = 128f + 32f * style.corner();
@@ -16113,7 +16115,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         float launchRotation = ((dealOrder & 1) == 0 ? -1f : 1f)
                 * (26f + (style.bend() - 1f) * 32f);
         float rotation = MathUtils.lerp(launchRotation, target.rotation, progress);
-        float scale = (0.82f + progress * 0.18f) * flipScale;
+        float scale = 0.82f + progress * 0.18f;
         float renderWidth = target.width * CARD_SHADER_CANVAS_SCALE;
         float renderHeight = target.height * CARD_SHADER_CANVAS_SCALE;
         batch.setColor(Color.WHITE);
@@ -16176,37 +16178,25 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private boolean hasActiveHoleFlight(String nickname, int slot) {
+        return activeHoleFlight(nickname, slot) != null;
+    }
+
+    private LiveCardFlight activeHoleFlight(String nickname, int slot) {
         TableSnapshot.PlayerSnapshot player = livePlayer(nickname);
         if (!usesTransientHolePresentation(player)) {
-            return false;
+            return null;
         }
         for (LiveCardFlight flight : liveCardFlights) {
             if (!flight.visualFinished()
                     && flight.event instanceof TableVisualEvent.DealHoleCard deal
                     && deal.slot() == slot && deal.nickname().equals(nickname)) {
-                return true;
+                return flight;
             }
         }
-        return false;
+        return null;
     }
 
-    private void drawLiveHoleRevealResting(Seat seat, Texture cardBack) {
-        LiveCardPlacement first = liveHolePlacement(seat, 0);
-        LiveCardPlacement second = liveHolePlacement(seat, 1);
-        for (int layer = 0; layer < 2; layer++) {
-            int slot = holeCardSlotForLayer(first.x, second.x, layer);
-            float progress = liveHoleReveal.progress(slot);
-            if (progress > 0f && progress < 1f) {
-                continue;
-            }
-            TableSnapshot.CardSnapshot card = progress >= 1f
-                    ? liveHoleReveal.revealedCard(slot)
-                    : liveHoleReveal.originalCard(slot);
-            drawLiveRestingCard(card, slot == 0 ? first : second, cardBack);
-        }
-    }
-
-    private void drawLiveHoleRevealFlights(Seat seat, Texture cardBack) {
+    private void drawLiveHoleReveal(Seat seat, Texture cardBack) {
         float towardX = tableCenterX - seat.x;
         float towardY = tableCenterY - seat.y;
         float length = Math.max(1f, (float) Math.sqrt(
@@ -16220,35 +16210,22 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float progress = liveHoleReveal.progress(slot);
             LiveCardPlacement target = slot == 0 ? first : second;
             if (progress <= 0f || progress >= 1f) {
-                // Resting cards were painted before the foreground reveal
-                // pass. Repaint the physically right card when it is not the
-                // one flipping, otherwise a flipping left card can cover its
-                // rank for the duration of the animation.
-                if (layer == 1) {
-                    TableSnapshot.CardSnapshot card = progress >= 1f
-                            ? liveHoleReveal.revealedCard(slot)
-                            : liveHoleReveal.originalCard(slot);
-                    drawLiveRestingCard(card, target, cardBack);
-                }
+                TableSnapshot.CardSnapshot card = progress >= 1f
+                        ? liveHoleReveal.revealedCard(slot)
+                        : liveHoleReveal.originalCard(slot);
+                drawLiveRestingCard(card, target, cardBack);
                 continue;
             }
-            float arc = seat.index == 0 ? 0f
-                    : MathUtils.sin(progress * MathUtils.PI);
-            float x = target.x + towardX * arc * 56f;
-            float y = target.y + towardY * arc * 56f + arc * 24f;
-            float canvasWidth = target.width * CARD_SHADER_CANVAS_SCALE;
-            float canvasHeight = target.height * CARD_SHADER_CANVAS_SCALE;
-            float revealScale = cardFlipScale(progress);
-            Texture face = liveCardFace(liveHoleReveal.revealedCard(slot).code());
-            configureCardShader(face, cardBack, cardFlipAngle(progress,
-                    liveHoleReveal.flipDirection), true,
-                    target.height / target.width, FlatCardSurface.TABLE);
-            batch.setColor(Color.WHITE);
-            batch.draw(cardBack, x - canvasWidth / 2f,
-                    y - canvasHeight / 2f, canvasWidth / 2f,
-                    canvasHeight / 2f, canvasWidth, canvasHeight,
-                    revealScale, revealScale, target.rotation, 0, 0,
-                    cardBack.getWidth(), cardBack.getHeight(), false, false);
+            // Rival hands occupy the seat overlay in both table views. Keep
+            // the pair near the seat as the upper card clears the lower one.
+            float turn = GdxPlasticCard.pairTurn(progress, layer);
+            float grip = 4f * progress * (1f - progress);
+            float travel = target.width * grip * grip;
+            float drawIn = seat.index == 0 ? 0f : .15f * travel;
+            float x = target.x + towardX * drawIn + (layer == 0 ? -.045f : .045f) * travel;
+            float y = target.y + (.6f + .5f * towardY) * drawIn;
+            drawFlatPlasticReveal(liveCardFace(liveHoleReveal.revealedCard(slot).code()),
+                    cardBack, target, x, y, turn, liveHoleReveal.flipDirection, liveHoleReveal.motion, 1);
         }
     }
 
@@ -16829,14 +16806,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private boolean hasForegroundHoleCardLayerContent() {
         boolean activeFlight = false;
         for (LiveCardFlight flight : liveCardFlights) {
-            if (!flight.visualFinished()
+            if (flight.flightProgress() < 1f
                     && flight.event instanceof TableVisualEvent.DealHoleCard) {
                 activeFlight = true;
                 break;
             }
         }
         return cardLayerHasContent(false, false,
-                liveHoleReveal != null, activeFlight);
+                liveHoleReveal != null && usesPerspectivePocket(livePlayer(liveHoleReveal.event.nickname())),
+                activeFlight);
     }
 
     private boolean hasBackgroundHoleCardLayerContent() {
@@ -16853,9 +16831,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     = liveState.presentedHoleCards(player.nickname());
             int visibleSlots = Math.min(2, cards.size());
             for (int slot = 0; slot < visibleSlots; slot++) {
+                LiveCardFlight flight = activeHoleFlight(player.nickname(), slot);
                 boolean dealing = usesPerspectivePocket(player)
                         ? perspectivePocketStillDealing(player.nickname(), slot)
-                        : hasActiveHoleFlight(player.nickname(), slot);
+                        : flight != null && flight.flightProgress() < 1f;
                 if (!dealing && isRestingHoleCardVisible(cards.get(slot))) {
                     return true;
                 }
@@ -17034,7 +17013,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float flightProgress, Texture cardBack, GdxPerspectiveTable.DealRoute route) {
         if (!perspectiveActive) {
             useRoundedCardShader(cardBack, true);
-            drawDealtCardFlight(target, flightProgress, 1f, 0f, slot, 1f, cardBack, ORIGINAL_FLAT_DEAL);
+            drawDealtCardFlight(target, flightProgress, 1f, 0f, slot, cardBack, ORIGINAL_FLAT_DEAL);
             return;
         }
         batch.end();
@@ -17105,13 +17084,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (perspectiveActive && streetDeal.flop()) {
                 float spread = streetDeal.revealProgress(elapsed);
                 float x = placement.x + streetDeal.flopOffsetX(offset, gap, elapsed);
-                float layer = offset * GdxPlasticCard.thickness(placement.width) * (1f - spread);
-                float turn = MathUtils.clamp((streetDeal.flipProgress(elapsed) - 0.10f) / 0.90f, 0f, 1f);
+                boolean flying = streetDeal.inFlight(elapsed);
+                if (!flying && spread == 0f && offset != 2) return;
+                float turn = streetDeal.flipProgress(elapsed);
                 batch.end();
                 perspectiveTable.drawBoardPacketCard(cardBack, liveCardFace(card.code()),
                         dealerCardsX, dealerCardsY, x, placement.y, placement.width,
-                        placement.height, streetDeal.inFlight(elapsed), streetDeal.flightProgress(elapsed),
-                        turn, liveCommunityReveal.flipDirection, motion, layer, offset, liveCommunityReveal.route);
+                        placement.height, flying, streetDeal.flightProgress(elapsed),
+                        turn, liveCommunityReveal.flipDirection, motion, spread, offset, liveCommunityReveal.route);
                 batch.setShader(null);
                 batch.setColor(Color.WHITE);
                 batch.begin();
@@ -17141,7 +17121,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         float progress = streetDeal == null ? liveCommunityReveal.progress(offset)
                 : streetDeal.flipProgress(liveCommunityReveal.elapsedSeconds);
-        float settledProgress = MathUtils.clamp((progress - 0.10f) / 0.90f, 0f, 1f);
         if (progress <= 0f) {
             drawLiveRestingCard(new TableSnapshot.CardSnapshot("", false, false),
                     placement, cardBack);
@@ -17150,28 +17129,32 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
         Texture face = liveCardFace(card.code());
         if (!perspectiveActive) {
-            communityTurn2D.prepare(placement.x, placement.y,
-                    placement.width, placement.height, placement.rotation,
-                    cardFlipScale(progress), settledProgress,
-                    liveCommunityReveal.flipDirection, motion, CARD_SHADER_CANVAS_SCALE);
-            configureCardShader(face, cardBack, 0f, false,
-                    placement.height / placement.width, FlatCardSurface.TABLE);
-            communityTurn2D.drawShadow(batch, cardBack);
-            communityTurn2D.drawBack(batch, cardBack);
-            configureCardShader(face, cardBack, MathUtils.PI, false,
-                    placement.height / placement.width, FlatCardSurface.TABLE);
-            communityTurn2D.drawFace(batch, cardBack);
-            batch.setColor(Color.WHITE);
+            drawFlatPlasticReveal(face, cardBack, placement, placement.x, placement.y,
+                    progress, liveCommunityReveal.flipDirection, motion,
+                    streetDeal != null && streetDeal.flop() ? 3 : 1);
             return;
         }
 
         batch.end();
         perspectiveTable.drawBoardReveal(cardBack, face, placement.x, placement.y,
-                placement.width, placement.height, settledProgress,
+                placement.width, placement.height, progress,
                 liveCommunityReveal.flipDirection, motion);
         batch.setShader(null);
         batch.setColor(Color.WHITE);
         batch.begin();
+    }
+
+    private void drawFlatPlasticReveal(Texture face, Texture back, LiveCardPlacement card,
+            float x, float y, float progress, int direction, GdxPlasticCard.Motion motion, int sheets) {
+        float aspect = card.height / card.width;
+        flatTurn.prepare(x, y, card.width, card.height, card.rotation,
+                cardFlipScale(progress), progress, direction, motion, CARD_SHADER_CANVAS_SCALE, sheets);
+        configureCardShader(face, back, 0f, false, aspect, FlatCardSurface.TURN);
+        flatTurn.drawShadow(batch, back);
+        flatTurn.drawBack(batch, back);
+        configureCardShader(face, back, cardFlipAngle(1f, direction), false, aspect, FlatCardSurface.TURN);
+        flatTurn.drawFace(batch, back);
+        batch.setColor(Color.WHITE);
     }
 
     private void drawLiveRabbitRevealCard(int slot,
@@ -17183,16 +17166,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         drawRabbitPeelLayer(face, placement, progress, 1f, false);
     }
 
-    private void drawCardsAndPot(float cx, float cy, float tableWidth) {
-        Objects.requireNonNull(liveState,
-                "Board rendering requires authoritative live state");
-        Texture cardBack = activeCardBack();
-        float cardW = communityCardWidth(tableWidth);
-        float cardH = deckCardHeight(cardW);
-        float gap = cardW + COMMUNITY_CARD_GAP;
+    private void drawCommunityControls(float cx, float cardY, float cardW) {
         float boardWidth = communityBoardWidth(cardW);
         float firstX = cx - boardWidth / 2f;
-        float cardY = cy - cardH * 0.36f;
         // Table information is a supporting surface. Paint it before the
         // board so dealing and turning cards occlude it in both camera views.
         onTablePlane(() -> {
@@ -17209,9 +17185,22 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             shapes.end();
         });
 
-        drawPotPanelSurface();
         drawCommunityHud(firstX, cardY - COMMUNITY_HUD_Y_OFFSET,
                 boardWidth);
+    }
+
+    private void drawCardsAndPot(float cx, float cy, float tableWidth) {
+        Objects.requireNonNull(liveState,
+                "Board rendering requires authoritative live state");
+        Texture cardBack = activeCardBack();
+        float cardW = communityCardWidth(tableWidth);
+        float cardH = deckCardHeight(cardW);
+        float gap = cardW + COMMUNITY_CARD_GAP;
+        float boardWidth = communityBoardWidth(cardW);
+        float firstX = cx - boardWidth / 2f;
+        float cardY = cy - cardH * 0.36f;
+        if (perspectiveActive) drawCommunityControls(cx, cardY, cardW);
+        drawPotPanelSurface();
 
         if (hasCommunityCardLayerContent()) {
             float opacity = handCardCollection != null && handCardCollection.wholeHand
@@ -18670,11 +18659,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         roundedCardShader.setUniformf("u_canvasScale",
                 CARD_SHADER_CANVAS_SCALE);
         roundedCardShader.setUniformf("u_artworkSmooth", artworkSmooth);
-        boolean extraArtworkSampling = surface == FlatCardSurface.TABLE;
+        boolean extraArtworkSampling = surface != FlatCardSurface.GENERIC;
+        roundedCardShader.setUniformf("u_sheetLighting", surface == FlatCardSurface.TURN ? 1f : 0f);
         roundedCardShader.setUniformf("u_printedFrameScale", extraArtworkSampling && artworkSmooth > 0.5f
                 && GdxPrintedCardFrame.supports(front) ? 1f : 0f);
         roundedCardShader.setUniformf("u_tableSilhouette",
-                surface == FlatCardSurface.TABLE || perspectiveBoardArtwork ? 1f : 0f);
+                extraArtworkSampling || perspectiveBoardArtwork ? 1f : 0f);
         roundedCardShader.setUniformf("u_extraArtworkSampling", extraArtworkSampling ? 1f : 0f);
         roundedCardShader.setUniformf("u_tableArtworkLodOffset",
                 extraArtworkSampling || perspectiveBoardArtwork ? GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET : 0f);
@@ -34458,7 +34448,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         LEFT, RIGHT, UP, DOWN
     }
 
-    private enum FlatCardSurface { GENERIC, TABLE }
+    private enum FlatCardSurface { GENERIC, TABLE, TURN }
 
     private record LiveCardPlacement(float x, float y, float width,
             float height, float rotation) {

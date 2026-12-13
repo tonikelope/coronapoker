@@ -88,7 +88,7 @@ final class GdxTableDialogLayoutTest {
                 "? dialogAmountFont : uiFont, amountText"));
         assertTrue(table.contains(
                 "dialogAmountFont = replaceFont(dialogAmountFont,"));
-        assertTrue(table.contains("dialogAmountFont.dispose();"));
+        assertTrue(table.contains("disposeSafely(dialogAmountFont);"));
     }
 
     @Test

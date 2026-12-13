@@ -762,12 +762,8 @@ class GdxNetworkHumanProjectionIntegrationTest {
                         "TIMEOUT#" + encoded).toCompletableFuture()
                         .get(5, TimeUnit.SECONDS);
 
-                await(clientRenderer.sawTimeoutState::get,
+                await(() -> clientRenderer.projectedTimeouts.contains("Anfitrion"),
                         Duration.ofSeconds(5));
-                assertTrue(clientRenderer.state.get().snapshot().players()
-                        .stream().filter(player -> player.nickname()
-                        .equals("Anfitrion")).findFirst().orElseThrow()
-                        .timedOut());
             } finally {
                 client.close();
                 host.close();
@@ -3341,7 +3337,7 @@ class GdxNetworkHumanProjectionIntegrationTest {
         private final AtomicBoolean sawHurryCue = new AtomicBoolean();
         private final AtomicBoolean sawHurryStop = new AtomicBoolean();
         private final AtomicBoolean sawTimeoutCue = new AtomicBoolean();
-        private final AtomicBoolean sawTimeoutState = new AtomicBoolean();
+        private final Set<String> projectedTimeouts = ConcurrentHashMap.newKeySet();
         private final AtomicBoolean closed = new AtomicBoolean();
         private final boolean loseTimeoutAudioCompletion;
         private final EnumSet<TableSnapshot.Street> streets
@@ -3405,11 +3401,11 @@ class GdxNetworkHumanProjectionIntegrationTest {
             }
             if (event instanceof TableVisualEvent.PlayerTimeout timeout
                     && timeout.timedOut()) {
-                sawTimeoutState.set(true);
                 assertTrue(snapshot.players().stream()
                         .filter(player -> player.nickname().equals(
                                 timeout.nickname()))
                         .findFirst().orElseThrow().timedOut());
+                projectedTimeouts.add(timeout.nickname());
             }
 
             if (event instanceof TableVisualEvent.ActionControls controls

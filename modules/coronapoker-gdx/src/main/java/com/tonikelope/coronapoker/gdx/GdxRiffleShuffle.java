@@ -15,6 +15,10 @@ import com.badlogic.gdx.graphics.glutils.FrameBuffer;
 import com.badlogic.gdx.graphics.glutils.ShaderProgram;
 import com.badlogic.gdx.utils.Disposable;
 import java.util.ArrayList;
+import org.lwjgl.opengl.GL;
+import org.lwjgl.system.MemoryStack;
+
+import static org.lwjgl.opengl.GL30C.*;
 
 /** Draws the shuffle mesh from either table view, with shadows shared by both cameras. */
 final class GdxRiffleShuffle implements Disposable {
@@ -199,6 +203,59 @@ final class GdxRiffleShuffle implements Disposable {
                 }
             }
             throw failure;
+        }
+    }
+
+    /**
+     * Build the exact first pose and its light-space shadow between loading frames.
+     * The normal prepare path validates motion, aspect, view and gather again at handoff.
+     * Only the private shadow map receives a draw. The frontend still owns the window.
+     */
+    void prepareOpening(View view, GdxShuffleGeometry.Motion motion, float aspect) {
+        try (var stack = MemoryStack.stackPush()) {
+            var viewport = stack.mallocInt(4);
+            var clearColor = stack.mallocFloat(4);
+            var channels = stack.malloc(4);
+            glGetIntegerv(GL_VIEWPORT, viewport);
+            glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+            glGetBooleanv(GL_COLOR_WRITEMASK, channels);
+            int parent = glGetInteger(GL_FRAMEBUFFER_BINDING);
+            boolean separate = GL.getCapabilities().OpenGL30;
+            int read = separate ? glGetInteger(GL_READ_FRAMEBUFFER_BINDING) : parent;
+            int program = glGetInteger(GL_CURRENT_PROGRAM);
+            int vao = separate ? glGetInteger(GL_VERTEX_ARRAY_BINDING) : 0;
+            int vertices = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+            int indices = glGetInteger(GL_ELEMENT_ARRAY_BUFFER_BINDING);
+            int depthFunc = glGetInteger(GL_DEPTH_FUNC);
+            int cullMode = glGetInteger(GL_CULL_FACE_MODE);
+            boolean depthWrite = glGetBoolean(GL_DEPTH_WRITEMASK);
+            boolean depth = glIsEnabled(GL_DEPTH_TEST);
+            boolean cull = glIsEnabled(GL_CULL_FACE);
+            boolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+            boolean blend = glIsEnabled(GL_BLEND);
+            try {
+                if (scissor) glDisable(GL_SCISSOR_TEST);
+                if (blend) glDisable(GL_BLEND);
+                glColorMask(true, true, true, true);
+                prepare(0f, view, motion, aspect);
+            } finally {
+                Gdx.gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, parent);
+                if (read != parent) glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+                glViewport(viewport.get(0), viewport.get(1), viewport.get(2), viewport.get(3));
+                glClearColor(clearColor.get(0), clearColor.get(1), clearColor.get(2), clearColor.get(3));
+                glColorMask(channels.get(0) != 0, channels.get(1) != 0, channels.get(2) != 0, channels.get(3) != 0);
+                glUseProgram(program);
+                if (vao != 0) glBindVertexArray(vao);
+                if (vertices != 0) glBindBuffer(GL_ARRAY_BUFFER, vertices);
+                if (indices != 0) glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+                glDepthFunc(depthFunc);
+                glCullFace(cullMode);
+                glDepthMask(depthWrite);
+                if (!depth) glDisable(GL_DEPTH_TEST);
+                if (!cull) glDisable(GL_CULL_FACE);
+                if (scissor) glEnable(GL_SCISSOR_TEST);
+                if (blend) glEnable(GL_BLEND);
+            }
         }
     }
 

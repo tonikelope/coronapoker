@@ -55,6 +55,12 @@ class GdxShuffleDeckWarmupGpuTest {
                     assertEquals(GLFW.GLFW_FALSE, GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_VISIBLE));
                     table.create();
                     try {
+                        Object riffle = field(table, "riffle");
+                        assertNotNull(riffle);
+                        assertEquals(0f, field(riffle, "meshTime"));
+                        assertEquals(true, field(riffle, "meshPerspective"));
+                        assertEquals(true, field(riffle, "shadowReady"));
+                        assertNull(field(table, "liveShuffle"), "Loading must not start the presentation clock");
                         var backs = (Map<?, ?>) field(table, "liveCardBacks");
                         var primary = (Texture) field(table, "defaultCardBack");
                         assertNotNull(primary);

@@ -1871,6 +1871,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static final int MAX_WARM_DECK_FACES = 28;
     private final Set<GdxDeckImageLoader.Card> failedDeckImages = new HashSet<>();
     private final Set<GdxDeckImageLoader.Card> warmedDeckFaces = new LinkedHashSet<>();
+    private ShuffleFace[] shuffleFaceKeys;
     private String shuffleWarmupDeck;
     private final Set<String> drawnDeckFaces = new LinkedHashSet<>();
     private final Set<GdxDeckImageLoader.Card> wantedDeckImages = new LinkedHashSet<>();
@@ -4626,19 +4627,25 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     return false;
                 }
             }
-            case 5 -> {
-                // Playback deliberately starts at the shell's final handoff.
-                // Until then the persistent frontend still renders and owns
-                // the shared decoder, so starting here would let a following
-                // frontend frame pause a hot-joined table again.
-            }
+            // Music playback waits for the handoff while the frontend owns the decoder.
+            // Use this loading step to read the aspect needed by the first shuffle.
+            case 5 -> deckFaceSize(liveDeck);
             case 6 -> Gdx.input.setCursorCatched(false);
             case 7 -> fontQualityProfile = GdxAdaptiveFontQuality.current(
                     BASE_WIDTH, BASE_HEIGHT);
             // Spread the first frame's deck metadata, contour, programs and
             // meshes across separate loading frames. Draw-time checks still
             // handle a resize or deck change at handoff.
-            case 8 -> deckFaceSize(liveDeck);
+            case 8 -> {
+                if (riffle != null && liveShuffleAnimationEnabled()) {
+                    var settings = tableSettingsProperties();
+                    boolean tilted = GdxAppearanceOptions.perspectiveTable(settings)
+                            || GdxAppearanceOptions.tiltedShuffle(settings);
+                    if (tilted) shuffleFaceKeys(liveDeck);
+                    riffle.prepareOpening(tilted ? GdxRiffleShuffle.View.PERSPECTIVE : GdxRiffleShuffle.View.OVERHEAD,
+                            GdxAppearanceOptions.shuffleMotion(settings), deckCardAspect(liveDeck));
+                }
+            }
             case 9 -> {
                 if (GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
                     preparePerspectivePocket();
@@ -34801,6 +34808,21 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
+    private record ShuffleFace(GdxDeckImageLoader.Card card, String key) {}
+
+    // Cache only lookup keys. Textures remain owned and evicted by the normal deck cache.
+    private ShuffleFace[] shuffleFaceKeys(String deck) {
+        if (shuffleFaceKeys == null || !shuffleFaceKeys[0].card().deck().equals(deck)) {
+            var keys = new ShuffleFace[GdxShuffleGeometry.CARDS];
+            for (int i = 0; i < keys.length; i++) {
+                String filename = GdxShuffleArtwork.code(i) + ".jpg";
+                keys[i] = new ShuffleFace(new GdxDeckImageLoader.Card(deck, filename), deck + "/hq/" + filename);
+            }
+            shuffleFaceKeys = keys;
+        }
+        return shuffleFaceKeys;
+    }
+
     private final class LiveShuffle {
         float cardAspect;
 
@@ -34850,14 +34872,18 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
         Texture[] faces(int cycle) {
             if (faceOrder == null) {
-                faceOrder = new Texture[GdxShuffleGeometry.CARDS];
+                var keys = shuffleFaceKeys(deck);
+                faceOrder = new Texture[keys.length];
                 for (int i = 0; i < faceOrder.length; i++) {
-                    String filename = GdxShuffleArtwork.code(i) + ".jpg";
-                    var card = new GdxDeckImageLoader.Card(deck, filename);
-                    warmedDeckFaces.remove(card);
-                    wantedDeckImages.remove(card);
-                    faceOrder[i] = liveCardFaces.computeIfAbsent(deck + "/hq/" + filename,
-                            unused -> deckCardTexture(deck, filename));
+                    var face = keys[i];
+                    warmedDeckFaces.remove(face.card());
+                    wantedDeckImages.remove(face.card());
+                    Texture texture = liveCardFaces.get(face.key());
+                    if (texture == null) {
+                        texture = deckCardTexture(deck, face.card().filename());
+                        liveCardFaces.put(face.key(), texture);
+                    }
+                    faceOrder[i] = texture;
                 }
             }
             if (faceCycle != cycle) {

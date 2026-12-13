@@ -1863,7 +1863,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final Map<String, Texture> liveCardFaces = new HashMap<>();
     private final Map<String, Texture> liveCardBacks = new HashMap<>();
     private String liveDeck = "goliat";
-    private final GdxDeckImageLoader deckImageLoader = new GdxDeckImageLoader(this::deckCardFile);
+    private static final String CARD_BACK_FILE = "trasera.jpg";
+    private final GdxDeckImageLoader deckImageLoader = new GdxDeckImageLoader(
+            (deck, filename) -> "goliat".equals(deck) && CARD_BACK_FILE.equals(filename)
+                    ? Gdx.files.internal("images/decks/goliat/hq/trasera.jpg")
+                    : deckCardFile(deck, filename));
     private static final int MAX_WARM_DECK_FACES = 28;
     private final Set<GdxDeckImageLoader.Card> failedDeckImages = new HashSet<>();
     private final Set<GdxDeckImageLoader.Card> warmedDeckFaces = new LinkedHashSet<>();
@@ -3902,7 +3906,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     boolean createNextPhase() {
         if (creationComplete) return true;
         if (creationPhase < 0) beginCreate();
-        if (!startupIntroOnly) {
+        // Let the graphics core finish creating its render targets before
+        // interleaving deck uploads with the remaining table resources.
+        if (!startupIntroOnly && creationPhase > 0) {
             if (updateShuffleWarmupDeck()) refreshDeckWarmupTargets(availableDeck(liveDeck));
             advanceDeckWarmup();
         }
@@ -3954,22 +3960,23 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private boolean createNextCardFace() {
         String deck = availableDeck(liveDeck);
         while (creationCardIndex < INTRO_CARD_COUNT) {
-            String code = introCardCode(creationCardIndex++);
+            String code = introCardCode(creationCardIndex);
             String filename = code + ".jpg";
+            if (wantedDeckImages.contains(new GdxDeckImageLoader.Card(deck, filename))) return false;
+            creationCardIndex++;
             if (liveCardFaces.containsKey(deck + "/hq/" + filename)) continue;
-            if (deck.equals(shuffleWarmupDeck)) {
-                wantedDeckImages.remove(new GdxDeckImageLoader.Card(deck, filename));
-            }
             liveCardFace(code);
             return false;
         }
-        // Prepare each official back in its own creation step. The first
-        // right-click may come before the live render loop has warmed a back.
-        int index = creationCardIndex++ - INTRO_CARD_COUNT + 1;
+        // A failed decode gets the original synchronous path, one back per
+        // step. Even an immediate right-click must find all backs ready.
+        int index = creationCardIndex - INTRO_CARD_COUNT + 1;
         List<String> decks = GdxGamePresentationSettings.OFFICIAL_DECKS;
         if (index >= decks.size()) return true;
-        liveCardBacks.computeIfAbsent(decks.get(index),
-                backDeck -> deckCardTexture(backDeck, "trasera.jpg"));
+        String back = decks.get(index);
+        if (wantedDeckImages.contains(new GdxDeckImageLoader.Card(back, CARD_BACK_FILE))) return false;
+        creationCardIndex++;
+        liveCardBacks.computeIfAbsent(back, backDeck -> deckCardTexture(backDeck, CARD_BACK_FILE));
         return index == decks.size() - 1;
     }
 
@@ -4215,8 +4222,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private boolean createNextCardAndChipResource() {
         int resource = creationResourceIndex++;
         switch (resource) {
-            case 0 -> defaultCardBack = cardTexture(
-                    "images/decks/goliat/hq/trasera.jpg");
+            case 0 -> {
+                if (defaultCardBack == null) {
+                    wantedDeckImages.remove(new GdxDeckImageLoader.Card("goliat", CARD_BACK_FILE));
+                    defaultCardBack = cardTexture("images/decks/goliat/hq/trasera.jpg");
+                }
+            }
             case 1 -> rabbitCardBack = cardTexture("images/bugs2.png");
             case 2 -> {
                 flyingChips = new Texture[4];
@@ -4605,8 +4616,28 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 6 -> Gdx.input.setCursorCatched(false);
             case 7 -> fontQualityProfile = GdxAdaptiveFontQuality.current(
                     BASE_WIDTH, BASE_HEIGHT);
-            case 8 -> {
-                if (perspectiveTable != null && !perspectiveTable.shaderPreparationComplete()) return false;
+            // Spread the first frame's deck metadata, contour, programs and
+            // meshes across separate loading frames. Draw-time checks still
+            // handle a resize or deck change at handoff.
+            case 8 -> deckFaceSize(liveDeck);
+            case 9 -> {
+                if (GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
+                    preparePerspectivePocket();
+                }
+            }
+            case 10 -> {
+                if (perspectiveTable != null) {
+                    if (!perspectiveTable.shaderPreparationComplete()) return false;
+                    perspectiveTable.prepareShader();
+                }
+            }
+            case 11 -> {
+                if (perspectiveTable != null) {
+                    layoutPerspectiveTable(deckCardHeight(communityCardWidth()));
+                    perspectiveTable.prepareSurface();
+                }
+            }
+            case 12 -> {
                 if (perspectiveTable != null) perspectiveTable.prepareCardComposite();
                 if (perspectiveTable != null && Gdx.graphics.getBufferFormat().samples >= 2
                         && GdxSharedGlPipelinePreparation.supported()) {
@@ -12381,12 +12412,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             batch.end();
         }
         if (perspectiveActive) {
-            perspectiveRenderer();
-            float cardWidth = Math.min(COMMUNITY_CARD_MAX_WIDTH,
-                    Math.min(1510f, width * 0.78f) / 10f);
-            float cardHeight = deckCardHeight(cardWidth);
-            perspectiveTable.preparePocket(cardHeight / cardWidth);
-            perspectiveTable.layout(width, height, height * 0.52f + cardHeight * 0.14f);
+            preparePerspectivePocket();
             perspectiveTable.moveCamera(perspectiveBlend);
             perspectiveTable.setArtworkMode(requestedCardRenderingMode());
             perspectiveTable.drawBackdrop(batch, feltTexture, secretFeltTexture, feltTileSpan,
@@ -16714,6 +16740,18 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return communityCardWidth() * (perspective ? 1f : LOCAL_FLAT_CARD_SCALE);
     }
 
+    private void preparePerspectivePocket() {
+        float width = communityCardWidth();
+        float cardHeight = deckCardHeight(width);
+        perspectiveRenderer().preparePocket(cardHeight / width);
+        layoutPerspectiveTable(cardHeight);
+    }
+
+    private void layoutPerspectiveTable(float cardHeight) {
+        float height = viewport.getWorldHeight();
+        perspectiveTable.layout(viewport.getWorldWidth(), height, height * .52f + cardHeight * .14f);
+    }
+
     private float communityCardWidth() {
         return communityCardWidth(Math.min(1510f, viewport.getWorldWidth() * 0.78f));
     }
@@ -20361,11 +20399,18 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 failedDeckImages::add);
     }
 
+    private boolean loadingDeckArtwork() {
+        return !creationComplete && creationPhase > 0 && creationPhase <= 4;
+    }
+
     private boolean updateShuffleWarmupDeck() {
         boolean perspective = GdxAppearanceOptions.perspectiveTable(tableSettingsProperties());
         LiveShuffle active = liveShuffle;
         String deck;
-        if (active == null) {
+        if (loadingDeckArtwork()) {
+            // All table views need the complete current deck at handoff.
+            deck = availableDeck(liveDeck);
+        } else if (active == null) {
             deck = liveShuffleAnimationEnabled()
                     && (perspective || GdxAppearanceOptions.tiltedShuffle(tableSettingsProperties()))
                     ? availableDeck(liveDeck) : null;
@@ -20386,6 +20431,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void refreshDeckWarmupTargets(String current) {
         wantedDeckImages.clear();
+        if (loadingDeckArtwork()) {
+            // The six backs are required even when shuffling is disabled.
+            // Decode them on the existing single-image worker before the faces.
+            for (String deck : GdxGamePresentationSettings.OFFICIAL_DECKS) {
+                if ("goliat".equals(deck) ? defaultCardBack == null : !liveCardBacks.containsKey(deck)) {
+                    wantedDeckImages.add(new GdxDeckImageLoader.Card(deck, CARD_BACK_FILE));
+                }
+            }
+        }
         // A tilted shuffle can show any face. Decode those first so starting
         // the animation does not have to load the deck in one render frame.
         if (shuffleWarmupDeck != null) {
@@ -20432,15 +20486,21 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         Pixmap pixels = image.pixels();
         Texture texture = null;
         try {
+            boolean back = CARD_BACK_FILE.equals(card.filename());
             String faceKey = card.deck() + "/hq/" + card.filename();
-            if (liveCardFaces.containsKey(faceKey)
+            if (!back && (liveCardFaces.containsKey(faceKey)
                     || !card.deck().equals(shuffleWarmupDeck)
-                            && alternateDeckWarmupFull(availableDeck(liveDeck))) return;
+                            && alternateDeckWarmupFull(availableDeck(liveDeck)))) return;
             texture = new Texture(new FileTextureData(
                     image.file(), pixels, null, cardMipMapsEnabled()));
             configureCardTexture(texture);
-            liveCardFaces.put(faceKey, texture);
-            warmedDeckFaces.add(card);
+            if (back) {
+                if ("goliat".equals(card.deck())) defaultCardBack = texture;
+                else liveCardBacks.put(card.deck(), texture);
+            } else {
+                liveCardFaces.put(faceKey, texture);
+                warmedDeckFaces.add(card);
+            }
         } catch (RuntimeException failure) {
             if (texture != null) texture.dispose();
             failedDeckImages.add(card);

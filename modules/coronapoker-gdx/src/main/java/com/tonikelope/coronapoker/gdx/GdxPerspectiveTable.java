@@ -565,6 +565,8 @@ final class GdxPerspectiveTable implements Disposable {
     private GdxTableShaderPreparation shaderPreparation;
 
     void beginShaderPreparation() {
+        // Waiting for the first decoded face can span multiple loading frames.
+        if (shaderPreparation != null || shader != null) return;
         shaderPreparation = GdxTableShaderPreparation.begin(VERTEX, GdxFlyingChipBatch.VERTEX, FRAGMENT);
     }
 
@@ -589,7 +591,7 @@ final class GdxPerspectiveTable implements Disposable {
         }
     }
 
-    private void prepareShader() {
+    void prepareShader() {
         if (shader != null) return;
         try {
             shader = new ShaderProgram(VERTEX, FRAGMENT);
@@ -605,9 +607,13 @@ final class GdxPerspectiveTable implements Disposable {
         }
     }
 
+    void prepareSurface() {
+        if (surface == null) buildTable();
+    }
+
     private void drawGeometry(Texture felt, boolean stretch, float tileSpan) {
         prepareShader();
-        if (surface == null) buildTable();
+        prepareSurface();
         begin(0, felt, felt, 1f);
         shader.setUniformf("u_repeat", stretch ? 1f : feltWidth / tileSpan,
                 stretch ? 1f : feltDepth / tileSpan);

@@ -54,6 +54,24 @@ class GdxShuffleDeckWarmupGpuTest {
                     long window = ((Lwjgl3Graphics) Gdx.graphics).getWindow().getWindowHandle();
                     assertEquals(GLFW.GLFW_FALSE, GLFW.glfwGetWindowAttrib(window, GLFW.GLFW_VISIBLE));
                     table.create();
+                    try {
+                        var backs = (Map<?, ?>) field(table, "liveCardBacks");
+                        var primary = (Texture) field(table, "defaultCardBack");
+                        assertNotNull(primary);
+                        assertTrue(primary.getTextureData().useMipMaps());
+                        assertFalse(backs.containsKey("goliat"));
+                        assertEquals(GdxGamePresentationSettings.OFFICIAL_DECKS.size() - 1, backs.size());
+                        for (String deck : GdxGamePresentationSettings.OFFICIAL_DECKS) {
+                            if ("goliat".equals(deck)) continue;
+                            var texture = (Texture) backs.get(deck);
+                            assertNotNull(texture, deck);
+                            assertTrue(texture.getTextureData().useMipMaps(), deck);
+                            assertTrue(org.lwjgl.opengl.GL11C.glIsTexture(texture.getTextureObjectHandle()), deck);
+                        }
+                        assertTrue(((java.util.Set<?>) field(table, "failedDeckImages")).isEmpty());
+                    } catch (ReflectiveOperationException error) {
+                        throw new AssertionError(error);
+                    }
                     table.acceptEvent(new TableVisualEvent.PreparationStatus(1,
                             TableVisualEvent.PreparationStatus.Phase.READY), new CompletableFuture<>());
                     deadline = System.nanoTime() + 15_000_000_000L;

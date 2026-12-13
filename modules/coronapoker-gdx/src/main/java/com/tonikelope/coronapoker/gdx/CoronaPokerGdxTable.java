@@ -729,6 +729,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "uniform float u_tableSilhouette;\n"
             + ROUNDED_CARD_COVERAGE_GLSL
             + CARD_ARTWORK_SAMPLING_GLSL
+            + GdxPrintedCardFrame.GLSL
             + "void main() {\n"
             + "    vec2 sourceUv = (v_texCoords - vec2(0.5)) * u_canvasScale + vec2(0.5);\n"
             + "    if (u_perspective > 0.5) {\n"
@@ -762,6 +763,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "    vec4 pixel;\n"
             + "    if (abs(u_flipAngle) > 1.5707963) {\n"
             + "        pixel = sampleCardArtwork(u_frontTexture, sourceUv);\n"
+            + "        pixel.rgb = resolvePrintedFrame(sourceUv, pixel.rgb);\n"
             + "    } else {\n"
             + "        pixel = sampleCardArtwork(u_texture, sourceUv);\n"
             + "    }\n"
@@ -18669,6 +18671,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 CARD_SHADER_CANVAS_SCALE);
         roundedCardShader.setUniformf("u_artworkSmooth", artworkSmooth);
         boolean extraArtworkSampling = surface == FlatCardSurface.TABLE;
+        roundedCardShader.setUniformf("u_printedFrameScale", extraArtworkSampling && artworkSmooth > 0.5f
+                && GdxPrintedCardFrame.supports(front) ? 1f : 0f);
         roundedCardShader.setUniformf("u_tableSilhouette",
                 surface == FlatCardSurface.TABLE || perspectiveBoardArtwork ? 1f : 0f);
         roundedCardShader.setUniformf("u_extraArtworkSampling", extraArtworkSampling ? 1f : 0f);

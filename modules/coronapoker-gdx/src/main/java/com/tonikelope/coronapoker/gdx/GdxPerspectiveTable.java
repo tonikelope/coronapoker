@@ -130,7 +130,7 @@ final class GdxPerspectiveTable implements Disposable {
             varying float v_light;
             varying vec3 v_normal;
             varying vec3 v_position;
-            """ + CARD_PROJECTION_SAMPLER + "\n#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n" + """
+            """ + CARD_PROJECTION_SAMPLER + GdxPrintedCardFrame.GLSL + "\n#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n" + """
             float cardDistance(vec2 uv) {
                 float radius = CARD_CORNER_RADIUS;
                 vec2 side = (abs(uv - 0.5) - 0.5) * vec2(1.0, u_aspect) + radius;
@@ -207,6 +207,9 @@ final class GdxPerspectiveTable implements Disposable {
                             : vec2(1.0 - uv.x, uv.y);
                     vec4 ink = u_cardSide == 0 ? sampleProjectedCard(u_texture, uv, u_aspect, u_artworkSmooth)
                             : sampleProjectedCard(u_reverse, reverseUv, u_aspect, u_artworkSmooth);
+                    if (u_artworkSmooth > 0.5) {
+                        ink.rgb = resolvePrintedFrame(u_cardSide == 0 ? uv : reverseUv, ink.rgb);
+                    }
                     vec3 normal = normalize(v_normal);
                     vec3 key = normalize(vec3(-0.28, 0.90, 0.32));
                     vec3 eye = normalize(u_eye - v_position);

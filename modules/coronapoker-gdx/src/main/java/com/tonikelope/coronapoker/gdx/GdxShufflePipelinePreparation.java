@@ -87,7 +87,7 @@ final class GdxShufflePipelinePreparation {
             glDepthMask(false);
             triangle(stack, -4f);
             glDepthMask(true);
-            triangle(stack, 0f);
+            drawDeck(stack);
             drawIntoFadeTarget(stack, Math.min(samples, glGetInteger(GL_MAX_SAMPLES)));
             glFinish();
         } finally {
@@ -121,7 +121,7 @@ final class GdxShufflePipelinePreparation {
             glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
             if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
                 glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-                triangle(stack, 0f);
+                drawDeck(stack);
             }
         } finally {
             glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -130,6 +130,17 @@ final class GdxShufflePipelinePreparation {
             glDeleteRenderbuffers(colour);
             glDeleteRenderbuffers(depth);
         }
+    }
+
+    private static void drawDeck(MemoryStack stack) {
+        // The driver can specialize the depth-only and colour passes separately.
+        glColorMask(false, false, false, false);
+        try {
+            triangle(stack, 0f);
+        } finally {
+            glColorMask(true, true, true, true);
+        }
+        triangle(stack, 0f);
     }
 
     private static void triangle(MemoryStack stack, float material) {

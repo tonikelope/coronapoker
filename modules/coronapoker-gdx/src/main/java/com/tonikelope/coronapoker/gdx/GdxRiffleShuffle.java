@@ -301,6 +301,19 @@ final class GdxRiffleShuffle implements Disposable {
             end();
             return;
         }
+        if (faces != null && faces.length == GdxShuffleGeometry.CARDS) {
+            // Each opaque sheet covers most of the ones below. Establish the
+            // nearest depth per sample before evaluating artwork and shadows.
+            // Use the identical projection and keep LEQUAL and the original
+            // colour order so equal depths still belong to the last sheet.
+            back.bind(1);
+            Gdx.gl.glColorMask(false, false, false, false);
+            try {
+                mesh.render(shader, GL20.GL_TRIANGLES, 0, mesh.getNumIndices(), false);
+            } finally {
+                Gdx.gl.glColorMask(true, true, true, true);
+            }
+        }
         if (faces == null) {
             // The orthographic overhead view sees only backs and edges.
             back.bind(1);

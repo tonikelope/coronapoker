@@ -95,7 +95,8 @@ class GdxChipOcclusionGpuTest {
                 @SuppressWarnings("unchecked")
                 var cues = (Map<String, Sound>) field(table, "liveAudioCueSounds");
                 String collision = "misc/chip_stack_mix.wav";
-                for (String cue : List.of("misc/chip_drop_wood.wav", "misc/chip_drop_felt.wav", collision)) {
+                String group = "misc/chip_stack_group.wav";
+                for (String cue : List.of("misc/chip_drop_wood.wav", "misc/chip_drop_felt.wav", collision, group)) {
                     cues.put(cue, recordedSound(heard, gains, cue));
                 }
 
@@ -115,13 +116,18 @@ class GdxChipOcclusionGpuTest {
                 assertEquals(List.of(surfaceCue, collision), heard,
                         "one wave contains a surface hit and the same collision as an isolated bet");
                 heard.clear();
+                gains.clear();
                 sendChipAction(table, 7, "left", TableVisualEvent.PlayerAction.ActionKind.BET, .40d, .90d);
                 var actions = (List<?>) field(table, "liveActionChips");
                 int chips = ((List<?>) field(actions.get(0), "chips")).size();
                 assertTrue(chips >= 2, "exercise a single payment made with several chips");
                 landBets(table);
-                assertEquals(chips, heard.size(), "every contact in the payment reaches playback");
-                assertEquals(1L, gains.stream().distinct().count(), "all contacts use the same gain");
+                assertEquals(1L, heard.stream().filter(group::equals).count(),
+                        "one pile sample for the entire multi-chip payment");
+                assertFalse(heard.contains(collision), "the single-chip collision must not repeat");
+                assertTrue(heard.size() <= 2, "one frame can play the surface hit and the grouped sound");
+                float effectsVolume = (float) field(table, "effectsVolume");
+                assertEquals(.24f * effectsVolume, gains.get(heard.indexOf(group)), 0.0001f);
             } finally {
                 table.dispose();
             }
@@ -135,7 +141,9 @@ class GdxChipOcclusionGpuTest {
                         heard.add(cue);
                         assertEquals(0f, (Float) args[2], "chip impacts are always centered");
                         gains.add((Float) args[0]);
-                        assertEquals(1f, (Float) args[1], "the source pitch stays fixed");
+                        if (!cue.equals("misc/chip_stack_group.wav")) {
+                            assertEquals(1f, (Float) args[1], "isolated contacts keep their original pitch");
+                        }
                     }
                     return method.getReturnType() == long.class ? 0L : null;
                 });

@@ -8,3 +8,6 @@ Both source recordings are licensed under CC0 1.0.
 https://creativecommons.org/publicdomain/zero/1.0/
 
 chip_stack_mix.wav uses the game's existing bet.wav in mono, retaining its recorded decay.
+
+chip_stack_group.wav uses the same pile recording with softer high frequencies and the full decay.
+chip_settle_wood.wav and chip_settle_felt.wav are softer edits of the corresponding surface sounds above.

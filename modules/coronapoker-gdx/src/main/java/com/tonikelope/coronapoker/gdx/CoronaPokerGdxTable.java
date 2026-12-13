@@ -7393,6 +7393,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return timerBottom - hudOuterTop;
     }
 
+    int frameRateHandNumber() {
+        return liveState == null ? 0 : liveState.handNumber();
+    }
+
     @Override
     public void render() {
         shuffleAngleSlider.hide();

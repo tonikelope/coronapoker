@@ -46,7 +46,8 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private static final Logger LOGGER = Logger.getLogger(
             GdxApplicationShell.class.getName());
 
-    private static final float FRAME_RATE_MONITOR_POLL_SECONDS = 0.35f;
+    private static final float FRAME_RATE_WINDOW_SETTLE_SECONDS = 0.25f;
+    private static final float FRAME_RATE_HAND_REFRESH_SECONDS = 10f;
     private static final AtomicReference<GdxApplicationShell> ACTIVE =
             new AtomicReference<>();
 
@@ -79,7 +80,12 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private CoronaPokerGdxTable suspendedFinalTable;
     private final LinkedHashSet<CoronaPokerGdxTable> retiredTables = new LinkedHashSet<>();
     private boolean splashCloseScheduled;
-    private float frameRateMonitorPollClock = FRAME_RATE_MONITOR_POLL_SECONDS;
+    private GdxDisplayChangeEvents displayChangeEvents;
+    private float frameRateMonitorAge;
+    private float frameRateWindowSettle;
+    private int frameRateHand;
+    private boolean frameRateMonitorPending = true;
+    private boolean displayWindowDragging;
     private int frameRateMonitorRefresh;
     private int appliedForegroundFps = -1;
     private Boolean appliedVsync;
@@ -220,6 +226,8 @@ final class GdxApplicationShell extends ApplicationAdapter {
         // Re-apply the swap interval after the native window and its target
         // monitor exist. On mixed-refresh Windows desktops the configuration
         // flag alone can otherwise remain tied to the primary display.
+        displayChangeEvents = GdxDisplayChangeEvents.attach(Gdx.graphics,
+                this::requestMonitorRefresh, this::windowPositionChanged, this::windowDragging);
         applySelectedVsync(true);
         updateForegroundFrameRate(0f);
         synchronizeScreenWakeLock();
@@ -395,22 +403,28 @@ final class GdxApplicationShell extends ApplicationAdapter {
         processIdentityChanges();
         CoronaPokerGdxTable current = table;
         if (current == null) {
+            frameRateHand = 0;
             menu.render();
             advancePendingTableOpen();
         } else {
             current.render();
+            updateFrameRateHand(current.frameRateHandNumber());
         }
         scheduleJvmSplashClose();
     }
 
     /** Applies the selected cap live and follows the window between monitors. */
     private void updateForegroundFrameRate(float delta) {
+        Boolean previousVsync = appliedVsync;
         applySelectedVsync(false);
+        if (!Objects.equals(previousVsync, appliedVsync)) requestMonitorRefresh();
         int target = presentationSettings.requestedFrameRateLimit();
         if (appliedVsync || target == 0) {
-            frameRateMonitorPollClock += Math.max(0f, delta);
-            if (frameRateMonitorPollClock >= FRAME_RATE_MONITOR_POLL_SECONDS) {
-                frameRateMonitorPollClock = 0f;
+            frameRateMonitorAge = Math.min(FRAME_RATE_HAND_REFRESH_SECONDS, frameRateMonitorAge + delta);
+            frameRateWindowSettle = Math.max(0f, frameRateWindowSettle - delta);
+            if (frameRateMonitorPending && !displayWindowDragging && frameRateWindowSettle == 0f) {
+                frameRateMonitorPending = false;
+                frameRateMonitorAge = 0f;
                 int refreshRate = GdxDisplayModeController.monitorRefreshRate(Gdx.graphics);
                 if (refreshRate > 0) {
                     frameRateMonitorRefresh = refreshRate;
@@ -420,11 +434,32 @@ final class GdxApplicationShell extends ApplicationAdapter {
         } else {
             // A fixed cap without VSync needs no native monitor query.
             // Refresh immediately if the player switches to a display-dependent cap.
-            frameRateMonitorPollClock = FRAME_RATE_MONITOR_POLL_SECONDS;
+            requestMonitorRefresh();
         }
         if (target != appliedForegroundFps) {
             Gdx.graphics.setForegroundFPS(target);
             appliedForegroundFps = target;
+        }
+    }
+
+    void requestMonitorRefresh() {
+        frameRateMonitorPending = true;
+    }
+
+    void windowPositionChanged() {
+        frameRateWindowSettle = FRAME_RATE_WINDOW_SETTLE_SECONDS;
+        requestMonitorRefresh();
+    }
+
+    void windowDragging(boolean dragging) {
+        displayWindowDragging = dragging;
+    }
+
+    void updateFrameRateHand(int handNumber) {
+        if (handNumber == frameRateHand) return;
+        frameRateHand = handNumber;
+        if (handNumber > 0 && frameRateMonitorAge >= FRAME_RATE_HAND_REFRESH_SECONDS) {
+            requestMonitorRefresh();
         }
     }
 
@@ -481,6 +516,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     public void resize(int width, int height) {
         // A window can cross to another refresh-rate monitor. Rebinding VSync
         // here keeps GLFW's swap interval attached to the active context.
+        requestMonitorRefresh();
         applySelectedVsync(true);
         CoronaPokerGdxTable intro = startupIntro;
         if (intro != null) {
@@ -935,6 +971,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
 
     @Override
     public void dispose() {
+        if (displayChangeEvents != null) displayChangeEvents.close();
         JvmDeadlockWatchdog watchdog = deadlockWatchdog;
         deadlockWatchdog = null;
         if (watchdog != null) watchdog.close();

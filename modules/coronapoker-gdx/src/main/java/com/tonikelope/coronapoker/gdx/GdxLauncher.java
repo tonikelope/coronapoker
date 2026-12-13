@@ -206,6 +206,11 @@ public final class GdxLauncher {
                     }, identityTrust);
             config.setWindowListener(new Lwjgl3WindowAdapter() {
                 @Override
+                public void focusGained() {
+                    shell.requestMonitorRefresh();
+                }
+
+                @Override
                 public boolean closeRequested() {
                     return shell.requestWindowClose();
                 }

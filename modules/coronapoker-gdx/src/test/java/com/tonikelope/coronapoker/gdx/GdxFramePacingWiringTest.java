@@ -88,6 +88,12 @@ final class GdxFramePacingWiringTest {
             update.invoke(shell, 0.1f);
             assertEquals(1, monitorQueries.get());
             refreshRate.set(165);
+            shell.windowDragging(true);
+            shell.requestMonitorRefresh();
+            update.invoke(shell, 11f);
+            assertEquals(1, monitorQueries.get(), "do not probe during a native window move");
+            shell.windowDragging(false);
+            update.invoke(shell, 0f);
             update.invoke(shell, 0.3f);
             assertEquals(2, monitorQueries.get());
             assertEquals(List.of(120, 144, 165), caps);
@@ -101,16 +107,34 @@ final class GdxFramePacingWiringTest {
             assertEquals(3, monitorQueries.get());
             assertEquals(List.of(120, 144, 165, 120, 61), caps);
 
+            refreshRate.set(144);
+            update.invoke(shell, 9f);
+            shell.updateFrameRateHand(7);
+            update.invoke(shell, 3f);
+            assertEquals(3, monitorQueries.get(), "no probe within a hand even after the interval");
+            shell.updateFrameRateHand(8);
+            update.invoke(shell, 0f);
+            assertEquals(4, monitorQueries.get());
+            assertEquals(120, caps.getLast());
+
             properties.setProperty("gdx_vsync", "false");
             update.invoke(shell, 0.4f);
-            assertEquals(3, monitorQueries.get());
+            assertEquals(4, monitorQueries.get());
             refreshRate.set(0);
             properties.setProperty("gdx_vsync", "true");
             update.invoke(shell, 0f);
-            refreshRate.set(144);
-            update.invoke(shell, 0.4f);
             assertEquals(5, monitorQueries.get());
-            assertEquals(List.of(120, 144, 165, 120, 61, 120, 61, 120), caps);
+            assertEquals(120, caps.getLast(), "preserve the last valid refresh rate");
+
+            refreshRate.set(75);
+            shell.windowPositionChanged();
+            update.invoke(shell, 0.16f);
+            shell.windowPositionChanged();
+            update.invoke(shell, 0.20f);
+            assertEquals(5, monitorQueries.get(), "coalesce successive GLFW window positions");
+            update.invoke(shell, 0.06f);
+            assertEquals(6, monitorQueries.get());
+            assertEquals(76, caps.getLast());
             assertEquals(List.of(false, true, false, true), swapIntervals);
         } finally {
             Gdx.graphics = original;

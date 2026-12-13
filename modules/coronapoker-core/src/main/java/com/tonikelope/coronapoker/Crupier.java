@@ -5126,8 +5126,9 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
 
         boolean pocketPhase = phase == UNLOCK_PHASE_POCKET || phase == UNLOCK_PHASE_POCKET_STRADDLE;
         byte[] commitment = (pocketPhase ? this.peer_k_pocket : this.peer_k_community).get(nick);
-        UnlockChainWire.ExpectedResponse expected = UnlockChainWire.expectResponse(items, deck, nick, commitment);
-        if (expected == null || ring == null || handId == null) {
+        UnlockChainWire.ExpectedResponse expected = UnlockChainWire.expectResponse(items, deck, nick);
+        if (expected == null || ring == null || handId == null
+                || commitment == null || commitment.length != 32) {
             return new UnlockReply(UnlockWaitEnd.INVALID_REQUEST, null);
         }
 
@@ -5192,7 +5193,7 @@ public class Crupier implements Runnable, com.tonikelope.coronapoker.bot.context
                 if (parsed == null) {
                     LOGGER.log(Level.SEVERE, "Malformed critical RESP_SRA_UNLOCK_CHAIN. Closing authenticated source");
                     this.received_commands.reject(cmd);
-                } else if (expected.verifies(parsed)) {
+                } else if (expected.matches(parsed)) {
                     end = currentUnlockWaitEnd(deck, handId, ring, hand);
                     return end == null ? new UnlockReply(UnlockWaitEnd.MATCHED, parsed) : new UnlockReply(end, null);
                 }

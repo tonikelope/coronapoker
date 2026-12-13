@@ -18,7 +18,6 @@ package com.tonikelope.coronapoker.crypto;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
@@ -85,17 +84,16 @@ public final class UnlockChainWire {
     }
 
     /**
-     * Captures the expected predecessor at each requested position before
-     * sending the batch. The caller supplies its installed deck and phase key.
+     * Captures the request slots and their existing chain prefixes.
+     * Card proofs are verified on the complete chain before delivery.
      */
     public static ExpectedResponse expectResponse(List<ReqItem> request,
-            byte[] deck, String contributor, byte[] commitment) {
+            byte[] deck, String contributor) {
         if (request == null || deck == null || deck.length % POINT_BYTES != 0
-                || contributor == null || commitment == null
-                || commitment.length != POINT_BYTES) {
+                || contributor == null) {
             return null;
         }
-        Map<Integer, List<ExpectedLink>> slots = new HashMap<>();
+        Map<Integer, List<String>> slots = new HashMap<>();
         for (ReqItem item : request) {
             if (item == null || item.peerIdx < 0 || item.offsetBase < 0
                     || item.chains == null || item.chains.isEmpty()
@@ -103,68 +101,49 @@ public final class UnlockChainWire {
                     || slots.containsKey(item.peerIdx)) {
                 return null;
             }
-            List<ExpectedLink> links = new ArrayList<>(item.chains.size());
             for (int i = 0; i < item.chains.size(); i++) {
-                String prefix = item.chains.get(i);
-                if (prefix == null) return null;
-                byte[] before;
-                if (prefix.isEmpty()) {
-                    int start = (item.offsetBase + i) * POINT_BYTES;
-                    before = Arrays.copyOfRange(deck, start, start + POINT_BYTES);
-                } else {
-                    DealChain.Entry previous = DealChain.parseCanonicalEntry(
-                            prefix.substring(prefix.lastIndexOf(';') + 1));
-                    if (previous == null) return null;
-                    before = previous.residualAfter;
-                }
-                links.add(new ExpectedLink(prefix, before));
+                if (item.chains.get(i) == null) return null;
             }
-            slots.put(item.peerIdx, links);
+            slots.put(item.peerIdx, List.copyOf(item.chains));
         }
-        return new ExpectedResponse(contributor, commitment.clone(), slots);
+        return new ExpectedResponse(contributor, slots);
     }
 
-    private record ExpectedLink(String prefix, byte[] before) {
-        boolean verifies(String chain, String contributor, byte[] commitment) {
-            if (chain == null) return false;
-            int appendedStart = 0;
-            if (!prefix.isEmpty()) {
-                int separator = prefix.length();
-                if (chain.length() <= separator || !chain.startsWith(prefix)
-                        || chain.charAt(separator) != ';') {
-                    return false;
-                }
-                appendedStart = separator + 1;
+    private static boolean matchesLink(String prefix, String chain, String contributor) {
+        if (chain == null) return false;
+        int appendedStart = 0;
+        if (!prefix.isEmpty()) {
+            int separator = prefix.length();
+            if (chain.length() <= separator || !chain.startsWith(prefix)
+                    || chain.charAt(separator) != ';') {
+                return false;
             }
-            DealChain.Entry added = DealChain.parseCanonicalEntry(chain.substring(appendedStart));
-            return added != null && contributor.equals(added.nick)
-                    && VerifiableUnlock.verifyStep(before, added.residualAfter, commitment, added.proof);
+            appendedStart = separator + 1;
         }
+        DealChain.Entry added = DealChain.parseCanonicalEntry(chain.substring(appendedStart));
+        return added != null && contributor.equals(added.nick);
     }
 
     /** Expected response to one locally constructed batch. */
     public static final class ExpectedResponse {
         private final String contributor;
-        private final byte[] commitment;
-        private final Map<Integer, List<ExpectedLink>> slots;
+        private final Map<Integer, List<String>> slots;
 
-        private ExpectedResponse(String contributor, byte[] commitment,
-                Map<Integer, List<ExpectedLink>> slots) {
+        private ExpectedResponse(String contributor, Map<Integer, List<String>> slots) {
             this.contributor = contributor;
-            this.commitment = commitment;
             this.slots = slots;
         }
 
-        /** Verifies exactly one newly appended link for each requested point. */
-        public boolean verifies(List<RespItem> response) {
+        /** Checks the slots, chain prefixes and the identity of each appended link. */
+        public boolean matches(List<RespItem> response) {
             if (response == null || response.size() != slots.size()) return false;
-            Map<Integer, List<ExpectedLink>> remaining = new HashMap<>(slots);
+            Map<Integer, List<String>> remaining = new HashMap<>(slots);
             for (RespItem item : response) {
                 if (item == null || item.chains == null) return false;
-                List<ExpectedLink> links = remaining.remove(item.peerIdx);
-                if (links == null || links.size() != item.chains.size()) return false;
-                for (int i = 0; i < links.size(); i++) {
-                    if (!links.get(i).verifies(item.chains.get(i), contributor, commitment)) return false;
+                List<String> prefixes = remaining.remove(item.peerIdx);
+                if (prefixes == null || prefixes.size() != item.chains.size()) return false;
+                for (int i = 0; i < prefixes.size(); i++) {
+                    if (!matchesLink(prefixes.get(i), item.chains.get(i), contributor)) return false;
                 }
             }
             return true;

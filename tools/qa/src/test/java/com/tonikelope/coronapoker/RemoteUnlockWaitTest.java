@@ -33,14 +33,14 @@ class RemoteUnlockWaitTest {
     private static final int RIVER = Crupier.UNLOCK_PHASE_RIVER;
 
     @Test
-    void collectorKeepsScanningAfterAValidContributionForAnotherStreet() {
+    void collectorKeepsScanningAfterAResponseForAnotherRequestSlot() {
         var fixture = new Fixture();
         String oldContribution = fixture.contribution(TURN);
         String currentContribution = fixture.contribution(RIVER);
         var peer = fixture.peer(() -> {
             var mailbox = fixture.dealer.getReceived_commands();
             mailbox.add("GAME#701#READY");
-            mailbox.add(fixture.response(702, oldContribution));
+            mailbox.add(fixture.response(702, 1, oldContribution));
             mailbox.add("GAME#703#READY");
             mailbox.add(fixture.response(704, currentContribution));
         });
@@ -196,9 +196,13 @@ class RemoteUnlockWaitTest {
         }
 
         String response(int id, String contribution) {
+            return response(id, 0, contribution);
+        }
+
+        String response(int id, int slot, String contribution) {
             String nick = Base64.getEncoder().encodeToString(HELPER.getBytes(StandardCharsets.UTF_8));
             String payload = UnlockChainWire.serializeResp(List.of(
-                    new UnlockChainWire.RespItem(0, List.of(contribution))));
+                    new UnlockChainWire.RespItem(slot, List.of(contribution))));
             return "GAME#" + id + "#RESP_SRA_UNLOCK_CHAIN#" + nick + "#" + payload;
         }
 

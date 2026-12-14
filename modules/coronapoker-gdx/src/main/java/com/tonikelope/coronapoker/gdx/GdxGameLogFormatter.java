@@ -280,6 +280,8 @@ final class GdxGameLogFormatter {
     }
 
     static boolean needsSectionGap(String previous, String next) {
+        if (previous == null || previous.isBlank()) return false;
+        if (isHandTitle(next)) return true;
         if (isFramedTableRow(previous)) return securityTone(next) != SecurityTone.NONE;
         return isFramedTableRow(next) && (isHandTitle(previous)
                 || securityTone(previous) != SecurityTone.NONE);

@@ -67,6 +67,17 @@ final class GdxLogTypographyContractTest {
     }
 
     @Test
+    void addsOneVisualGapBeforeTheNextHandTitle() {
+        assertTrue(GdxGameLogFormatter.needsSectionGap(
+                "[ZERO-TRUST] ✓ MANO 41: barajado verificado", "MANO (42)"));
+        assertTrue(GdxGameLogFormatter.needsSectionGap(
+                "Luna WINS POT (1.20)", "HAND (42)"));
+        assertFalse(GdxGameLogFormatter.needsSectionGap("  ", "MANO (42)"));
+        assertFalse(GdxGameLogFormatter.needsSectionGap(
+                "MANO (41)", "[ZERO-TRUST] ✓ MANO 41: barajado verificado"));
+    }
+
+    @Test
     void everyDebugSurfaceHonoursFormatterBoldRuns() throws IOException {
         Path root = Path.of("src", "main", "java", "com", "tonikelope",
                 "coronapoker", "gdx");

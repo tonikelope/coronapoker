@@ -31585,12 +31585,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     shapes.rect(content.x + 12f, clippedTop - 1f, content.width - 24f, 1f);
                 }
             }
-            if (GdxGameLogFormatter.securityTone(value)
-                    == GdxGameLogFormatter.SecurityTone.VERIFIED) {
-                shapes.setColor(0.25f, 0.72f, 0.44f, 0.11f * alpha);
-                shapes.rect(content.x + 12f, clippedY, content.width - 24f,
-                        clippedTop - clippedY);
-            }
             if (GdxGameLogFormatter.isCriticalIntegrityLine(value)) {
                 shapes.setColor(0.52f, 0.045f, 0.065f, 0.94f * alpha);
                 shapes.rect(content.x, clippedY, content.width,

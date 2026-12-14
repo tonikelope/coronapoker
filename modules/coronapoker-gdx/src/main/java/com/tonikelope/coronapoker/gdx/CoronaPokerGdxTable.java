@@ -4056,8 +4056,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.begin();
         batch.draw(feltTexture.texture, 0f, 0f, 16f, 16f);
         if (rackBatch != null) {
-            rackBatch.draw(batch, defaultCardBack, 0f, 0f, 16f, 16f, 1f, 1f);
-            rackBatch.draw(batch, introCardFaces[0], 0f, 0f, 16f, 16f, 1f, 1f);
+            rackBatch.submit(batch, defaultCardBack, 0f, 0f, 16f, 16f, 1f, 1f);
+            rackBatch.submit(batch, introCardFaces[0], 0f, 0f, 16f, 16f, 1f, 1f);
             rackBatch.end(batch);
         }
         configureCardShader(introCardFaces[0], defaultCardBack, MathUtils.PI, true,
@@ -14200,14 +14200,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (edge != null && thickness > 0f) {
             int sourceHeight = stackChipEdgeSourceHeight(diameter, thickness);
             if (rackBatch != null) {
-                rackBatch.draw(batch, edge, left, faceBottomY - thickness, diameter,
+                rackBatch.submit(batch, edge, left, faceBottomY - thickness, diameter,
                         faceHeight + thickness, sourceHeight * (1f / edge.getHeight()), alpha);
             } else {
                 batch.draw(edge, left, faceBottomY - thickness, diameter, faceHeight + thickness,
                         0, 0, edge.getWidth(), sourceHeight, false, false);
             }
         }
-        if (rackBatch != null) rackBatch.draw(batch, face, left, faceBottomY, diameter, faceHeight, 1f, alpha);
+        if (rackBatch != null) rackBatch.submit(batch, face, left, faceBottomY, diameter, faceHeight, 1f, alpha);
         else batch.draw(face, left, faceBottomY, diameter, faceHeight);
     }
 

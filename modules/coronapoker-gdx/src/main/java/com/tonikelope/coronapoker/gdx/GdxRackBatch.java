@@ -73,7 +73,7 @@ final class GdxRackBatch implements Disposable {
         return index;
     }
 
-    void draw(SpriteBatch batch, Texture texture, float x, float y, float w, float h,
+    void submit(SpriteBatch batch, Texture texture, float x, float y, float w, float h,
             float sourceV, float alpha) {
         // SpriteBatch owns unit zero. The packed red channel selects a
         // texture per quad without changing UVs, draw order or transparency.

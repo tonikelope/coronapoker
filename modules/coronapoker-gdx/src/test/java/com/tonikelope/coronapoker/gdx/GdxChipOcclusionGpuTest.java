@@ -431,7 +431,7 @@ class GdxChipOcclusionGpuTest {
                 batch.setColor(1f, 1f, 1f, alpha);
                 batch.draw(image, x, y, w, h, 0, 0, image.getWidth(), rows, false, false);
             } else {
-                rack.draw(batch, image, x, y, w, h, rows * (1f / image.getHeight()), alpha);
+                rack.submit(batch, image, x, y, w, h, rows * (1f / image.getHeight()), alpha);
             }
         }
         if (rack != null) rack.end(batch);

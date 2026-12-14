@@ -33,7 +33,7 @@ final class ModUpdateInstaller {
                 }
                 boolean flat = manifest(unpacked);
                 boolean nested = manifest(unpacked.resolve("mod"));
-                if (flat == nested) throw new IOException("Expected a single MOD with mod.xml");
+                if (flat == nested) throw new UpdateProblem("invalid", "Expected a single MOD with mod.xml");
                 Path next = flat ? unpacked : unpacked.resolve("mod");
                 Files.move(current, previous);
                 try {
@@ -43,7 +43,7 @@ final class ModUpdateInstaller {
                         Files.move(previous, current);
                     } catch (IOException | RuntimeException recovery) {
                         failure.addSuppressed(recovery);
-                        throw new IOException("Could not restore automatically. Previous MOD: " + previous, failure);
+                        throw new UpdateProblem("backup", "Could not restore automatically. Previous MOD: " + previous, previous, failure);
                     }
                     throw failure;
                 }

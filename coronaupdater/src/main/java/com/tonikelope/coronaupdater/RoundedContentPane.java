@@ -45,7 +45,7 @@ final class RoundedContentPane extends JPanel {
         Graphics2D layer = content.createGraphics();
         try {
             layer.setClip(graphics.getClip());
-            layer.setColor(Color.WHITE);
+            layer.setColor(UpdateCard.BACKGROUND);
             layer.fillRect(0, 0, width, height);
             super.paint(layer);
             layer.setComposite(AlphaComposite.DstIn);

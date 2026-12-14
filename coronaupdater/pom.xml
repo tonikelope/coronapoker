@@ -3,7 +3,7 @@
     <modelVersion>4.0.0</modelVersion>
     <groupId>com.tonikelope</groupId>
     <artifactId>coronaupdater</artifactId>
-    <version>1.11</version>
+    <version>1.12</version>
     <packaging>jar</packaging>
     <build>
         <plugins>
@@ -47,8 +47,16 @@
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>build-helper-maven-plugin</artifactId>
                 <version>3.2.0</version>
-                <executions>           
-                    <execution>             
+                <executions>
+                    <execution>
+                        <id>shared-update-code</id>
+                        <phase>generate-sources</phase>
+                        <goals><goal>add-source</goal></goals>
+                        <configuration>
+                            <sources><source>${project.basedir}/src/shared/java</source></sources>
+                        </configuration>
+                    </execution>
+                    <execution>
                         <id>remove-old-artifacts</id>             
                         <phase>package</phase>             
                         <goals>               

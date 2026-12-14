@@ -1,67 +1,46 @@
-/*
- * To change this license header, choose License Headers in Project Properties.
- * To change this template file, choose Tools | Templates
- * and open the template in the editor.
- */
 package com.tonikelope.coronaupdater;
 
-import java.io.BufferedOutputStream;
+import java.awt.BorderLayout;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.net.URL;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.util.concurrent.FutureTask;
 import java.util.logging.Level;
 import java.util.logging.Logger;
-import javax.swing.ImageIcon;
-import javax.swing.JProgressBar;
+import javax.swing.*;
 
-/**
- *
- * @author tonikelope
- */
-public class Init extends javax.swing.JFrame {
-
-    public static final String USER_AGENT_WEB_BROWSER = "Mozilla/5.0 (X11; Linux x86_64; rv:61.0) Gecko/20100101 Firefox/61.0";
-    // Timeouts de la descarga. CONNECT acota el establecimiento de conexion
-    // (incluida DNS via el resolver del SO). READ es POR-LECTURA, no total: una
-    // descarga grande pero que progresa nunca se aborta (cada read con datos
-    // reinicia el contador); solo salta si la conexion se queda colgada sin
-    // enviar bytes durante la ventana -> lanza SocketTimeoutException, que el
-    // bucle de reintento (do/while RETRY?) ya gestiona. Sin estos timeouts un
-    // stall a mitad de descarga colgaba el updater indefinidamente (read()
-    // bloqueado, sin poder ni comprobar ABORT_UPDATE entre lecturas).
-    public static final int CONNECT_TIMEOUT = 15000;
-    public static final int READ_TIMEOUT = 30000;
-    public static volatile boolean MOD_UPDATE = false;
-    public static volatile boolean SPANISH = false;
-    public static volatile boolean ABORT_UPDATE = false;
-    // Conexion de la descarga en curso, expuesta para que el cierre de ventana
-    // pueda cortarla (disconnect) y desbloquear al instante un read() colgado,
-    // sin esperar al READ_TIMEOUT.
-    public static volatile HttpURLConnection DOWNLOAD_CONNECTION = null;
-
+/** Standalone updater for older games and post-exit installer for integrated updates. */
+public final class Init extends JFrame {
+    private static final Logger LOG = Logger.getLogger(Init.class.getName());
+    private final UpdateText text;
+    private final UpdateCard card;
     private volatile boolean installing;
+    private volatile boolean cancelled;
+    private volatile HttpURLConnection connection;
+    private String phase = "downloadFailed";
 
-    /**
-     * Creates new form Init
-     */
-    public Init() {
+    Init(UpdateText text, ImageIcon mod) {
+        super("CoronaPoker");
+        this.text = text;
         setUndecorated(true);
-        boolean softCorners = trySoftRoundedCorners();
-        initComponents();
-        logo_mod.setVisible(false);
-        Helpers.GUI_FONT = Helpers.createAndRegisterFont(Helpers.class.getResourceAsStream("/fonts/McLaren-Regular.ttf"));
-        Helpers.updateFonts(getContentPane(), Helpers.GUI_FONT, null);
-        if (!softCorners) {
-            applyWindowShape();
-            addComponentListener(new java.awt.event.ComponentAdapter() {
-                @Override public void componentResized(java.awt.event.ComponentEvent e) {
-                    applyWindowShape();
-                }
-            });
-        }
+        boolean soft = trySoftRoundedCorners();
+        if (!soft) getContentPane().setBackground(UpdateCard.BACKGROUND);
+        getContentPane().setLayout(new BorderLayout());
+        card = new UpdateCard(text, mod);
+        getContentPane().add(card);
+        setIconImage(new ImageIcon(getClass().getResource("/images/avatar_default.png")).getImage());
+        setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
+        addWindowListener(new WindowAdapter() {
+            @Override public void windowClosing(WindowEvent event) { cancelDownload(); }
+        });
+        pack();
+        if (!soft) applyWindowShape();
+        setLocationRelativeTo(null);
     }
 
     private boolean trySoftRoundedCorners() {
@@ -86,285 +65,139 @@ public class Init extends javax.swing.JFrame {
     }
 
     private synchronized boolean beginInstall() {
-        if (ABORT_UPDATE) return false;
+        if (cancelled) return false;
         installing = true;
         return true;
     }
 
-    private void showProgress(int percent) {
-        Helpers.GUIRun(() -> {
-            progress_bar.setIndeterminate(percent < 0);
-            progress_bar.setStringPainted(percent >= 0);
-            progress_bar.setValue(Math.max(0, percent));
+    private void cancelDownload() {
+        if (installing || !choose(text.get("confirmCancel"), "yes", "no")) return;
+        synchronized (this) {
+            if (installing) return;
+            cancelled = true;
+        }
+        HttpURLConnection active = connection;
+        if (active != null) Helpers.threadRun(active::disconnect);
+    }
+
+    private boolean choose(String message, String accept, String decline) {
+        FutureTask<Boolean> decision = new FutureTask<>(() -> {
+            Object[] choices = {text.get(accept), text.get(decline)};
+            return JOptionPane.showOptionDialog(this, message, "CoronaPoker",
+                    JOptionPane.YES_NO_OPTION, JOptionPane.PLAIN_MESSAGE, null, choices, choices[1]) == 0;
         });
+        Helpers.GUIRunAndWait(decision);
+        try {
+            return decision.get();
+        } catch (Exception failure) {
+            LOG.log(Level.WARNING, "Could not present the update decision", failure);
+            return false;
+        }
     }
 
     private void showPhase(String message) {
-        Helpers.GUIRun(() -> {
-            status.setText(message);
-            showProgress(-1);
-        });
+        Helpers.GUIRun(() -> card.phase(message));
     }
 
-    /**
-     * This method is called from within the constructor to initialize the form.
-     * WARNING: Do NOT modify this code. The content of this method is always
-     * regenerated by the Form Editor.
-     */
-    @SuppressWarnings("unchecked")
-    // <editor-fold defaultstate="collapsed" desc="Generated Code">//GEN-BEGIN:initComponents
-    private void initComponents() {
-
-        logo = new javax.swing.JLabel();
-        logo_mod = new javax.swing.JLabel();
-        progress_bar = new javax.swing.JProgressBar();
-        status = new javax.swing.JLabel();
-
-        setDefaultCloseOperation(javax.swing.WindowConstants.DO_NOTHING_ON_CLOSE);
-        setTitle("CoronaUpdater");
-        setCursor(new java.awt.Cursor(java.awt.Cursor.DEFAULT_CURSOR));
-        setIconImage(new javax.swing.ImageIcon(getClass().getResource("/images/avatar_default.png")).getImage());
-        setUndecorated(true);
-        addWindowListener(new java.awt.event.WindowAdapter() {
-            public void windowClosing(java.awt.event.WindowEvent evt) {
-                formWindowClosing(evt);
-            }
-        });
-
-        logo.setBackground(new java.awt.Color(255, 255, 255));
-        logo.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
-        logo.setIcon(new javax.swing.ImageIcon(getClass().getResource("/images/corona_poker_splash.png"))); // NOI18N
-        logo.setDoubleBuffered(true);
-        logo.setOpaque(true);
-
-        logo_mod.setBackground(new java.awt.Color(255, 255, 255));
-        logo_mod.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
-        logo_mod.setDoubleBuffered(true);
-        logo_mod.setOpaque(true);
-
-        progress_bar.setFont(new java.awt.Font("Dialog", 1, 18)); // NOI18N
-        progress_bar.setDoubleBuffered(true);
-        progress_bar.setStringPainted(true);
-
-        status.setBackground(new java.awt.Color(255, 255, 255));
-        status.setFont(new java.awt.Font("Dialog", 1, 18)); // NOI18N
-        status.setHorizontalAlignment(javax.swing.SwingConstants.CENTER);
-        status.setText("Updating...");
-        status.setDoubleBuffered(true);
-        status.setOpaque(true);
-
-        javax.swing.GroupLayout layout = new javax.swing.GroupLayout(getContentPane());
-        getContentPane().setLayout(layout);
-        layout.setHorizontalGroup(
-            layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addComponent(logo, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-            .addComponent(logo_mod, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-            .addComponent(progress_bar, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-            .addComponent(status, javax.swing.GroupLayout.DEFAULT_SIZE, javax.swing.GroupLayout.DEFAULT_SIZE, Short.MAX_VALUE)
-        );
-        layout.setVerticalGroup(
-            layout.createParallelGroup(javax.swing.GroupLayout.Alignment.LEADING)
-            .addGroup(layout.createSequentialGroup()
-                .addComponent(logo)
-                .addGap(0, 0, 0)
-                .addComponent(logo_mod)
-                .addGap(0, 0, 0)
-                .addComponent(progress_bar, javax.swing.GroupLayout.PREFERRED_SIZE, 39, javax.swing.GroupLayout.PREFERRED_SIZE)
-                .addGap(0, 0, 0)
-                .addComponent(status)
-                .addGap(0, 0, 0))
-        );
-
-        pack();
-    }// </editor-fold>//GEN-END:initComponents
-
-    private void formWindowClosing(java.awt.event.WindowEvent evt) {//GEN-FIRST:event_formWindowClosing
-        if (!installing && Helpers.mostrarMensajeErrorSINO(this, SPANISH ? "¿SEGURO?" : "SURE?") == 0) {
-            synchronized (this) {
-                if (installing) return;
-                ABORT_UPDATE = true;
-            }
-
-            // Corta la descarga en curso para que el read() bloqueado salte ya
-            // (lanza una excepcion que el flujo trata como abort, no como RETRY).
-            HttpURLConnection con = DOWNLOAD_CONNECTION;
-
-            if (con != null) {
-                Helpers.threadRun(con::disconnect);
-            }
-        }
-    }//GEN-LAST:event_formWindowClosing
-
-    /*
-          CORONAPOKER UPDATE PARAMS:
-            
-            #0 -> new coronapoker version
-            #1 -> old coronapoker jar path 
-            #2 -> new coronapoker jar path
-            #3 -> (optional) spanish
-        
-          MOD UPDATE PARAMS:
-            
-            #0 -> old mod dir
-            #1 -> new mod version
-            #2 -> coronapoker jar path
-            #3 -> mod update url
-            #4 -> mod zip password (can be empty string)
-            #5 -> (optional) spanish
-     */
-    public static void main(String args[]) throws Exception {
-
+    public static void main(String[] args) throws Exception {
         System.setProperty("sun.java2d.uiScale", "1");
-
-        if (args.length < 1) {
-
-            System.exit(1);
-
-        } else if (args[0].replace('\\', '/').endsWith("/mod")) {
-
-            if (args.length < 5) {
+        if (args.length == 1 && "--apply".equals(args[0])) {
+            PreparedInstall ready = PreparedInstall.receive();
+            if (ready == null) return;
+            try {
+                run(ready.arguments(), new UpdateText(ready.language()), ready.file());
+            } finally {
+                GameUpdateInstaller.deleteIfPossible(ready.file());
+            }
+        } else {
+            if (args.length < 3 || isMod(args) && args.length < 5) {
                 System.exit(1);
+                return;
             }
-
-            MOD_UPDATE = true;
-
-            if (args.length >= 6) {
-                SPANISH = true;
-            }
-
-        } else if (args.length < 3) {
-
-            System.exit(1);
-
-        } else if (args.length >= 4) {
-            SPANISH = true;
+            boolean spanish = args.length >= (isMod(args) ? 6 : 4);
+            run(args, UpdateText.previousClient(spanish, Path.of(System.getProperty("user.home"),
+                    ".coronapoker", "coronapoker.properties")), null);
         }
+    }
 
-        /* Set the Nimbus look and feel */
-        //<editor-fold defaultstate="collapsed" desc=" Look and feel setting code (optional) ">
-        /* If Nimbus (introduced in Java SE 6) is not available, stay with the default look and feel.
-         * For details see http://download.oracle.com/javase/tutorial/uiswing/lookandfeel/plaf.html 
-         */
-        try {
-            for (javax.swing.UIManager.LookAndFeelInfo info : javax.swing.UIManager.getInstalledLookAndFeels()) {
-                if ("Nimbus".equals(info.getName())) {
-                    javax.swing.UIManager.setLookAndFeel(info.getClassName());
-                    break;
-                }
-            }
-        } catch (ClassNotFoundException ex) {
-            java.util.logging.Logger.getLogger(Init.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
-        } catch (InstantiationException ex) {
-            java.util.logging.Logger.getLogger(Init.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
-        } catch (IllegalAccessException ex) {
-            java.util.logging.Logger.getLogger(Init.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
-        } catch (javax.swing.UnsupportedLookAndFeelException ex) {
-            java.util.logging.Logger.getLogger(Init.class.getName()).log(java.util.logging.Level.SEVERE, null, ex);
-        }
-        //</editor-fold>
+    private static boolean isMod(String[] args) {
+        return args[0].replace('\\', '/').endsWith("/mod");
+    }
 
-        java.util.concurrent.FutureTask<Init> create = new java.util.concurrent.FutureTask<>(() -> {
-            Init window = new Init();
-            if (MOD_UPDATE && Files.isReadable(Paths.get(args[0], "mod.png"))) {
-                window.logo_mod.setIcon(new ImageIcon(Paths.get(args[0], "mod.png").toString()));
-                window.logo_mod.setVisible(true);
-            }
-            window.showPhase(updateMessage(args));
-            window.pack();
-            Helpers.centrarJFrame(window);
+    private static void run(String[] args, UpdateText text, Path staged) throws Exception {
+        boolean mod = isMod(args);
+        String updating = text.get(mod ? "updatingMod" : "updating") + " " + args[mod ? 1 : 0];
+        boolean prepared = staged != null;
+        FutureTask<Init> create = new FutureTask<>(() -> {
+            Path icon = mod ? Path.of(args[0], "mod.png") : null;
+            Init window = new Init(text, icon != null && Files.isReadable(icon) ? new ImageIcon(icon.toString()) : null);
+            window.installing = prepared;
+            window.showPhase(prepared ? text.get(mod ? "installMod" : "restarting") : updating);
             window.setVisible(true);
             return window;
         });
-        javax.swing.SwingUtilities.invokeLater(create);
+        SwingUtilities.invokeLater(create);
         Init window = create.get();
         boolean success = false;
         try {
             do {
                 try {
-                    window.showPhase(updateMessage(args));
-                    if (MOD_UPDATE) window.updateMod(args);
-                    else window.updateGame(args);
-                    success = !ABORT_UPDATE;
+                    window.phase = staged == null ? "downloadFailed" : "installFailed";
+                    if (staged == null) window.showPhase(updating);
+                    if (mod) window.updateMod(args, staged);
+                    else window.updateGame(args, staged);
+                    success = !window.cancelled;
                     break;
                 } catch (Exception failure) {
-                    if (ABORT_UPDATE) break;
+                    if (window.cancelled) break;
+                    LOG.log(Level.SEVERE, "Update failed", failure);
+                    Helpers.GUIRun(() -> window.card.progress(0));
+                    if (!window.choose(text.describe(failure, window.phase), "retry", "cancel")) break;
+                    if (staged != null) GameUpdateInstaller.deleteIfPossible(staged);
+                    staged = null;
                     window.installing = false;
-                    Logger.getLogger(Init.class.getName()).log(Level.SEVERE, "Update failed", failure);
-                    window.showProgress(0);
-                    String message = (SPANISH ? "ERROR AL ACTUALIZAR" : "UPDATE ERROR")
-                            + "\n" + failure.getMessage()
-                            + "\n\n" + (SPANISH ? "¿VOLVER A INTENTAR?" : "RETRY?");
-                    if (Helpers.mostrarMensajeErrorSINO(window, message) != 0) break;
                 }
-            } while (!ABORT_UPDATE);
+            } while (!window.cancelled);
         } finally {
             Helpers.GUIRunAndWait(window::dispose);
+            if (staged != null) GameUpdateInstaller.deleteIfPossible(staged);
         }
-        if (!success && !MOD_UPDATE && !ABORT_UPDATE) {
+        if (!success && !mod && !window.cancelled) {
             Helpers.openBrowserURLAndWait("https://github.com/tonikelope/coronapoker/releases/latest");
         }
         System.exit(success ? 0 : 1);
     }
 
-    private static String updateMessage(String[] args) {
-        return MOD_UPDATE ? (SPANISH ? "ACTUALIZANDO MOD A >>> " : "UPDATING MOD TO >>> ") + args[1]
-                : (SPANISH ? "ACTUALIZANDO A >>> " : "UPDATING TO >>> ") + args[0];
-    }
-
-    private void updateGame(String[] args) throws IOException {
-        String asset = ReleaseArtifact.jarName(args[0], System.getProperty("os.name", ""),
-                System.getProperty("os.arch", ""));
-        URL url = new URL("https://github.com/tonikelope/coronapoker/releases/download/v" + args[0] + "/" + asset);
+    private void updateGame(String[] args, Path prepared) throws IOException {
         GameUpdateInstaller.update(Path.of(args[1]), Path.of(args[2]), staged -> {
-            download(url, staged);
-            if (!ABORT_UPDATE) UpdateDownload.verifyGame(staged, args[0]);
+            if (prepared == null) download(UpdateDownload.release(args[0]), staged);
+            else Files.move(prepared, staged, StandardCopyOption.REPLACE_EXISTING);
+            if (!cancelled) UpdateDownload.verifyGame(staged, args[0]);
+            phase = "installFailed";
         }, () -> !beginInstall(), installed -> {
-            showPhase(SPANISH ? "COMPROBANDO EL ARRANQUE" : "CHECKING GAME STARTUP");
+            phase = "startupFailed";
+            showPhase(text.get("checking"));
             return GameStartup.check(installed);
         });
     }
 
-    private void updateMod(String[] args) throws IOException {
-        Path zip = Files.createTempFile("coronapoker-mod-", ".zip");
+    private void updateMod(String[] args, Path prepared) throws IOException {
+        Path zip = prepared != null ? prepared : Files.createTempFile("coronapoker-mod-", ".zip");
         try {
-            download(new URL(args[3]), zip);
+            if (prepared == null) download(URI.create(args[3]), zip);
             if (!beginInstall()) return;
-            showPhase(SPANISH ? "INSTALANDO MOD" : "INSTALLING MOD");
+            phase = "installFailed";
+            showPhase(text.get("installMod"));
             ModUpdateInstaller.install(Path.of(args[0]), zip, args[4]);
         } finally {
             GameUpdateInstaller.deleteIfPossible(zip);
         }
+        phase = "startupFailed";
         CoronaPokerRelauncher.relaunch(args[2]);
     }
 
-    private void download(URL url, Path output) throws IOException {
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-        DOWNLOAD_CONNECTION = connection;
-        try {
-            connection.addRequestProperty("User-Agent", USER_AGENT_WEB_BROWSER);
-            connection.setUseCaches(false);
-            connection.setConnectTimeout(CONNECT_TIMEOUT);
-            connection.setReadTimeout(READ_TIMEOUT);
-            if (ABORT_UPDATE) return;
-            int statusCode = connection.getResponseCode();
-            if (statusCode != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Unexpected HTTP status " + statusCode);
-            }
-            try (var input = connection.getInputStream();
-                    var file = new BufferedOutputStream(Files.newOutputStream(output))) {
-                UpdateDownload.copy(input, file, connection.getContentLengthLong(),
-                        () -> ABORT_UPDATE, this::showProgress);
-            }
-        } finally {
-            DOWNLOAD_CONNECTION = null;
-            connection.disconnect();
-        }
+    private void download(URI uri, Path output) throws IOException {
+        UpdateDownload.fetch(uri, output, () -> cancelled,
+                percent -> Helpers.GUIRun(() -> card.progress(percent)), active -> connection = active);
     }
-
-    // Variables declaration - do not modify//GEN-BEGIN:variables
-    private javax.swing.JLabel logo;
-    private javax.swing.JLabel logo_mod;
-    private javax.swing.JProgressBar progress_bar;
-    private javax.swing.JLabel status;
-    // End of variables declaration//GEN-END:variables
 }

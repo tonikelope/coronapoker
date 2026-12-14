@@ -68,7 +68,7 @@ final class GameStartup {
             }
             if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
             report(log, "Startup failed: " + failure);
-            throw new IOException(failure.getMessage() + "\nLog: " + log, failure);
+            throw new UpdateProblem("log", failure.getMessage() + "\nLog: " + log, log, failure);
         } finally {
             try {
                 if (marker != null) Files.deleteIfExists(marker);

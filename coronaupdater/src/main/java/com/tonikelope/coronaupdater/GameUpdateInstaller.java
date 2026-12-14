@@ -57,9 +57,9 @@ final class GameUpdateInstaller {
             FileLock lock = channel.tryLock();
             if (lock != null) return lock;
         } catch (OverlappingFileLockException alreadyUpdating) {
-            throw new IOException("Another CoronaPoker update is in progress", alreadyUpdating);
+            throw new UpdateProblem("busy", "Another CoronaPoker update is in progress", null, alreadyUpdating);
         }
-        throw new IOException("Another CoronaPoker update is in progress");
+        throw new UpdateProblem("busy", "Another CoronaPoker update is in progress");
     }
 
     private static void install(Path current, Path target, Path staged, Startup startup)
@@ -88,8 +88,8 @@ final class GameUpdateInstaller {
                 else replace(backup, target);
             } catch (IOException | RuntimeException recoveryFailure) {
                 Path previous = backup == null ? current : backup;
-                IOException error = new IOException(failure.getMessage()
-                        + "\nCould not restore automatically. Previous JAR: " + previous, failure);
+                IOException error = new UpdateProblem("backup", failure.getMessage()
+                        + "\nCould not restore automatically. Previous JAR: " + previous, previous, failure);
                 error.addSuppressed(recoveryFailure);
                 throw error;
             }

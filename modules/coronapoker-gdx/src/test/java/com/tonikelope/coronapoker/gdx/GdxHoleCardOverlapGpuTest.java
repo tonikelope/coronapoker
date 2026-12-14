@@ -145,6 +145,7 @@ final class GdxHoleCardOverlapGpuTest {
         assertArrayEquals(frames[0], frames[3], "Leaving the highlight restores the flames immediately");
         int split = frames[0].length / 2;
         long before = 0, after = 0;
+        int brightest = 0;
         for (int i = 0; i < frames[0].length; i += 4) {
             if (i < split) {
                 if (difference(frames[0], frames[2], i) != 0) {
@@ -153,8 +154,10 @@ final class GdxHoleCardOverlapGpuTest {
             } else {
                 before += Math.max(0, (frames[0][i] & 255) - 39);
                 after += Math.max(0, (frames[2][i] & 255) - 39);
+                brightest = Math.max(brightest, frames[2][i] & 255);
             }
         }
+        assertTrue(brightest < 150, "A full-strength ember crosses the highlighted fan: " + brightest);
         assertTrue(after > 0 && after < before / 4,
                 "Remote flames must remain faintly visible: " + before + " -> " + after);
     }

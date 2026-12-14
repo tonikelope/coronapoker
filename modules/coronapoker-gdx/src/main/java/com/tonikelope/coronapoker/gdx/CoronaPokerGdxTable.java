@@ -14914,15 +14914,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return;
         }
         allInFireSeats.clear();
+        Seat inspected = null;
         for (Seat seat : seats) {
             float presence = seatPresenceAlpha(seat.index);
             if (presence > 0f
                     && seatHasAllInFire(liveState, seat.name)) {
                 allInFireSeats.add(seat);
-                // The three flame layers, bloom and embers overlap the remote
-                // fan. Follow the yellow hand highlight for this frame only.
-                boolean inspect = seat.index != 0 && seat.name.equals(liveShowdownHoverNickname);
-                allInFirePresence[seat.index] = inspect ? presence * .08f : presence;
+                // Follow the yellow hand highlight for this frame only.
+                if (seat.index != 0 && seat.name.equals(liveShowdownHoverNickname)) inspected = seat;
+                allInFirePresence[seat.index] = seat == inspected ? presence * .08f : presence;
                 float avatarX = seatAvatarX(seat);
                 allInFireAvatarX[seat.index] = avatarX;
                 for (int layer = 0; layer < ALL_IN_FIRE_LAYER_COUNT;
@@ -14986,6 +14986,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         for (Seat seat : allInFireSeats) {
+            // These small hot points can obscure a suit even through faint flames.
+            if (seat == inspected) continue;
             float presence = allInFirePresence[seat.index];
             float avatarX = allInFireAvatarX[seat.index];
             for (int ember = 0; ember < ALL_IN_EMBER_COUNT; ember++) {

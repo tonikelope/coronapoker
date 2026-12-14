@@ -5,20 +5,17 @@
  */
 package com.tonikelope.coronaupdater;
 
-import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.net.HttpURLConnection;
-import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.ImageIcon;
 import javax.swing.JProgressBar;
-import net.lingala.zip4j.ZipFile;
 
 /**
  *
@@ -45,137 +42,68 @@ public class Init extends javax.swing.JFrame {
     // sin esperar al READ_TIMEOUT.
     public static volatile HttpURLConnection DOWNLOAD_CONNECTION = null;
 
-    // Radio de las esquinas redondeadas de la ventana (px).
-    private static final int CORNER_ARC = 30;
-    private volatile boolean checkingStartup;
+    private volatile boolean installing;
 
     /**
      * Creates new form Init
      */
     public Init() {
-
-        Helpers.GUIRunAndWait(new Runnable() {
-            @Override
-            public void run() {
-
-                // Esquinas redondeadas SUAVES: la ventana se hace translucida
-                // per-pixel y su contenido se recorta a un rectangulo redondeado con
-                // antialiasing (ver RoundedContentPane), de modo que el borde curvo
-                // tenga alpha degradado en vez del recorte de 1 bit de setShape (que
-                // se ve dentado de cerca). Debe intentarse ANTES de initComponents:
-                // setBackground translucido exige la ventana aun sin desplegar, e
-                // initComponents anade los componentes a este contentPane.
-                //
-                // setUndecorated se adelanta aqui (initComponents lo repite, y es
-                // idempotente mientras la ventana no este desplegada): setBackground con
-                // alpha exige la ventana ya SIN decorar; si aun estuviera decorada
-                // lanzaria y caeriamos al fallback con el borde dentado.
-                setUndecorated(true);
-                boolean soft_rounded = trySoftRoundedCorners();
-
-                initComponents();
-                logo_mod.setVisible(false);
-                Helpers.GUI_FONT = Helpers.createAndRegisterFont(Helpers.class.getResourceAsStream("/fonts/McLaren-Regular.ttf"));
-                Helpers.updateFonts(getContentPane(), Helpers.GUI_FONT, null);
-
-                if (!soft_rounded) {
-                    // Fallback si la plataforma no admite translucidez per-pixel:
-                    // recorte DURO de la forma (borde dentado), reaplicado en cada
-                    // resize porque el frame se empaqueta dos veces (aqui y tras fijar
-                    // el texto de estado). Puramente cosmetico: si tambien falla, se
-                    // queda con esquinas rectas, pero la actualizacion nunca se afecta.
-                    addComponentListener(new java.awt.event.ComponentAdapter() {
-                        @Override
-                        public void componentResized(java.awt.event.ComponentEvent e) {
-                            try {
-                                setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, getWidth(), getHeight(), CORNER_ARC, CORNER_ARC));
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    });
+        setUndecorated(true);
+        boolean softCorners = trySoftRoundedCorners();
+        initComponents();
+        logo_mod.setVisible(false);
+        Helpers.GUI_FONT = Helpers.createAndRegisterFont(Helpers.class.getResourceAsStream("/fonts/McLaren-Regular.ttf"));
+        Helpers.updateFonts(getContentPane(), Helpers.GUI_FONT, null);
+        if (!softCorners) {
+            applyWindowShape();
+            addComponentListener(new java.awt.event.ComponentAdapter() {
+                @Override public void componentResized(java.awt.event.ComponentEvent e) {
+                    applyWindowShape();
                 }
-            }
+            });
+        }
+    }
+
+    private boolean trySoftRoundedCorners() {
+        if (!getGraphicsConfiguration().getDevice().isWindowTranslucencySupported(
+                java.awt.GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)) return false;
+        try {
+            setBackground(new java.awt.Color(0, 0, 0, 0));
+        } catch (UnsupportedOperationException | java.awt.IllegalComponentStateException unavailable) {
+            return false;
+        }
+        setContentPane(new RoundedContentPane());
+        return true;
+    }
+
+    private void applyWindowShape() {
+        try {
+            setShape(new java.awt.geom.RoundRectangle2D.Double(0, 0, getWidth(), getHeight(),
+                    RoundedContentPane.ARC, RoundedContentPane.ARC));
+        } catch (UnsupportedOperationException | java.awt.IllegalComponentStateException unavailable) {
+            // The updater must also work on desktops without shaped windows.
+        }
+    }
+
+    private synchronized boolean beginInstall() {
+        if (ABORT_UPDATE) return false;
+        installing = true;
+        return true;
+    }
+
+    private void showProgress(int percent) {
+        Helpers.GUIRun(() -> {
+            progress_bar.setIndeterminate(percent < 0);
+            progress_bar.setStringPainted(percent >= 0);
+            progress_bar.setValue(Math.max(0, percent));
         });
     }
 
-    // Activa la ventana translucida per-pixel con el contentPane que enmascara el
-    // contenido a la forma redondeada antialiased. Devuelve false (sin tocar nada) si
-    // la plataforma no admite translucidez per-pixel, para caer al fallback de setShape.
-    private boolean trySoftRoundedCorners() {
-        try {
-            if (!java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment().getDefaultScreenDevice()
-                    .isWindowTranslucencySupported(java.awt.GraphicsDevice.WindowTranslucency.PERPIXEL_TRANSLUCENT)) {
-                return false;
-            }
-            // setBackground (lo que puede lanzar) va primero: si falla, NO dejamos
-            // instalado el contentPane que enmascara, para que el fallback de setShape
-            // opere sobre el contenido normal (opaco) y no sobre un buffer translucido
-            // pintado en una ventana sin translucidez (eso dejaba el borde negro).
-            setBackground(new java.awt.Color(0, 0, 0, 0));
-            setContentPane(new RoundedContentPane());
-            return true;
-        } catch (Throwable ex) {
-            return false;
-        }
-    }
-
-    // ContentPane que pinta su contenido recortado a un rectangulo redondeado con
-    // antialiasing. Se pinta el arbol normal a un buffer (respetando el doble buffer
-    // de los hijos) y luego se compone sobre la forma redondeada con SrcIn: el borde
-    // hereda el alpha suavizado de la forma. Sobre la ventana translucida ese borde
-    // se funde con el fondo = esquinas lisas, sin el dentado de 1 bit de setShape.
-    private static class RoundedContentPane extends javax.swing.JPanel {
-
-        RoundedContentPane() {
-            setOpaque(false);
-        }
-
-        @Override
-        public void paint(java.awt.Graphics g) {
-
-            int w = getWidth();
-            int h = getHeight();
-
-            if (w <= 0 || h <= 0) {
-                super.paint(g);
-                return;
-            }
-
-            // 1. El arbol de componentes sobre fondo BLANCO opaco (el updater es una
-            //    tarjeta blanca): asi el pintado antialiased de Nimbus alrededor del
-            //    progress bar se funde con blanco en vez de dejar un halo oscuro al
-            //    componerse sobre pixeles transparentes. Respeta el doble buffer de
-            //    los hijos.
-            java.awt.image.BufferedImage content = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-            java.awt.Graphics2D cg = content.createGraphics();
-            try {
-                cg.setColor(java.awt.Color.WHITE);
-                cg.fillRect(0, 0, w, h);
-                super.paint(cg);
-            } finally {
-                cg.dispose();
-            }
-
-            // 2. La forma redondeada (antialiased) y encima el contenido recortado a
-            //    ella con SrcIn: el borde queda con el alpha suave de la forma.
-            java.awt.image.BufferedImage rounded = new java.awt.image.BufferedImage(w, h, java.awt.image.BufferedImage.TYPE_INT_ARGB);
-            java.awt.Graphics2D rg = rounded.createGraphics();
-            try {
-                rg.setRenderingHint(java.awt.RenderingHints.KEY_ANTIALIASING, java.awt.RenderingHints.VALUE_ANTIALIAS_ON);
-                rg.setColor(java.awt.Color.WHITE);
-                rg.fill(new java.awt.geom.RoundRectangle2D.Float(0f, 0f, w, h, CORNER_ARC, CORNER_ARC));
-                rg.setComposite(java.awt.AlphaComposite.SrcIn);
-                rg.drawImage(content, 0, 0, null);
-            } finally {
-                rg.dispose();
-            }
-
-            g.drawImage(rounded, 0, 0, null);
-        }
-    }
-
-    public JProgressBar getProgress_bar() {
-        return progress_bar;
+    private void showPhase(String message) {
+        Helpers.GUIRun(() -> {
+            status.setText(message);
+            showProgress(-1);
+        });
     }
 
     /**
@@ -251,9 +179,9 @@ public class Init extends javax.swing.JFrame {
     }// </editor-fold>//GEN-END:initComponents
 
     private void formWindowClosing(java.awt.event.WindowEvent evt) {//GEN-FIRST:event_formWindowClosing
-        if (!checkingStartup && Helpers.mostrarMensajeErrorSINO(this, SPANISH ? "¿SEGURO?" : "SURE?") == 0) {
+        if (!installing && Helpers.mostrarMensajeErrorSINO(this, SPANISH ? "¿SEGURO?" : "SURE?") == 0) {
             synchronized (this) {
-                if (checkingStartup) return;
+                if (installing) return;
                 ABORT_UPDATE = true;
             }
 
@@ -262,7 +190,7 @@ public class Init extends javax.swing.JFrame {
             HttpURLConnection con = DOWNLOAD_CONNECTION;
 
             if (con != null) {
-                con.disconnect();
+                Helpers.threadRun(con::disconnect);
             }
         }
     }//GEN-LAST:event_formWindowClosing
@@ -284,7 +212,7 @@ public class Init extends javax.swing.JFrame {
             #4 -> mod zip password (can be empty string)
             #5 -> (optional) spanish
      */
-    public static void main(String args[]) {
+    public static void main(String args[]) throws Exception {
 
         System.setProperty("sun.java2d.uiScale", "1");
 
@@ -292,9 +220,9 @@ public class Init extends javax.swing.JFrame {
 
             System.exit(1);
 
-        } else if (args[0].endsWith("/mod")) {
+        } else if (args[0].replace('\\', '/').endsWith("/mod")) {
 
-            if (args.length < 3) {
+            if (args.length < 5) {
                 System.exit(1);
             }
 
@@ -335,345 +263,102 @@ public class Init extends javax.swing.JFrame {
         }
         //</editor-fold>
 
-        Init ventana = new Init();
-
-        /* Create and display the form */
-        Helpers.GUIRunAndWait(new Runnable() {
-            @Override
-            public void run() {
-
-                if (MOD_UPDATE) {
-                    if (Files.isReadable(Paths.get(args[0] + "/mod.png"))) {
-                        ventana.logo_mod.setIcon(new ImageIcon(args[0] + "/mod.png"));
-                        ventana.logo_mod.setVisible(true);
-                    }
-                    ventana.status.setText((SPANISH ? "ACTUALIZANDO MOD A >>> " : "UPDATING MOD TO >>> ") + args[1]);
-                } else {
-                    ventana.status.setText((SPANISH ? "ACTUALIZANDO A >>> " : "UPDATING TO >>> ") + args[0]);
-                }
-
-                ventana.pack();
-                Helpers.centrarJFrame(ventana);
-                ventana.setVisible(true);
+        java.util.concurrent.FutureTask<Init> create = new java.util.concurrent.FutureTask<>(() -> {
+            Init window = new Init();
+            if (MOD_UPDATE && Files.isReadable(Paths.get(args[0], "mod.png"))) {
+                window.logo_mod.setIcon(new ImageIcon(Paths.get(args[0], "mod.png").toString()));
+                window.logo_mod.setVisible(true);
             }
+            window.showPhase(updateMessage(args));
+            window.pack();
+            Helpers.centrarJFrame(window);
+            window.setVisible(true);
+            return window;
         });
-
-        if (MOD_UPDATE) {
-
-            boolean ok;
-
+        javax.swing.SwingUtilities.invokeLater(create);
+        Init window = create.get();
+        boolean success = false;
+        try {
             do {
-                ok = true;
-                String zip_temp_file = System.getProperty("java.io.tmpdir") + "/coronapoker_mod_" + args[1] + ".zip";
-
                 try {
-
-                    // Se descarga el zip SIN tocar el mod actual: si el proceso
-                    // muere durante la descarga, el mod sigue intacto.
-                    downloadMOD(ventana, args[3], zip_temp_file);
-
-                    if (ABORT_UPDATE) {
-                        Files.deleteIfExists(Paths.get(zip_temp_file));
-                        System.exit(1);
-                    }
-
-                    // Ya con el zip completo: se aparta el mod actual y se extrae
-                    // el nuevo. La ventana de "kill duro" que podia dejar el mod
-                    // roto queda reducida a la extraccion local (ya no abarca la
-                    // descarga).
-                    Files.move(Paths.get(args[0]), Paths.get(args[0] + "_bak"));
-
-                    ZipFile zipFile;
-
-                    if (!"".equals(args[4])) {
-                        zipFile = new ZipFile(zip_temp_file, args[4].toCharArray());
-                    } else {
-                        zipFile = new ZipFile(zip_temp_file);
-                    }
-
-                    zipFile.extractAll(args[0].replaceAll("/mod$", ""));
-
-                    Files.deleteIfExists(Paths.get(zip_temp_file));
-
-                    Helpers.deleteDirectory(args[0] + "_bak");
-
-                    // El juego solo se relanza cuando la instalacion y la
-                    // limpieza del MOD ya han terminado por completo.
-                    CoronaPokerRelauncher.relaunch(args[2]);
-
-                } catch (Exception ex) {
-
-                    // El abort solo puede dispararse durante la descarga (unica
-                    // fase larga / que mira el flag), ANTES de apartar el mod:
-                    // basta limpiar el zip y salir, sin RETRY.
-                    if (ABORT_UPDATE) {
-                        try {
-                            Files.deleteIfExists(Paths.get(zip_temp_file));
-                        } catch (Exception ex1) {
-                            Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex1);
-                        }
-                        System.exit(1);
-                    }
-
-                    ok = false;
-
-                    Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex);
-
-                    try {
-
-                        Files.deleteIfExists(Paths.get(zip_temp_file));
-
-                        // Si la extraccion fallo tras apartar el mod, se borra lo
-                        // extraido a medias y se restaura el mod original.
-                        if (Files.exists(Paths.get(args[0] + "_bak"))) {
-                            if (Files.exists(Paths.get(args[0]))) {
-                                Helpers.deleteDirectory(args[0]);
-                            }
-                            Files.move(Paths.get(args[0] + "_bak"), Paths.get(args[0]));
-                        }
-
-                    } catch (Exception ex1) {
-                        Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex1);
-                    }
+                    window.showPhase(updateMessage(args));
+                    if (MOD_UPDATE) window.updateMod(args);
+                    else window.updateGame(args);
+                    success = !ABORT_UPDATE;
+                    break;
+                } catch (Exception failure) {
+                    if (ABORT_UPDATE) break;
+                    window.installing = false;
+                    Logger.getLogger(Init.class.getName()).log(Level.SEVERE, "Update failed", failure);
+                    window.showProgress(0);
+                    String message = (SPANISH ? "ERROR AL ACTUALIZAR" : "UPDATE ERROR")
+                            + "\n" + failure.getMessage()
+                            + "\n\n" + (SPANISH ? "¿VOLVER A INTENTAR?" : "RETRY?");
+                    if (Helpers.mostrarMensajeErrorSINO(window, message) != 0) break;
                 }
-
-            } while (!ok && Helpers.mostrarMensajeErrorSINO(ventana, "UPDATE ERROR\n" + args[0] + "\n" + args[1] + "\n" + args[2] + "\n" + args[3] + "\n" + args[4] + "\n\n" + (SPANISH ? "¿VOLVER A INTENTAR?" : "RETRY?")) == 0);
-
-            ventana.dispose();
-
-        } else {
-            Exception failure;
-            do {
-                failure = null;
-                try {
-                    Helpers.GUIRun(() -> ventana.status.setText(
-                            (SPANISH ? "ACTUALIZANDO A >>> " : "UPDATING TO >>> ") + args[0]));
-                    GameUpdateInstaller.update(Paths.get(args[1]), Paths.get(args[2]), staged -> {
-                        downloadCoronaPoker(ventana, args[0], staged.toString());
-                        synchronized (ventana) {
-                            ventana.checkingStartup = true;
-                        }
-                        Helpers.GUIRun(() -> ventana.status.setText(
-                                SPANISH ? "COMPROBANDO EL ARRANQUE" : "CHECKING GAME STARTUP"));
-                    }, () -> ABORT_UPDATE, GameStartup::check);
-                } catch (Exception error) {
-                    failure = error;
-                    if (!ABORT_UPDATE) Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, error);
-                } finally {
-                    ventana.checkingStartup = false;
-                }
-                if (ABORT_UPDATE) System.exit(1);
-            } while (failure != null && Helpers.mostrarMensajeErrorSINO(ventana,
-                    (SPANISH ? "ERROR AL ACTUALIZAR" : "UPDATE ERROR") + "\n" + failure.getMessage()
-                    + "\n\n" + (SPANISH ? "¿VOLVER A INTENTAR?" : "RETRY?")) == 0);
-
-            ventana.dispose();
-            if (failure != null) {
-                Helpers.openBrowserURLAndWait("https://github.com/tonikelope/coronapoker/releases/latest");
-            }
+            } while (!ABORT_UPDATE);
+        } finally {
+            Helpers.GUIRunAndWait(window::dispose);
         }
-
-        // No se deja al AutoShutdown de AWT decidir cuando termina el updater.
-        // Tras entregar el control y completar la limpieza ya no queda trabajo
-        // pendiente, y salir explicitamente evita mantener esta JVM mas tiempo.
-        System.exit(0);
-
+        if (!success && !MOD_UPDATE && !ABORT_UPDATE) {
+            Helpers.openBrowserURLAndWait("https://github.com/tonikelope/coronapoker/releases/latest");
+        }
+        System.exit(success ? 0 : 1);
     }
 
-    public static void downloadCoronaPoker(Init ventana, String version, String output_filepath) throws MalformedURLException, IOException {
-
-        HttpURLConnection con = null;
-
-        try {
-
-            String asset;
-            try {
-                asset = ReleaseArtifact.jarName(version,
-                        System.getProperty("os.name", ""),
-                        System.getProperty("os.arch", ""));
-            } catch (IllegalArgumentException unsupported) {
-                throw new IOException(unsupported.getMessage(), unsupported);
-            }
-            URL url_api = new URL("https://github.com/tonikelope/coronapoker/releases/download/v" + version + "/" + asset);
-
-            con = (HttpURLConnection) url_api.openConnection();
-
-            DOWNLOAD_CONNECTION = con;
-
-            con.addRequestProperty("User-Agent", USER_AGENT_WEB_BROWSER);
-
-            con.setUseCaches(false);
-
-            con.setConnectTimeout(CONNECT_TIMEOUT);
-
-            con.setReadTimeout(READ_TIMEOUT);
-
-            // Rechaza cualquier respuesta que NO sea el fichero esperado (404 si la
-            // release/asset no existe, 5xx, o un portal cautivo / pagina de error
-            // servida con 200): sin esto, un cuerpo "completo pero erroneo" se
-            // guardaba como .jar/.zip y acababa reemplazando a la instalacion buena.
-            // getResponseCode sigue las redirecciones normales (releases -> CDN),
-            // asi que para una descarga sana devuelve 200.
-            if (con.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Unexpected HTTP status " + con.getResponseCode() + " downloading " + output_filepath);
-            }
-
-            final int length = con.getContentLength();
-
-            int tot = 0;
-
-            try (BufferedInputStream bis = new BufferedInputStream(con.getInputStream()); BufferedOutputStream bfos = new BufferedOutputStream(new FileOutputStream(output_filepath))) {
-
-                Helpers.GUIRun(new Runnable() {
-
-                    public void run() {
-                        ventana.getProgress_bar().setMaximum(length);
-                        ventana.getProgress_bar().setValue(0);
-                    }
-                });
-
-                byte[] buffer = new byte[1024];
-
-                int reads;
-
-                while (!ABORT_UPDATE && (reads = bis.read(buffer)) != -1) {
-
-                    if (!ABORT_UPDATE) {
-                        bfos.write(buffer, 0, reads);
-
-                        tot += reads;
-
-                        int t = tot;
-
-                        Helpers.GUIRun(new Runnable() {
-
-                            public void run() {
-                                ventana.getProgress_bar().setValue(t);
-                            }
-                        });
-                    }
-                }
-            }
-
-            // Verificacion de integridad ANTES de que el caller coloque el fichero
-            // en su sitio y borre el viejo (si el usuario aborto no se valida: el
-            // caller limpia el .part y sale). Una descarga truncada (tot != el
-            // Content-Length anunciado) o un fichero que no sea un zip/jar valido
-            // (HTML de error, basura de un proxy...) NUNCA debe llegar a sustituir
-            // la instalacion buena -> se lanza y el flujo lo trata como error
-            // reintentable, dejando intacto el jar/mod anterior.
-            if (!ABORT_UPDATE) {
-                if (length >= 0 && tot != length) {
-                    throw new IOException("Incomplete download: got " + tot + " of " + length + " bytes -> " + output_filepath);
-                }
-                if (!new ZipFile(output_filepath).isValidZipFile()) {
-                    throw new IOException("Downloaded file is not a valid jar/zip archive: " + output_filepath);
-                }
-            }
-
-        } finally {
-
-            DOWNLOAD_CONNECTION = null;
-
-            if (con != null) {
-                con.disconnect();
-            }
-        }
-
+    private static String updateMessage(String[] args) {
+        return MOD_UPDATE ? (SPANISH ? "ACTUALIZANDO MOD A >>> " : "UPDATING MOD TO >>> ") + args[1]
+                : (SPANISH ? "ACTUALIZANDO A >>> " : "UPDATING TO >>> ") + args[0];
     }
 
-    public static void downloadMOD(Init ventana, String url, String output_filepath) throws MalformedURLException, IOException {
+    private void updateGame(String[] args) throws IOException {
+        String asset = ReleaseArtifact.jarName(args[0], System.getProperty("os.name", ""),
+                System.getProperty("os.arch", ""));
+        URL url = new URL("https://github.com/tonikelope/coronapoker/releases/download/v" + args[0] + "/" + asset);
+        GameUpdateInstaller.update(Path.of(args[1]), Path.of(args[2]), staged -> {
+            download(url, staged);
+            if (!ABORT_UPDATE) UpdateDownload.verifyGame(staged, args[0]);
+        }, () -> !beginInstall(), installed -> {
+            showPhase(SPANISH ? "COMPROBANDO EL ARRANQUE" : "CHECKING GAME STARTUP");
+            return GameStartup.check(installed);
+        });
+    }
 
-        HttpURLConnection con = null;
-
+    private void updateMod(String[] args) throws IOException {
+        Path zip = Files.createTempFile("coronapoker-mod-", ".zip");
         try {
-
-            URL url_api = new URL(url);
-
-            con = (HttpURLConnection) url_api.openConnection();
-
-            DOWNLOAD_CONNECTION = con;
-
-            con.addRequestProperty("User-Agent", USER_AGENT_WEB_BROWSER);
-
-            con.setUseCaches(false);
-
-            con.setConnectTimeout(CONNECT_TIMEOUT);
-
-            con.setReadTimeout(READ_TIMEOUT);
-
-            // Rechaza cualquier respuesta que NO sea el fichero esperado (404 si la
-            // release/asset no existe, 5xx, o un portal cautivo / pagina de error
-            // servida con 200): sin esto, un cuerpo "completo pero erroneo" se
-            // guardaba como .jar/.zip y acababa reemplazando a la instalacion buena.
-            // getResponseCode sigue las redirecciones normales (releases -> CDN),
-            // asi que para una descarga sana devuelve 200.
-            if (con.getResponseCode() != HttpURLConnection.HTTP_OK) {
-                throw new IOException("Unexpected HTTP status " + con.getResponseCode() + " downloading " + output_filepath);
-            }
-
-            final int length = con.getContentLength();
-
-            int tot = 0;
-
-            try (BufferedInputStream bis = new BufferedInputStream(con.getInputStream()); BufferedOutputStream bfos = new BufferedOutputStream(new FileOutputStream(output_filepath))) {
-
-                Helpers.GUIRun(new Runnable() {
-
-                    public void run() {
-                        ventana.getProgress_bar().setMaximum(length);
-                        ventana.getProgress_bar().setValue(0);
-                    }
-                });
-
-                byte[] buffer = new byte[1024];
-
-                int reads;
-
-                while (!ABORT_UPDATE && (reads = bis.read(buffer)) != -1) {
-
-                    if (!ABORT_UPDATE) {
-                        bfos.write(buffer, 0, reads);
-
-                        tot += reads;
-
-                        int t = tot;
-
-                        Helpers.GUIRun(new Runnable() {
-
-                            public void run() {
-                                ventana.getProgress_bar().setValue(t);
-                            }
-                        });
-                    }
-                }
-            }
-
-            // Verificacion de integridad ANTES de que el caller coloque el fichero
-            // en su sitio y borre el viejo (si el usuario aborto no se valida: el
-            // caller limpia el .part y sale). Una descarga truncada (tot != el
-            // Content-Length anunciado) o un fichero que no sea un zip/jar valido
-            // (HTML de error, basura de un proxy...) NUNCA debe llegar a sustituir
-            // la instalacion buena -> se lanza y el flujo lo trata como error
-            // reintentable, dejando intacto el jar/mod anterior.
-            if (!ABORT_UPDATE) {
-                if (length >= 0 && tot != length) {
-                    throw new IOException("Incomplete download: got " + tot + " of " + length + " bytes -> " + output_filepath);
-                }
-                if (!new ZipFile(output_filepath).isValidZipFile()) {
-                    throw new IOException("Downloaded file is not a valid jar/zip archive: " + output_filepath);
-                }
-            }
-
+            download(new URL(args[3]), zip);
+            if (!beginInstall()) return;
+            showPhase(SPANISH ? "INSTALANDO MOD" : "INSTALLING MOD");
+            ModUpdateInstaller.install(Path.of(args[0]), zip, args[4]);
         } finally {
-
-            DOWNLOAD_CONNECTION = null;
-
-            if (con != null) {
-                con.disconnect();
-            }
+            GameUpdateInstaller.deleteIfPossible(zip);
         }
+        CoronaPokerRelauncher.relaunch(args[2]);
+    }
 
+    private void download(URL url, Path output) throws IOException {
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        DOWNLOAD_CONNECTION = connection;
+        try {
+            connection.addRequestProperty("User-Agent", USER_AGENT_WEB_BROWSER);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(CONNECT_TIMEOUT);
+            connection.setReadTimeout(READ_TIMEOUT);
+            if (ABORT_UPDATE) return;
+            int statusCode = connection.getResponseCode();
+            if (statusCode != HttpURLConnection.HTTP_OK) {
+                throw new IOException("Unexpected HTTP status " + statusCode);
+            }
+            try (var input = connection.getInputStream();
+                    var file = new BufferedOutputStream(Files.newOutputStream(output))) {
+                UpdateDownload.copy(input, file, connection.getContentLengthLong(),
+                        () -> ABORT_UPDATE, this::showProgress);
+            }
+        } finally {
+            DOWNLOAD_CONNECTION = null;
+            connection.disconnect();
+        }
     }
 
     // Variables declaration - do not modify//GEN-BEGIN:variables

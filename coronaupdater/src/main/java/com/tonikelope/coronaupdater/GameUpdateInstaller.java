@@ -52,7 +52,7 @@ final class GameUpdateInstaller {
         }
     }
 
-    private static FileLock acquireLock(FileChannel channel) throws IOException {
+    static FileLock acquireLock(FileChannel channel) throws IOException {
         try {
             FileLock lock = channel.tryLock();
             if (lock != null) return lock;
@@ -106,7 +106,7 @@ final class GameUpdateInstaller {
         }
     }
 
-    private static void deleteIfPossible(Path path) {
+    static void deleteIfPossible(Path path) {
         if (path == null) return;
         try {
             Files.deleteIfExists(path);

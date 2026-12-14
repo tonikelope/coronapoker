@@ -26,7 +26,8 @@ final class CoronaPokerRelauncher {
                 Path.of(System.getProperty("java.home")));
         List<String> command = new ArrayList<>(plan.command());
         // Observe the actual GDX process instead of its first-thread bootstrap JVM.
-        if (gdx && operatingSystem.toLowerCase(Locale.ROOT).startsWith("mac")) {
+        String os = operatingSystem.toLowerCase(Locale.ROOT);
+        if (gdx && (os.startsWith("mac") || os.equals("darwin"))) {
             command.add(1, "-XstartOnFirstThread");
         }
         ProcessBuilder builder = new ProcessBuilder(command);
@@ -40,9 +41,9 @@ final class CoronaPokerRelauncher {
             Path javaHome) {
         Path normalizedJar = jar.toAbsolutePath().normalize();
         boolean windows = operatingSystem.toLowerCase(Locale.ROOT)
-                .contains("win");
+                .startsWith("win");
 
-        if (windows) {
+        if (windows && "CoronaPoker.jar".equalsIgnoreCase(normalizedJar.getFileName().toString())) {
             Path appDirectory = normalizedJar.getParent();
             if (appDirectory != null && appDirectory.getFileName() != null
                     && "app".equalsIgnoreCase(

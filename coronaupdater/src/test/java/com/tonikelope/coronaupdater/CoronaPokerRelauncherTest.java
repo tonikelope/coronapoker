@@ -72,4 +72,14 @@ public class CoronaPokerRelauncherTest {
                 plan.command());
         assertNull(plan.workingDirectory());
     }
+
+    @Test public void portableGameInAnAppFolderCannotConfirmAnotherJarByMistake() throws Exception {
+        Path home = temporary.newFolder().toPath();
+        Path jar = Files.createFile(Files.createDirectory(home.resolve("app")).resolve("CoronaPoker_28.29.jar"));
+        Files.createFile(home.resolve("CoronaPoker.exe"));
+        var portable = CoronaPokerRelauncher.launchPlan("Windows 11", jar, home);
+        assertEquals(List.of(home.resolve("bin/java.exe").toString(), "-jar", jar.toString()), portable.command());
+        var mac = CoronaPokerRelauncher.launchPlan("Darwin", jar, home);
+        assertEquals(List.of(home.resolve("bin/java").toString(), "-jar", jar.toString()), mac.command());
+    }
 }

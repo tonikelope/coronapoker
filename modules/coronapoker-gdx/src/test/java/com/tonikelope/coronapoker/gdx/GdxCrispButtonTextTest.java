@@ -175,24 +175,61 @@ final class GdxCrispButtonTextTest {
         one.xadvance = 6;
         one.xoffset = 1;
         GlyphLayout layout = new GlyphLayout();
+        var counter = new GdxCrispButtonText.RollingAmount("143.58", true);
+        float finalUnits = unitsCenter(new GlyphLayout(font, "143.58"), "143.58");
         for (String amount : List.of("9.99", "120.41", "121.8", "130", "143.58")) {
             layout.setText(font, amount);
-            GdxCrispButtonText.alignRollingAmount(font, layout, amount, 143.58, 100f, 1f);
-            var run = layout.runs.first();
-            float pen = -layout.width / 2f;
-            int units = (amount.contains(".") ? amount.indexOf('.') : amount.length()) - 1;
-            for (int i = 0; i <= units; i++) pen += run.xAdvances.get(i);
-            var glyph = run.glyphs.get(units);
-            assertEquals(-5f, pen + glyph.xoffset + glyph.width / 2f, .001f);
-            assertEquals(amount.length(), run.glyphs.size);
+            counter.align(font, layout, amount, 100f);
+            assertEquals(finalUnits, unitsCenter(layout, amount), .001f);
+            assertEquals(amount.length(), layout.runs.first().glyphs.size);
         }
         assertEquals(6, one.xadvance);
         layout.setText(font, "1.25");
         float original = layout.width;
-        GdxCrispButtonText.alignRollingAmount(font, layout, "1.25", 10d, 100f, 0f);
+        counter.align(font, layout, "1.25", 42f);
         assertEquals(original, layout.width);
-        GdxCrispButtonText.alignRollingAmount(font, layout, "1.25", 10d, 42f, 1f);
-        assertEquals(original, layout.width);
+    }
+
+    private static float unitsCenter(GlyphLayout layout, String amount) {
+        var run = layout.runs.first();
+        float pen = -layout.width / 2f;
+        int units = (amount.contains(".") ? amount.indexOf('.') : amount.length()) - 1;
+        for (int i = 0; i <= units; i++) pen += run.xAdvances.get(i);
+        var glyph = run.glyphs.get(units);
+        return pen + glyph.xoffset + glyph.width / 2f;
+    }
+
+    @Test
+    void disappearingCentsLeaveTheWholeAmountExactlyWhereItWas() {
+        var font = amountFont(10);
+        var one = font.getData().getGlyph('1');
+        one.width = 4;
+        one.xadvance = 6;
+        one.xoffset = 1;
+        for (String result : List.of("1", "50", "111", "11.1", "11.10")) {
+            var counter = new GdxCrispButtonText.RollingAmount(result, false);
+            var expected = new GlyphLayout(font, result);
+            String prior = result.contains(".") ? "11.11" : result + ".01";
+            var rolling = new GlyphLayout(font, prior);
+            counter.align(font, rolling, prior, 200f);
+            assertEquals(unitsCenter(expected, result), unitsCenter(rolling, prior), .001f, result);
+            rolling.setText(font, result);
+            counter.align(font, rolling, result, 200f);
+            assertEquals(expected.width, rolling.width);
+            assertEquals(expected.runs.first().xAdvances, rolling.runs.first().xAdvances);
+        }
+    }
+
+    @Test
+    void fullCarryCentersThePreviousValueAndTheResultIndependently() {
+        var font = amountFont(10);
+        var counter = new GdxCrispButtonText.RollingAmount("100", true);
+        for (String text : List.of("99.99", "100")) {
+            var layout = new GlyphLayout(font, text);
+            float original = layout.width;
+            counter.align(font, layout, text, 200f);
+            assertEquals(original, layout.width);
+        }
     }
 
     @Test

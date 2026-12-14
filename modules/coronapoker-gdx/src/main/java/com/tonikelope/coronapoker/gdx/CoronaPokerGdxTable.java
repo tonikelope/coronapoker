@@ -33021,6 +33021,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final TableSessionSummary.PlayerBalance local;
         final double net;
         final double[] range;
+        final GdxCrispButtonText.RollingAmount counter;
         final String title, hero, details;
         final String[] nav = new String[4];
         final FinalCardText[] cards;
@@ -33031,6 +33032,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             local = summary.localBalance();
             net = local == null ? 0d : local.netResult();
             range = local == null ? null : finalAmountAnimationRange(local.totalBuyin(), local.finalStack());
+            // Compact K/M/B amounts have variable precision and keep their own fitted layout.
+            counter = range != null && Math.max(range[0], range[1]) < 1000d
+                    ? new GdxCrispButtonText.RollingAmount(mode.display(formatAmount(range[1])),
+                            range[0] < range[1]) : null;
             title = finalSummaryTitle(summary.reason(), gameText);
             hero = finalSummaryHero(summary.reason(), net, gameText);
             details = finalSummaryDate(summary.endedAtMillis())
@@ -33233,12 +33238,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 String amount = crispButtonText.text();
                 font.setColor(resultColor.r, resultColor.g, resultColor.b, reveal);
                 glyph.setText(font, amount);
-                if (animated && elapsed < FINAL_AMOUNT_ROLL_SECONDS + FINAL_AMOUNT_BLINK_STEP_SECONDS) {
-                    float settle = Math.max(0f, elapsed - FINAL_AMOUNT_ROLL_SECONDS)
-                            / FINAL_AMOUNT_BLINK_STEP_SECONDS;
-                    GdxCrispButtonText.alignRollingAmount(font, glyph, amount,
-                            Math.max(labels.range[0], labels.range[1]), width - 130f,
-                            1f - Interpolation.smoother.apply(Math.min(1f, settle)));
+                if (animated && labels.counter != null) {
+                    labels.counter.align(font, glyph, amount, width - 130f);
                 }
                 GdxPixelText.draw(font, batch, glyph, centerX - glyph.width / 2f,
                         height - 475f + FINAL_SUMMARY_TEXT_SHIFT_Y, viewport);

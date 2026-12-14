@@ -237,44 +237,90 @@ final class GdxCrispButtonText {
         resolveFormattedAmountWithinBox(glyph, text, contentWidth, contentHeight, tiers, result, mode);
     }
 
-    /**
-     * Give the rolling balance stable columns without mutating the shared BitmapFont.
-     * Reserve missing cents as whitespace. The caller eases back to the original
-     * proportional advances once counting stops. Compact K/M/B labels may carry
-     * more than two decimals and keep their own fitted layout.
-     */
-    static void alignRollingAmount(BitmapFont font, GlyphLayout layout, String text,
-            double largest, float availableWidth, float weight) {
-        if (weight <= 0f || largest >= 1000d || layout.runs.size != 1) return;
-        var run = layout.runs.first();
-        if (run.glyphs.size != text.length() || text.isEmpty()) return;
-        var data = font.getData();
-        float digit = 0f;
-        for (char c = '0'; c <= '9'; c++) {
-            var g = data.getGlyph(c);
-            if (g == null) return;
-            digit = Math.max(digit, Math.max(g.width, g.xadvance) * data.scaleX);
+    /** Measure the result once in its native spacing. The roll shares those
+     * anchors, so reaching the result never triggers a second centering pass. */
+    static final class RollingAmount {
+        private static final int UNITS = 2; // hundreds, tens, units, point, tenths, hundredths
+        private final float[] centers = new float[6];
+        private final String result;
+        private final String template;
+        private BitmapFont measured;
+        private float width, digit;
+
+        RollingAmount(String result, boolean increasing) {
+            this.result = result;
+            // A final carry replaces every digit. Center 99.99 before 100
+            // instead of parking the whole counter to the right of the title.
+            template = increasing ? switch (result) {
+                case "1" -> "0.99";
+                case "10" -> "9.99";
+                case "100" -> "99.99";
+                default -> result;
+            } : result;
         }
-        var point = data.getGlyph('.');
-        if (point == null) return;
-        float separator = Math.max(point.width, point.xadvance) * data.scaleX;
-        int places = largest >= 100d ? 3 : largest >= 10d ? 2 : 1;
-        float width = (places + 2) * digit + separator;
-        if (width > availableWidth) return;
-        int dot = text.indexOf('.');
-        int whole = dot < 0 ? text.length() : dot;
-        float left = (places - whole) * digit;
-        float previous = 0f;
-        for (int i = 0; i < text.length(); i++) {
-            var g = run.glyphs.get(i);
-            float slot = i == dot ? separator : digit;
-            float pen = left + slot * .5f - (g.xoffset + g.width * .5f) * data.scaleX;
-            float advance = run.xAdvances.get(i);
-            run.xAdvances.set(i, advance + weight * (pen - previous - advance));
-            previous = pen;
-            left += slot;
+
+        private static int firstColumn(String text) {
+            int dot = text.indexOf('.');
+            return UNITS + 1 - (dot < 0 ? text.length() : dot);
         }
-        layout.width += weight * (width - layout.width);
+
+        private boolean measure(BitmapFont font) {
+            var data = font.getData();
+            var settled = new GlyphLayout(font, template);
+            if (settled.runs.size != 1 || settled.runs.first().glyphs.size != template.length()) return false;
+            var target = settled.runs.first();
+            width = settled.width;
+            digit = 0f;
+            for (char c = '0'; c <= '9'; c++) {
+                var g = data.getGlyph(c);
+                if (g == null) return false;
+                digit = Math.max(digit, Math.max(g.width, g.xadvance) * data.scaleX);
+            }
+            var point = data.getGlyph('.');
+            if (point == null) return false;
+            int first = firstColumn(template);
+            for (int i = 0; i < first; i++) centers[i] = (i - first + .5f) * digit;
+            float pen = 0f;
+            for (int i = 0; i < template.length(); i++) {
+                var g = target.glyphs.get(i);
+                pen += target.xAdvances.get(i);
+                centers[first + i] = pen + (g.xoffset + g.width * .5f) * data.scaleX;
+            }
+            float left = width;
+            for (int i = first + template.length(); i < centers.length; i++) {
+                float slot = i == UNITS + 1 ? point.xadvance * data.scaleX : digit;
+                centers[i] = left + slot * .5f;
+                left += slot;
+            }
+            measured = font;
+            return true;
+        }
+
+        void align(BitmapFont font, GlyphLayout layout, String text, float availableWidth) {
+            if (text.equals(result) || layout.runs.size != 1 || text.isEmpty()) return;
+            if (font != measured && !measure(font)) return;
+            var run = layout.runs.first();
+            int first = firstColumn(text);
+            int last = first + text.length() - 1;
+            if (run.glyphs.size != text.length() || first < 0 || last >= centers.length) return;
+            float extent = Math.max(width * .5f - centers[first], centers[last] - width * .5f);
+            if (2f * extent + digit > availableWidth) return;
+
+            float pen = 0f;
+            float edge = Float.NEGATIVE_INFINITY;
+            float scale = font.getData().scaleX;
+            for (int i = 0; i < text.length(); i++) {
+                var g = run.glyphs.get(i);
+                // A changing 0 may be wider than the final 1. Give it room
+                // without displacing any earlier, already settled figures.
+                float x = Math.max(centers[first + i] - g.width * .5f * scale, edge);
+                float origin = x - g.xoffset * scale;
+                run.xAdvances.set(i, origin - pen);
+                pen = origin;
+                edge = x + g.width * scale;
+            }
+            layout.width = width;
+        }
     }
 
     static void resolveFormattedAmountWithinBox(GlyphLayout glyph, String text,

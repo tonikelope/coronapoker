@@ -196,7 +196,8 @@ final class GdxFinalSummaryNoticeGpuTest {
                 lobby.publish(snapshot(List.of(local, customBot, unknownHuman, standardBot)));
                 Files.delete(remoteImage);
                 var balances = List.of("local", "departed", "custom$", "no-picture", "CoronaBot$1").stream()
-                        .map(nick -> new TableSessionSummary.PlayerBalance(nick, 20d, 20d, 0))
+                        .map(nick -> new TableSessionSummary.PlayerBalance(nick,
+                                "local".equals(nick) ? 70d : 20d, 20d, 0))
                         .toList();
                 var barrier = new CompletableFuture<Void>();
                 var summary = new TableSessionSummary("local", 1, 15L, 1_000L,
@@ -205,8 +206,18 @@ final class GdxFinalSummaryNoticeGpuTest {
                         TableSnapshot.Street.FINISHED), barrier);
                 var elapsed = CoronaPokerGdxTable.class.getDeclaredField("finalSummaryElapsed");
                 elapsed.setAccessible(true);
+                elapsed.setFloat(table, 1.499f);
+                table.render();
+                byte[] reached = counterPixels();
+                int green = 0;
+                for (int i = 0; i < reached.length; i += 4) {
+                    if ((reached[i + 1] & 255) > 170 && (reached[i] & 255) < 80) green++;
+                }
+                assertTrue(green > 200, "The winning amount is visible just before the blink");
                 elapsed.setFloat(table, 10f);
                 table.render();
+                assertTrue(Arrays.equals(reached, counterPixels()),
+                        "The final amount must not recenter when the count and blinks end");
                 byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0,
                         Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight(), false);
                 assertPortraitVisible(pixels, localColor, "local player's portrait");
@@ -227,6 +238,11 @@ final class GdxFinalSummaryNoticeGpuTest {
     private static LobbyParticipant participant(String name, Path avatar, boolean local, boolean bot) {
         return new LobbyParticipant(name, avatar, local, local, bot, true,
                 false, true, 0, 0);
+    }
+
+    private static byte[] counterPixels() {
+        int w = Gdx.graphics.getBackBufferWidth(), h = Gdx.graphics.getBackBufferHeight();
+        return ScreenUtils.getFrameBufferPixels(w / 4, h * 390 / 1080, w / 2, h * 145 / 1080, false);
     }
 
     private static Path portrait(Path directory, String name, int rgba) {

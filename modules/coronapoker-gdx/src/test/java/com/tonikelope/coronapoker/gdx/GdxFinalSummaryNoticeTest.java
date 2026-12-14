@@ -3,6 +3,8 @@ package com.tonikelope.coronapoker.gdx;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -13,13 +15,58 @@ import com.tonikelope.coronapoker.core.game.GameDialogSink;
 import com.tonikelope.coronapoker.table.TableSessionSummary;
 import com.tonikelope.coronapoker.table.TableSnapshot;
 import com.tonikelope.coronapoker.table.TableVisualEvent;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 
 final class GdxFinalSummaryNoticeTest {
+
+    @Test
+    void normalCloseKeepsTheOnlyGifConsumerAliveAndServerExitCancelsIt() throws Exception {
+        var gif = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(1, 1, BufferedImage.TYPE_BYTE_INDEXED),
+                "gif", gif));
+        Field summary = CoronaPokerGdxTable.class.getDeclaredField("finalSummary");
+        summary.setAccessible(true);
+        for (var type : List.of(TableVisualEvent.Cinematic.Type.IWTSTH_REQUEST,
+                TableVisualEvent.Cinematic.Type.IWTSTH_DENIED)) {
+            for (boolean serverEnded : new boolean[]{true, false}) {
+                var table = table();
+                var playback = new CompletableFuture<Void>();
+                var animation = StreamingGifTextureAnimation.load(gif.toByteArray(), "test.gif", 1);
+                long start = 1_000_000_000L;
+                try {
+                    table.startLiveCinematic(new TableVisualEvent.Cinematic(1L, type,
+                            TableVisualEvent.Cinematic.Phase.START, "local", "test.gif", 0L),
+                            animation, start, playback);
+                    close(table, TableSessionSummary.CloseReason.COMPLETED, serverEnded);
+                    if (serverEnded) {
+                        assertTrue(playback.isCancelled());
+                    } else {
+                        assertNull(summary.get(table), "Summary would hide the GIF consumer");
+                        assertFalse(playback.isDone());
+                        long deadline = System.nanoTime() + 5_000_000_000L;
+                        while (!animation.playbackComplete(10f) && System.nanoTime() < deadline) {
+                            animation.decodedFrameAt(10f);
+                            Thread.sleep(2L);
+                        }
+                        table.updateLiveCinematic(start + 10_000_000_000L);
+                        table.drainDeferredVisualEvents();
+                        assertTrue(playback.isDone());
+                        assertFalse(playback.isCompletedExceptionally());
+                    }
+                    assertNotNull(summary.get(table));
+                } finally {
+                    animation.dispose();
+                }
+            }
+        }
+    }
 
     @Test
     void serverExitOpensTheLocalizedNoticeAndBlocksEverySummaryAction()

@@ -5863,6 +5863,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (event instanceof TableVisualEvent.Cinematic) {
             return liveCinematic != null;
         }
+        // The summary stops drawing the table, the only consumer of the
+        // decoder queue. Let auxiliary clips finish too. Forced exits cancel
+        // playback in acceptEvent before reaching this gate.
+        if (event instanceof TableVisualEvent.CloseTable && liveCinematic != null) {
+            return true;
+        }
         if (event instanceof TableVisualEvent.RevealHoleCards) {
             return liveAllInCinematicVisible() || liveHoleReveal != null;
         }

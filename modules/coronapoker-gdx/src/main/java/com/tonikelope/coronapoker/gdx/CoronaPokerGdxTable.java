@@ -1619,6 +1619,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private float gameOverOpeningTimelineStartedAt = Float.NaN;
     private float gameOverOpeningTimelineSeconds;
     private StreamingGifTextureAnimation remoteRebuyAnimation;
+    private Texture remoteRebuyFrame;
     private boolean remoteRebuyAnimationZero;
     private boolean remoteRebuyAnimationFailed;
     private float remoteRebuyAnimationStartedAt;
@@ -8712,7 +8713,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     && sidePotWinnerOverlayBounds(seat).contains(x, y)) {
                 return true;
             }
-            if (seat.index > 0 && remoteRebuyCinematicActive()
+            if (seat.index > 0 && remoteRebuyFrame != null
                     && remoteRebuyStartedAt.containsKey(seat.name)
                     && remoteRebuyOverlayBounds(seat).contains(x, y)) {
                 return true;
@@ -12837,6 +12838,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             drawPerspectiveChipRack(true, 1f);
             drawPerspectiveChipRack(false, seatPresenceAlpha(0));
         }
+        // Decide once per frame whether to show the numeric countdown or
+        // the GIF. Starting an asynchronous decoder does not make it visible.
+        remoteRebuyFrame = currentRemoteRebuyFrame();
         // The screen-space player pods own their labels even when a tall
         // physical pile projects into the same space as a remote seat.
         drawSeats();
@@ -20876,7 +20880,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     GameTiming.REBUY_DIALOG_COUNTDOWN_SECONDS
                             - Math.max(0f, totalTime - started)));
             return remoteRebuyLabel(rebuy, remaining,
-                    remoteRebuyCinematicActive(), gameText);
+                    remoteRebuyFrame != null && remoteRebuyStartedAt.containsKey(player.nickname()), gameText);
         }
         if (isLiveReconnectingPlayer(player.nickname())) {
             return gameText.translate("table.player_reconnecting");
@@ -27320,15 +27324,22 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             boardCenter = (point.x + 1f) * viewport.getWorldWidth() / 2f;
             boardTop = (point.y + 1f) * viewport.getWorldHeight() / 2f;
         }
+        drawWaitNotice(dialog, boardCenter, boardTop + 16f, GdxUiIconRenderer.Icon.PADLOCK);
+    }
+
+    private static final float WAIT_NOTICE_HEIGHT = 113f;
+
+    private void drawWaitNotice(GdxTableDialog dialog, float centerX, float bottom,
+            GdxUiIconRenderer.Icon icon) {
         float panelWidth = Math.min(790f, viewport.getWorldWidth() - 48f);
-        float panelHeight = 113f;
-        float x = boardCenter - panelWidth / 2f;
-        float y = Math.min(boardTop + 16f, viewport.getWorldHeight() - panelHeight - 16f);
+        float panelHeight = WAIT_NOTICE_HEIGHT;
+        float x = centerX - panelWidth / 2f;
+        float y = Math.min(bottom, viewport.getWorldHeight() - panelHeight - 16f);
 
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         Gdx.gl.glEnable(GL20.GL_BLEND);
         GdxUiDialogStyle.drawNoticePanel(shapes, x, y, panelWidth, panelHeight, POT_GOLD);
-        GdxUiIconRenderer.draw(shapes, GdxUiIconRenderer.Icon.PADLOCK,
+        GdxUiIconRenderer.draw(shapes, icon,
                 x + 29f, y + panelHeight - 29f, 28f, POT_GOLD, 1f);
         drawIndeterminateProgress(x + 28f, y + 14f, panelWidth - 56f, 8f, POT_GOLD);
         shapes.end();
@@ -27613,8 +27624,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             drawRoundedCinematicFrame(gameOverFrame, imageX, imageY,
                     imageW, imageH);
         }
-        boolean showFallback = gameOverFrame == null
-                && (animation == null || animation.failed());
+        boolean showFallback = gameOverFrame == null;
         BitmapFont fallbackTitleFont = showFallback
                 ? fittedFinalHero("GAME OVER", contentW - 48f,
                         choiceLayout ? imageH * 0.48f : imageH)
@@ -27752,6 +27762,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void startRemoteRebuyAnimation(boolean zero) {
         StreamingGifTextureAnimation previous = remoteRebuyAnimation;
+        remoteRebuyFrame = null;
         remoteRebuyAnimation = null;
         remoteRebuyAnimationZero = zero;
         remoteRebuyAnimationStartedAt = totalTime;
@@ -27771,30 +27782,30 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
-    private boolean remoteRebuyCinematicActive() {
-        return gameOverCinematicsEnabled() && !remoteRebuyAnimationFailed
-                && remoteRebuyAnimation != null;
-    }
-
-    private void drawRemoteRebuyOverlays() {
-        if (remoteRebuyStartedAt.isEmpty() || !remoteRebuyCinematicActive()) {
-            return;
+    private Texture currentRemoteRebuyFrame() {
+        if (remoteRebuyStartedAt.isEmpty() || remoteRebuyAnimation == null
+                || remoteRebuyAnimationFailed || !gameOverCinematicsEnabled()) {
+            return null;
         }
-        float elapsed = Math.max(0f,
-                totalTime - remoteRebuyAnimationStartedAt);
-        if (!remoteRebuyAnimationZero
-                && remoteRebuyAnimation.playbackComplete(elapsed)) {
+        float elapsed = Math.max(0f, totalTime - remoteRebuyAnimationStartedAt);
+        // A failed stream also reports playbackComplete. Keep counting down
+        // in text instead of skipping straight to the zero clip.
+        if (!remoteRebuyAnimationZero && remoteRebuyAnimation.playbackComplete(elapsed)
+                && !remoteRebuyAnimation.failed()) {
             startRemoteRebuyAnimation(true);
             elapsed = 0f;
         }
         StreamingGifTextureAnimation animation = remoteRebuyAnimation;
-        if (animation == null) return;
+        if (animation == null) return null;
         Texture frame = animation.frameAt(elapsed);
-        if (animation.failed()) {
-            remoteRebuyAnimationFailed = true;
-            releaseRemoteRebuyAnimationOnly();
-            return;
-        }
+        if (!animation.failed()) return frame;
+        remoteRebuyAnimationFailed = true;
+        releaseRemoteRebuyAnimationOnly();
+        return null;
+    }
+
+    private void drawRemoteRebuyOverlays() {
+        Texture frame = remoteRebuyFrame;
         if (frame == null) return;
         for (String nickname : remoteRebuyStartedAt.keySet()) {
             Seat seat = seatByNickname(nickname);
@@ -27827,6 +27838,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void releaseRemoteRebuyAnimationOnly() {
+        remoteRebuyFrame = null;
         if (remoteRebuyAnimation != null) remoteRebuyAnimation.dispose();
         remoteRebuyAnimation = null;
         remoteRebuyAnimationZero = false;
@@ -28490,24 +28502,31 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     /**
      * Exact GDX counterpart of Swing's undecorated RecoverDialog: while the
      * core replays the interrupted hand, the table lights are lowered and the
-     * localized recovery GIF is the only foreground element.  The core owns
+     * localized recovery GIF (or its loading notice) is in front. The core owns
      * the matching recovering.mp3/background-music swap.
      */
     private void drawRecoveryDialog(GdxTableDialog dialog, float worldW,
             float worldH) {
         StreamingGifTextureAnimation animation = recoveryAnimation(dialog);
-        Texture frame = animation == null ? null
-                : animation.frameAt(recoveryAnimationElapsedSeconds(
-                        recoveryAnimationStartedAtNanos,
-                        System.nanoTime()));
+        float elapsed = recoveryAnimationElapsedSeconds(
+                recoveryAnimationStartedAtNanos, System.nanoTime());
+        Texture frame = animation == null ? null : animation.frameAt(elapsed);
         if (animation != null && animation.failed()
                 && !recoveryAnimationFailureReported) {
             recoveryAnimationFailureReported = true;
             Gdx.app.error("CoronaPoker GDX",
                     "Recovery GIF decode failed", animation.failure());
         }
-        if (frame == null || animation.width() <= 0
-                || animation.height() <= 0) return;
+        if (frame == null || animation.failed() || animation.width() <= 0
+                || animation.height() <= 0) {
+            // Avoid a flash on warm starts. A delayed or broken clip must
+            // still explain why the table is temporarily unavailable.
+            if (animation == null || animation.failed() || elapsed >= 0.15f) {
+                drawWaitNotice(dialog, worldW / 2f, (worldH - WAIT_NOTICE_HEIGHT) / 2f,
+                        GdxUiIconRenderer.Icon.INFO);
+            }
+            return;
+        }
 
         float imageW = animation.width();
         float imageH = animation.height();

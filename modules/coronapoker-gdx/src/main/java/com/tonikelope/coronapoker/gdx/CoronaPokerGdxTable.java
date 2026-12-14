@@ -12681,6 +12681,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         localHudTurnPulse = localHudTurnFramePulse(totalTime, localHudTurnDanger);
         // Active-turn and winner backlights belong to the table plane, beneath
         // cards and seat surfaces. Both states therefore share one glow shape.
+        collectLiveWinnerEffectSeats();
         drawSeatBackEffects();
         prepareTableChipRacks(boardCardW);
         drawTableChipMarkings(boardCardW, boardCardH);
@@ -14703,7 +14704,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void drawWinnerSeatGlows() {
-        if (!collectLiveWinnerEffectSeats()) {
+        if (liveWinnerEffectSeats.isEmpty()) {
             return;
         }
         Gdx.gl.glEnable(GL20.GL_BLEND);
@@ -14951,13 +14952,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         WinnerGlowParticle[] profiles =
                 new WinnerGlowParticle[WINNER_GLOW_PARTICLE_COUNT];
         for (int particle = 0; particle < profiles.length; particle++) {
+            // Stagger a smaller second wave. No respawning or random jumps on replay.
+            boolean late = particle % 3 == 1;
+            float delay = (late ? .18f : 0f) + (particle * 23 % 31) * .004f;
             profiles[particle] = new WinnerGlowParticle(
-                    particle * 1.731f,
-                    particle * 0.019f,
-                    particle % 2 == 0 ? 0.35f : -0.28f,
-                    90f + particle % 8 * 18f,
-                    2f + particle % 4,
-                    particle % 3 == 0);
+                    (particle * 43 % 72) * (MathUtils.PI + .54f) / 71f - .27f,
+                    delay, (.72f + (particle * 13 % 17) * .0175f) * (1f - delay),
+                    (late ? 51f : 77f) + (particle * 53 % 97),
+                    1.2f + (particle * 37 % 13) * .15f,
+                    particle % 4 == 0);
         }
         return profiles;
     }
@@ -14966,9 +14969,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float primaryPhase, float secondaryPhase, float radiusOffset) {
     }
 
-    private record WinnerGlowParticle(float phase, float travelOffset,
-            float angularSpeed, float radialDistance, float radius,
-            boolean cyan) {
+    private record WinnerGlowParticle(float angle, float delay, float duration,
+            float travel, float radius, boolean cyan) {
+        float brightness(float life) {
+            float fade = 1f - Interpolation.smooth.apply(life);
+            float flash = .70f + .30f * MathUtils.sin(life * 14f + travel);
+            return Math.min(1f, life * 10f) * fade * flash;
+        }
     }
 
     static float avatarZoomSize(float avatarSize, float worldHeight) {
@@ -21549,64 +21556,78 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void drawLiveWinnerEffects() {
         Objects.requireNonNull(liveState,
                 "Winner rendering requires authoritative live state");
-        if (!collectLiveWinnerEffectSeats()) {
+        if (liveWinnerEffectSeats.isEmpty()) {
             return;
         }
         drawLiveWinnerParticles();
     }
 
-    private boolean collectLiveWinnerEffectSeats() {
-        if (!liveWinnerEffectEnabled()) {
-            return false;
-        }
-        List<TableSnapshot.PlayerSnapshot> players = liveState.snapshot().players();
+    /** Resolve once so the seat backlight and foreground use the same event and frame. */
+    private void collectLiveWinnerEffectSeats() {
         liveWinnerEffectSeats.clear();
-        for (TableSnapshot.PlayerSnapshot player : players) {
-            if (Boolean.TRUE.equals(
-                    liveState.resolvedHandWinner(player.nickname()))) {
-                Seat winner = seatByNickname(player.nickname());
-                if (winner != null) {
-                    liveWinnerEffectSeats.add(winner);
-                    liveWinnerEffectStarts[winner.index] = liveWinnerStarts
-                            .getOrDefault(player.nickname(), 0L);
-                }
-            }
+        if (!liveWinnerEffectEnabled()) return;
+        for (var player : liveState.snapshot().players()) {
+            if (!Boolean.TRUE.equals(liveState.resolvedHandWinner(player.nickname()))) continue;
+            Seat winner = seatByNickname(player.nickname());
+            if (winner == null) continue;
+            liveWinnerEffectSeats.add(winner);
+            liveWinnerEffectStarts[winner.index] = liveWinnerStarts.getOrDefault(player.nickname(), 0L);
         }
-        return !liveWinnerEffectSeats.isEmpty();
     }
 
     private void drawLiveWinnerParticles() {
-        Gdx.gl.glEnable(GL20.GL_BLEND);
-        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
-        shapes.begin(ShapeRenderer.ShapeType.Filled);
+        boolean drawing = false;
         for (Seat winner : liveWinnerEffectSeats) {
-            float winnerProgress = liveWinnerEffectProgress(winner);
+            float progress = liveWinnerEffectProgress(winner);
+            if (progress >= 1f) continue; // Only the seat light persists after the burst.
+            if (!drawing) {
+                Gdx.gl.glEnable(GL20.GL_BLEND);
+                Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
+                shapes.begin(ShapeRenderer.ShapeType.Filled);
+                drawing = true;
+            }
             float centerX = seatAvatarX(winner);
-            for (int particle = 0; particle < WINNER_GLOW_PARTICLE_COUNT;
-                    particle++) {
-                WinnerGlowParticle profile = WINNER_GLOW_PARTICLES[particle];
-                float travel = (winnerProgress * 1.4f
-                        + profile.travelOffset()) % 1f;
-                float angle = profile.phase() + totalTime
-                        * profile.angularSpeed();
-                float radius = 55f + Interpolation.circleOut.apply(travel)
-                        * profile.radialDistance();
-                Color color = profile.cyan() ? CYAN : POT_GOLD;
-                shapes.setColor(color.r, color.g, color.b,
-                        (1f - travel) * 0.62f);
-                shapes.circle(centerX + MathUtils.cos(angle) * radius,
-                        winner.y + MathUtils.sin(angle) * radius,
-                        profile.radius(), 10);
+            float presence = seatPresenceAlpha(winner.index);
+            for (WinnerGlowParticle spark : WINNER_GLOW_PARTICLES) {
+                float life = (progress - spark.delay()) / spark.duration();
+                if (life <= 0f || life >= 1f) continue;
+                // A short impulse loses horizontal speed to drag. Gravity
+                // keeps acting after that impulse, curving each spark down.
+                float angle = spark.angle() + .14f * MathUtils.sin(winner.index * 2.4f + spark.angle() * 5f);
+                float drag = life * (2f - life);
+                float distance = 48f + spark.travel() * drag;
+                float age = progress - spark.delay();
+                float x = centerX + MathUtils.cos(angle) * distance;
+                float dy = MathUtils.sin(angle) * distance - 122f * age * age;
+                float y = winner.y + dy;
+                float alpha = presence * spark.brightness(life)
+                        * MathUtils.clamp((dy + 45f) / 25f, 0f, 1f);
+                if (alpha <= .002f) continue;
+                Color color = spark.cyan() ? CYAN : POT_GOLD;
+                float r = spark.radius() * (1f - .5f * life);
+                shapes.setColor(color.r, color.g, color.b, alpha * .10f);
+                shapes.circle(x, y, r * 2.45f, 8);
+                shapes.setColor(color.r, color.g, color.b, alpha * .36f);
+                shapes.circle(x, y, r * 1.28f, 8);
+                shapes.setColor(.96f, .98f, .82f, alpha);
+                shapes.circle(x, y, r * .67f, 7);
+                if (spark.radius() > 2.65f) {
+                    float ray = r * 2.6f * alpha;
+                    shapes.setColor(color.r, color.g, color.b, alpha * .64f);
+                    shapes.rectLine(x - ray, y, x + ray, y, .9f);
+                    shapes.rectLine(x, y - ray, x, y + ray, .9f);
+                }
             }
         }
-        shapes.end();
-        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        if (drawing) {
+            shapes.end();
+            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        }
     }
 
     private float liveWinnerEffectProgress(Seat winner) {
         long startedAt = liveWinnerEffectStarts[winner.index];
-        return startedAt == 0L ? 1f : MathUtils.clamp(
-                (System.nanoTime() - startedAt) / 1_200_000_000f, 0f, 1f);
+        return startedAt == 0L ? 1f : Math.min(1f, renderElapsedSeconds(startedAt) / 1.2f);
     }
 
     private void updateLiveChipBatch() {

@@ -203,9 +203,9 @@ final class GdxFinalSummaryNoticeGpuTest {
                         TableSessionSummary.CloseReason.COMPLETED, balances);
                 table.acceptEvent(new TableVisualEvent.CloseTable(2L, summary,
                         TableSnapshot.Street.FINISHED), barrier);
-                var openedAt = CoronaPokerGdxTable.class.getDeclaredField("finalSummaryOpenedAt");
-                openedAt.setAccessible(true);
-                openedAt.setFloat(table, -10f);
+                var elapsed = CoronaPokerGdxTable.class.getDeclaredField("finalSummaryElapsed");
+                elapsed.setAccessible(true);
+                elapsed.setFloat(table, 10f);
                 table.render();
                 byte[] pixels = ScreenUtils.getFrameBufferPixels(0, 0,
                         Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight(), false);

@@ -234,6 +234,12 @@ final class GdxCrispButtonText {
             float contentWidth, float contentHeight, FontTiers tiers,
             Result result, GdxChipAmountText.ZeroMode mode) {
         String text = mode.display(Objects.requireNonNullElse(value, ""));
+        resolveFormattedAmountWithinBox(glyph, text, contentWidth, contentHeight, tiers, result, mode);
+    }
+
+    static void resolveFormattedAmountWithinBox(GlyphLayout glyph, String text,
+            float contentWidth, float contentHeight, FontTiers tiers,
+            Result result, GdxChipAmountText.ZeroMode mode) {
         resolveWithinBox(glyph, text, contentWidth, contentHeight, tiers, result,
                 mode == GdxChipAmountText.ZeroMode.IF_SPACE ? FIT_AMOUNT_BOX : FIT_BOX);
     }

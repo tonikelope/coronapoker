@@ -1223,7 +1223,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private boolean tableEndReceived;
     private TableSessionSummary finalSummary;
     private CompletableFuture<Void> finalSummaryBarrier;
-    private float finalSummaryOpenedAt;
+    private float finalSummaryElapsed;
+    private FinalSummaryText finalSummaryText;
     private int finalSummaryPage;
     private boolean finalSummaryScreenshotTaken;
     private boolean finalContinueRequested;
@@ -5969,7 +5970,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             activateBackgroundMusic();
             gameLog.appendFinalSummary(finalSummary, gameText);
             finalSummaryBarrier = barrier;
-            finalSummaryOpenedAt = totalTime;
+            finalSummaryText = null;
+            finalSummaryElapsed = 0f;
             finalSummaryPage = 0;
             finalSummaryScreenshotTaken = false;
             finalExitPending = false;
@@ -7543,6 +7545,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             delta = 0f;
         }
         totalTime += delta;
+        // A short, local clock retains sub-frame precision after hours at the table.
+        if (finalSummary != null && finalSummaryText != null) finalSummaryElapsed += delta;
         sceneTime += delta;
         settingsSlide.update(uiLayer == UI_SETTINGS ? Boolean.TRUE : null,
                 delta, settingsSession.dialogSlideDirection(tableSettingsProperties()));
@@ -7682,15 +7686,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             pointer.set(-10_000f, -10_000f);
         }
 
-        drawBackground();
+        // The results own the entire felt. Keep updating event barriers, but
+        // never submit the hidden 3D table, seat effects or hover targets.
+        if (finalSummary == null) drawBackground();
         signalReady();
-        drawTableScene();
+        if (finalSummary == null) drawTableScene();
         updateLiveInitialStackFill();
-        if (finalSummary == null) {
-            if (!pauseForeground) drawPauseOverlay();
-        } else {
-            drawFinalSummary();
-        }
+        if (finalSummary != null) drawFinalSummary();
+        else if (!pauseForeground) drawPauseOverlay();
         if (finalSummary == null && preparationPhase
                 == TableVisualEvent.PreparationStatus.Phase.READY
                 && !pauseForeground) {
@@ -32915,13 +32918,59 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         shapes.triangle(tail, y - 10f, tail, y - 5f, notch, y);
     }
 
+    private record FinalCardText(String result, String chips, String buyin, Color color) {}
+
+    /** Localized labels are constant throughout the count, paging and return from statistics. */
+    private final class FinalSummaryText {
+        final TableSessionSummary.PlayerBalance local;
+        final double net;
+        final double[] range;
+        final String title, hero, details;
+        final String[] nav = new String[4];
+        final FinalCardText[] cards;
+        final GdxChipAmountText.ZeroMode mode;
+
+        FinalSummaryText(TableSessionSummary summary, GdxChipAmountText.ZeroMode mode) {
+            this.mode = mode;
+            local = summary.localBalance();
+            net = local == null ? 0d : local.netResult();
+            range = local == null ? null : finalAmountAnimationRange(local.totalBuyin(), local.finalStack());
+            title = finalSummaryTitle(summary.reason(), gameText);
+            hero = finalSummaryHero(summary.reason(), net, gameText);
+            details = finalSummaryDate(summary.endedAtMillis())
+                    + "   (" + finalSummaryDuration(summary.durationSeconds())
+                    + ")   [" + summary.handCount() + " "
+                    + gameText.translate(summary.handCount() == 1
+                            ? "gdx.final.hand" : "gdx.final.hands") + "]";
+            for (int i = 0; i < nav.length; i++) nav[i] = finalSummaryNavLabel(i, tableHost, gameText);
+            cards = new FinalCardText[summary.balances().size()];
+        }
+
+        FinalCardText card(int index, TableSessionSummary.PlayerBalance balance) {
+            if (cards[index] != null) return cards[index];
+            double result = balance.netResult();
+            String label = result == 0d ? uppercase(gameText.translate("ui.ni_gana_ni_pierde"))
+                    : uppercase(gameText.translate(result > 0d ? "ui.gana_4" : "ui.pierde_2"))
+                            + " " + mode.display(formatAmount(Math.abs(result)));
+            cards[index] = new FinalCardText(label,
+                    uppercase(gameText.translate("balance.fichas")) + " " + mode.display(formatAmount(balance.finalStack())),
+                    uppercase(gameText.translate("stats.buyin")) + " " + mode.display(formatAmount(balance.totalBuyin())),
+                    result > 0d ? FINAL_WINNER : result < 0d ? FINAL_LOSER : new Color(0x707070ff));
+            return cards[index];
+        }
+    }
+
     private void drawFinalSummary() {
         TableSessionSummary summary = finalSummary;
         if (summary == null) return;
         float width = viewport.getWorldWidth();
         float height = viewport.getWorldHeight();
         float centerX = width / 2f;
-        float elapsed = Math.max(0f, totalTime - finalSummaryOpenedAt);
+        float elapsed = finalSummaryElapsed;
+        if (finalSummaryText == null || finalSummaryText.mode != amountZeroMode()) {
+            finalSummaryText = new FinalSummaryText(summary, amountZeroMode());
+        }
+        FinalSummaryText labels = finalSummaryText;
         float reveal = Interpolation.fade.apply(
                 MathUtils.clamp(elapsed / 0.34f, 0f, 1f));
         boolean animateCards = liveAnimationsEnabled()
@@ -32931,8 +32980,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         float cardsReveal = animateCards ? Interpolation.swingOut.apply(
                 MathUtils.clamp((elapsed - FINAL_CARD_DEAL_START_SECONDS)
                         / FINAL_CARD_DEAL_SECONDS, 0f, 1f)) : 1f;
-        TableSessionSummary.PlayerBalance local = summary.localBalance();
-        double net = local == null ? 0d : local.netResult();
+        TableSessionSummary.PlayerBalance local = labels.local;
+        double net = labels.net;
         Color resultColor = finalSummaryResultColor(net);
         boolean moneyCounterVisible = local != null
                 && summary.reason()
@@ -32940,7 +32989,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 && summary.reason()
                         != TableSessionSummary.CloseReason.FAILURE
                 && finalMoneyCounterVisible(net);
-        String hero = finalSummaryHero(summary.reason(), net, gameText);
+        String hero = labels.hero;
         BitmapFont heroFont = fittedFinalHero(hero, width - 100f,
                 Float.POSITIVE_INFINITY);
 
@@ -32958,9 +33007,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         float cardY = 28f;
         float cardH = MathUtils.clamp(cardW * 1.36f, 228f, 250f);
 
-        // BalanceScreen is transparent over the selected table surface. Repaint
-        // that same felt here to remove the inert board without introducing a
-        // different background or a modal-looking opaque sheet.
+        // Draw the selected felt once, underneath the results.
         batch.begin();
         batch.setColor(Color.WHITE);
         drawFelt(width, height);
@@ -33007,11 +33054,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         for (int offset = 0; offset < shown; offset++) {
             int index = finalSummaryPage + offset;
             if (index >= summary.balances().size()) break;
-            TableSessionSummary.PlayerBalance balance
-                    = summary.balances().get(index);
             float targetX = firstX + offset * (cardW + gap);
             FinalCardMotion motion = finalSummaryCardMotion(elapsed, offset,
                     targetX, cardY, cardW, cardH, centerX, animateCards);
+            if (motion.alpha() <= 0f) continue;
             if (motion.glow() > 0f) {
                 shapes.setColor(POT_GOLD.r, POT_GOLD.g, POT_GOLD.b,
                         0.28f * motion.glow());
@@ -33044,12 +33090,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.draw(logo, GdxFrontendScreen.MENU_LOGO_X,
                 height - GdxFrontendScreen.MENU_LOGO_TOP - finalLogoHeight,
                 finalLogoWidth, finalLogoHeight);
-        String[] navLabels = {
-            finalSummaryNavLabel(0, tableHost, gameText),
-            finalSummaryNavLabel(1, tableHost, gameText),
-            finalSummaryNavLabel(2, tableHost, gameText),
-            finalSummaryNavLabel(3, tableHost, gameText)
-        };
+        String[] navLabels = labels.nav;
         for (int index = 0; index < 4; index++) {
             Rectangle nav = header.navButton(index);
             boolean enabled = finalSummaryNavEnabled(index);
@@ -33066,14 +33107,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 outputAvailable ? soundToggle : 0f, reveal);
 
         drawFittedCentered(finalTitleFont,
-                finalSummaryTitle(summary.reason(), gameText),
+                labels.title,
                 centerX, height - 168f + FINAL_SUMMARY_TEXT_SHIFT_Y,
                 width - 150f, Color.WHITE, reveal);
-        String details = finalSummaryDate(summary.endedAtMillis())
-                + "   (" + finalSummaryDuration(summary.durationSeconds())
-                + ")   [" + summary.handCount() + " "
-                + gameText.translate(summary.handCount() == 1
-                        ? "gdx.final.hand" : "gdx.final.hands") + "]";
+        String details = labels.details;
         drawFittedCentered(finalDetailFont, details, centerX,
                 height - 240f + FINAL_SUMMARY_TEXT_SHIFT_Y,
                 width - 180f, Color.WHITE, 0.94f * reveal);
@@ -33091,8 +33128,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             boolean animated = finalCounterAnimationEnabled();
             if (!animated || finalAmountVisible(elapsed)) {
                 double value = animated
-                        ? finalAmountValue(elapsed, local.totalBuyin(),
-                                local.finalStack())
+                        ? finalAmountValue(elapsed, labels.range)
                         : Math.abs(net);
                 GdxCrispButtonText.resolveAmountWithinBox(glyph,
                         formatAmount(value), width - 130f, Float.POSITIVE_INFINITY,
@@ -33106,11 +33142,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         for (int offset = 0; offset < shown; offset++) {
             int index = finalSummaryPage + offset;
             if (index >= summary.balances().size()) break;
-            TableSessionSummary.PlayerBalance balance
-                    = summary.balances().get(index);
             float targetX = firstX + offset * (cardW + gap);
             FinalCardMotion motion = finalSummaryCardMotion(elapsed, offset,
                     targetX, cardY, cardW, cardH, centerX, animateCards);
+            if (motion.alpha() <= 0f) continue;
+            var balance = summary.balances().get(index);
+            FinalCardText text = labels.card(index, balance);
             float x = motion.x();
             float animatedCardY = motion.y();
             float animatedCardW = motion.width();
@@ -33133,29 +33170,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     identityY - 31f * motion.scale(),
                     animatedCardW - 20f * motion.scale(),
                     27f * motion.scale(), new Color(0x11151bff), cardAlpha);
-            Color cardResult = balance.netResult() > 0d ? FINAL_WINNER
-                    : balance.netResult() < 0d ? FINAL_LOSER
-                            : new Color(0x707070ff);
-            String result = balance.netResult() > 0d
-                    ? uppercase(gameText.translate("ui.gana_4")) + " "
-                            + amountZeroMode().display(formatAmount(balance.netResult()))
-                    : balance.netResult() < 0d
-                            ? uppercase(gameText.translate("ui.pierde_2"))
-                                    + " "
-                                    + amountZeroMode().display(formatAmount(-balance.netResult()))
-                            : uppercase(gameText.translate(
-                                    "ui.ni_gana_ni_pierde"));
-            // Result colours carry the hierarchy on their own. A dark glyph
-            // outline made these small labels look dirty on the white card.
-            drawFittedMoneyInBox(finalCardResultFont, result,
+            drawFinalMoneyInBox(finalCardResultFont, text.result(),
                     x + 10f * motion.scale(),
                     resultRowY,
                     animatedCardW - 20f * motion.scale(),
                     FINAL_CARD_DETAIL_ROW_HEIGHT * motion.scale(),
-                    cardResult, cardAlpha);
-            drawFittedMoneyInBox(finalCardFont,
-                    uppercase(gameText.translate("balance.fichas")) + " "
-                            + amountZeroMode().display(formatAmount(balance.finalStack())),
+                    text.color(), cardAlpha);
+            drawFinalMoneyInBox(finalCardFont, text.chips(),
                     x + 10f * motion.scale(),
                     animatedCardY
                             + FINAL_CARD_CHIPS_ROW_Y * motion.scale(),
@@ -33163,9 +33184,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     FINAL_CARD_DETAIL_ROW_HEIGHT * motion.scale(),
                     new Color(0x2c3138ff),
                     0.92f * cardAlpha);
-            drawFittedMoneyInBox(finalCardFont,
-                    uppercase(gameText.translate("stats.buyin")) + " "
-                            + amountZeroMode().display(formatAmount(balance.totalBuyin())),
+            drawFinalMoneyInBox(finalCardFont, text.buyin(),
                     x + 10f * motion.scale(),
                     animatedCardY
                             + FINAL_CARD_BUYIN_ROW_Y * motion.scale(),
@@ -33313,7 +33332,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     /** 1500 ms cubic ease-out, identical to BalanceScreen. */
     static double finalAmountValue(float elapsedSeconds,
             double buyin, double stack) {
-        double[] range = finalAmountAnimationRange(buyin, stack);
+        return finalAmountValue(elapsedSeconds, finalAmountAnimationRange(buyin, stack));
+    }
+
+    private static double finalAmountValue(float elapsedSeconds, double[] range) {
         double progress = Math.min(1d, Math.max(0d,
                 elapsedSeconds / FINAL_AMOUNT_ROLL_SECONDS));
         double eased = 1d - Math.pow(1d - progress, 3d);
@@ -33716,6 +33738,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private GdxChipAmountText.ZeroMode amountZeroMode() {
         return GdxChipAmountText.ZeroMode.configured(tableSettingsProperties());
+    }
+
+    private void drawFinalMoneyInBox(BitmapFont font, String text,
+            float x, float y, float width, float height, Color color, float alpha) {
+        GdxCrispButtonText.resolveFormattedAmountWithinBox(glyph, text, width, height,
+                nativeTextTiers(font), crispButtonText, finalSummaryText.mode);
+        drawCenteredInBox(crispButtonText.font(), crispButtonText.text(),
+                x, y, width, height, color, alpha);
     }
 
     private void drawFittedMoneyInBox(BitmapFont font, String text,

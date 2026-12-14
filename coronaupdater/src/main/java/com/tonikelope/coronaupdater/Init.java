@@ -14,7 +14,6 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 import javax.swing.ImageIcon;
@@ -48,6 +47,7 @@ public class Init extends javax.swing.JFrame {
 
     // Radio de las esquinas redondeadas de la ventana (px).
     private static final int CORNER_ARC = 30;
+    private volatile boolean checkingStartup;
 
     /**
      * Creates new form Init
@@ -251,10 +251,11 @@ public class Init extends javax.swing.JFrame {
     }// </editor-fold>//GEN-END:initComponents
 
     private void formWindowClosing(java.awt.event.WindowEvent evt) {//GEN-FIRST:event_formWindowClosing
-        // TODO add your handling code here:
-
-        if (Helpers.mostrarMensajeErrorSINO(this, SPANISH ? "¿SEGURO?" : "SURE?") == 0) {
-            ABORT_UPDATE = true;
+        if (!checkingStartup && Helpers.mostrarMensajeErrorSINO(this, SPANISH ? "¿SEGURO?" : "SURE?") == 0) {
+            synchronized (this) {
+                if (checkingStartup) return;
+                ABORT_UPDATE = true;
+            }
 
             // Corta la descarga en curso para que el read() bloqueado salte ya
             // (lanza una excepcion que el flujo trata como abort, no como RETRY).
@@ -441,79 +442,35 @@ public class Init extends javax.swing.JFrame {
             ventana.dispose();
 
         } else {
-            boolean ok;
+            Exception failure;
             do {
-
-                ok = true;
-
-                String temp_jar = args[2] + ".part";
-
+                failure = null;
                 try {
-
-                    // Se descarga el nuevo jar a un temporal SIN tocar el jar
-                    // viejo: si el proceso muere durante la descarga, el viejo
-                    // sigue intacto y la app arranca con la version anterior.
-                    downloadCoronaPoker(ventana, args[0], temp_jar);
-
-                    if (ABORT_UPDATE) {
-                        Files.deleteIfExists(Paths.get(temp_jar));
-                        System.exit(1);
-                    }
-
-                    // Coloca el nuevo jar en su sitio (rename casi atomico;
-                    // sobrescribe al viejo si comparten ruta, p.ej. cuando el
-                    // nombre del jar no lleva la version).
-                    Files.move(Paths.get(temp_jar), Paths.get(args[2]), StandardCopyOption.REPLACE_EXISTING);
-
-                    // Borra el jar viejo SOLO si es un fichero DISTINTO del nuevo:
-                    // si args[1] == args[2] el move ya lo sustituyo, y borrarlo
-                    // eliminaria el jar recien instalado (rompia la actualizacion).
-                    if (!Paths.get(args[1]).toAbsolutePath().normalize().equals(Paths.get(args[2]).toAbsolutePath().normalize())) {
-                        try {
-                            Files.deleteIfExists(Paths.get(args[1]));
-                        } catch (Exception ex1) {
-                            Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex1);
+                    Helpers.GUIRun(() -> ventana.status.setText(
+                            (SPANISH ? "ACTUALIZANDO A >>> " : "UPDATING TO >>> ") + args[0]));
+                    GameUpdateInstaller.update(Paths.get(args[1]), Paths.get(args[2]), staged -> {
+                        downloadCoronaPoker(ventana, args[0], staged.toString());
+                        synchronized (ventana) {
+                            ventana.checkingStartup = true;
                         }
-                    }
-
-                    // Se relanza la aplicacion una vez colocado el nuevo jar y
-                    // resuelto el viejo, para no competir con el borrado.
-                    CoronaPokerRelauncher.relaunch(args[2]);
-
-                } catch (Exception ex) {
-
-                    // El abort solo puede dispararse durante la descarga, antes
-                    // del swap: el jar viejo nunca se movio, basta limpiar el
-                    // temporal y salir, sin RETRY.
-                    if (ABORT_UPDATE) {
-                        try {
-                            Files.deleteIfExists(Paths.get(temp_jar));
-                        } catch (Exception ex1) {
-                            Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex1);
-                        }
-                        System.exit(1);
-                    }
-
-                    ok = false;
-
-                    Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex);
-
-                    // El jar viejo nunca se movio: solo se limpia el temporal.
-                    try {
-                        Files.deleteIfExists(Paths.get(temp_jar));
-                    } catch (Exception ex1) {
-                        Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, ex1);
-                    }
+                        Helpers.GUIRun(() -> ventana.status.setText(
+                                SPANISH ? "COMPROBANDO EL ARRANQUE" : "CHECKING GAME STARTUP"));
+                    }, () -> ABORT_UPDATE, GameStartup::check);
+                } catch (Exception error) {
+                    failure = error;
+                    if (!ABORT_UPDATE) Logger.getLogger(Init.class.getName()).log(Level.SEVERE, null, error);
+                } finally {
+                    ventana.checkingStartup = false;
                 }
-
-            } while (!ok && Helpers.mostrarMensajeErrorSINO(ventana, "UPDATE ERROR\n" + args[0] + "\n" + args[1] + "\n" + args[2] + "\n\n" + (SPANISH ? "¿VOLVER A INTENTAR?" : "RETRY?")) == 0);
+                if (ABORT_UPDATE) System.exit(1);
+            } while (failure != null && Helpers.mostrarMensajeErrorSINO(ventana,
+                    (SPANISH ? "ERROR AL ACTUALIZAR" : "UPDATE ERROR") + "\n" + failure.getMessage()
+                    + "\n\n" + (SPANISH ? "¿VOLVER A INTENTAR?" : "RETRY?")) == 0);
 
             ventana.dispose();
-
-            if (!ok) {
+            if (failure != null) {
                 Helpers.openBrowserURLAndWait("https://github.com/tonikelope/coronapoker/releases/latest");
             }
-
         }
 
         // No se deja al AutoShutdown de AWT decidir cuando termina el updater.

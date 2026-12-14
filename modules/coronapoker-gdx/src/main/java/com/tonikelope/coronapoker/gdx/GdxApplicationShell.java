@@ -20,6 +20,9 @@ import com.tonikelope.coronapoker.table.TableCommandSink;
 import com.tonikelope.coronapoker.table.TableSession;
 import com.tonikelope.coronapoker.table.TableSnapshot;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -60,6 +63,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private final GdxGameText gameText;
     private final Consumer<String> languageChanged;
     private final IdentityTrustStore identityTrust;
+    private String updateReadyFile = System.getenv("CORONAPOKER_UPDATE_READY_FILE_V1");
     private final ArrayDeque<IdentityTrustStore.IdentityChange>
             pendingIdentityPopups = new ArrayDeque<>();
     private final ArrayList<String> pendingIdentityGameLogNotices =
@@ -411,12 +415,31 @@ final class GdxApplicationShell extends ApplicationAdapter {
         if (current == null) {
             frameRateHand = 0;
             menu.render();
+            if (updateReadyFile != null) {
+                String readyFile = updateReadyFile;
+                updateReadyFile = null;
+                Gdx.app.postRunnable(() -> reportUpdateReady(readyFile));
+            }
             advancePendingTableOpen();
         } else {
             current.render();
             updateFrameRateHand(current.frameRateHandNumber());
         }
         scheduleJvmSplashClose();
+    }
+
+    private static void reportUpdateReady(String readyFile) {
+        try {
+            Path marker = Path.of(readyFile);
+            // The updater owns the temporary directory and removes it when done.
+            if (marker.isAbsolute() && marker.endsWith("ready")
+                    && marker.getParent().getFileName() != null
+                    && marker.getParent().getFileName().toString().startsWith("coronapoker-startup-")) {
+                Files.createFile(marker);
+            }
+        } catch (IOException | InvalidPathException failure) {
+            LOGGER.log(Level.WARNING, "Could not confirm startup to the updater", failure);
+        }
     }
 
     /** Applies the selected cap live and follows the window between monitors. */

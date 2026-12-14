@@ -121,6 +121,7 @@
                                         <Add-Exports>java.base/java.lang java.desktop/sun.awt java.desktop/sun.java2d</Add-Exports>
                                         <Add-Opens>java.desktop/sun.awt java.desktop/sun.lwawt java.desktop/sun.lwawt.macosx</Add-Opens>
                                         <CoronaPoker-Visual-Reference>627c71e4f</CoronaPoker-Visual-Reference>
+                                        <CoronaPoker-Startup-Confirmation>1</CoronaPoker-Startup-Confirmation>
                                     </manifestEntries>
                                 </transformer>
                             </transformers>

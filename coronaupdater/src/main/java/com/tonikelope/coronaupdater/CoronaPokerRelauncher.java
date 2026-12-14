@@ -3,6 +3,7 @@ package com.tonikelope.coronaupdater;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -15,15 +16,24 @@ final class CoronaPokerRelauncher {
     }
 
     static Process relaunch(String jarPath) throws IOException {
+        return applicationProcess(Path.of(jarPath), false).start();
+    }
+
+    static ProcessBuilder applicationProcess(Path jar, boolean gdx) {
+        String operatingSystem = System.getProperty("os.name", "");
         LaunchPlan plan = launchPlan(
-                System.getProperty("os.name", ""),
-                Path.of(jarPath),
+                operatingSystem, jar,
                 Path.of(System.getProperty("java.home")));
-        ProcessBuilder builder = new ProcessBuilder(plan.command());
+        List<String> command = new ArrayList<>(plan.command());
+        // Observe the actual GDX process instead of its first-thread bootstrap JVM.
+        if (gdx && operatingSystem.toLowerCase(Locale.ROOT).startsWith("mac")) {
+            command.add(1, "-XstartOnFirstThread");
+        }
+        ProcessBuilder builder = new ProcessBuilder(command);
         if (plan.workingDirectory() != null) {
             builder.directory(plan.workingDirectory().toFile());
         }
-        return builder.start();
+        return builder;
     }
 
     static LaunchPlan launchPlan(String operatingSystem, Path jar,

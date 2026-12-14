@@ -18,7 +18,13 @@ fall back to `java -jar`. Installing the game does not redirect `user.home`.
 Both editions use
 `%USERPROFILE%\.coronapoker` for preferences and user data.
 
-Self-update replaces the application JAR. Run a current Setup to refresh
+Self-update retains the previous JAR until the new game confirms that its main
+menu has rendered. If the launcher exits with an error or the confirmation times
+out, the updater restores the previous JAR and shows the path to its startup
+log. When updating to an older release without startup confirmation, the updater
+checks for an early launcher exit and retains the previous JAR for recovery.
+
+Run a current Setup to refresh
 the bundled Java runtime or replace a reduced runtime from an earlier
 installer. Since 27.18 the video loopback server uses `java.base` sockets
 and works on pre-video installer runtimes that lack `jdk.httpserver`.

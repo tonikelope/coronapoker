@@ -1377,8 +1377,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 statsSummaryPlayersScrollTarget, scrollStep);
         statsEvidenceScroll = advanceScroll(statsEvidenceScroll, statsEvidenceScrollTarget, scrollStep);
         customBotScroll = advanceScroll(customBotScroll, customBotScrollTarget, scrollStep);
-        statsChartPanX += (statsChartPanTargetX - statsChartPanX) * scrollStep;
-        statsChartPanY += (statsChartPanTargetY - statsChartPanY) * scrollStep;
+        statsChartPanX = advanceScroll(statsChartPanX, statsChartPanTargetX, scrollStep);
+        statsChartPanY = advanceScroll(statsChartPanY, statsChartPanTargetY, scrollStep);
         resolveStartupUpdateGate();
         if (surface == Surface.MENU
                 && !startupMenuWaitingForUpdate
@@ -4086,9 +4086,12 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 GdxFloatingGameLogLayout.ResizeHandle.NONE;
     }
 
-    private static float advanceScroll(float current, float target, float step) {
+    static float advanceScroll(float current, float target, float step) {
+        if (step <= 0f) return current;
         float next = current + (target - current) * step;
-        return Math.abs(target - next) < 0.1f ? target : next;
+        // At large offsets a subpixel step can round back to current forever,
+        // keeping the last row just outside the drawing and hit-test bounds.
+        return next == current || Math.abs(target - next) < 0.1f ? target : next;
     }
 
     private void drawStatsPicker() {

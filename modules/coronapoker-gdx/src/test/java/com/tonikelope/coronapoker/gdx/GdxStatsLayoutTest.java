@@ -9,6 +9,27 @@ import org.junit.jupiter.api.Test;
 class GdxStatsLayoutTest {
 
     @Test
+    void longListsReachTheLastClickableRowEvenAtHighRefreshRates() {
+        int count = 10_000;
+        float maximum = GdxFrontendScreen.statsPickerMaximumScroll(count);
+        for (int fps : new int[]{30, 60, 120, 144, 240, 360}) {
+            float step = GdxAnimationClock.blend(1f / fps, 14f);
+            float scroll = maximum - 201f;
+            for (int i = 0; i < fps * 3; i++) {
+                scroll = GdxFrontendScreen.advanceScroll(scroll, maximum, step);
+            }
+            assertEquals(GdxFrontendScreen.STATS_PICKER_VIEW_BOTTOM,
+                    GdxFrontendScreen.statsPickerRowY(count - 1, scroll), fps + " Hz");
+            float target = maximum - 500f;
+            assertEquals(scroll, GdxFrontendScreen.advanceScroll(scroll, target, 0f));
+            for (int i = 0; i < fps * 3; i++) {
+                scroll = GdxFrontendScreen.advanceScroll(scroll, target, step);
+            }
+            assertEquals(target, scroll, fps + " Hz");
+        }
+    }
+
+    @Test
     void viewSelectorFitsBetweenHeaderAndContentWithoutOverlap() {
         float selectorTop = GdxFrontendScreen.STATS_MODE_SELECTOR_Y
                 + GdxFrontendScreen.STATS_MODE_SELECTOR_HEIGHT;

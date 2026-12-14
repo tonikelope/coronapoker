@@ -4660,6 +4660,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (perspectiveTable != null) {
                     layoutPerspectiveTable(deckCardHeight(communityCardWidth()));
                     perspectiveTable.prepareSurface();
+                    if (GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
+                        perspectiveTable.setArtworkMode(requestedCardRenderingMode());
+                        perspectiveTable.renderBackdrop(feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
+                                printedOnCloth(), Math.max(1, Gdx.graphics.getBackBufferWidth()),
+                                Math.max(1, Gdx.graphics.getBackBufferHeight()));
+                    }
                 }
             }
             case 12 -> {
@@ -4677,7 +4683,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             case 14 -> {
                 if (openingChipSlots != null) {
-                    perspectiveTable.prepareStandingChipLayer();
+                    if (creationChipColumn == GdxChipDenominations.COLUMN_COUNT) {
+                        perspectiveTable.prepareStandingChipLayer(tableChipFaces);
+                    }
                     openingChipSlots = null;
                 }
                 creationComplete = true;
@@ -4695,7 +4703,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void beginOpeningChipColumn(int column) {
         // Use the opening camera for the initial bounds. The normal cache
         // checks handle any change in stack, viewport or camera at handoff.
-        printedTableChipFace(column, GdxChipDenominations.color(column));
+        int color = GdxChipDenominations.color(column);
+        tableChipFaces[color] = printedTableChipFace(column, color);
         float diameter = GdxTableChipRack.diameter(communityCardWidth());
         for (int i = column; i < STACK_CHIP_ROTATION_VARIANTS; i += GdxChipDenominations.COLUMN_COUNT) {
             perspectiveTable.prepareStandingChip(diameter, stackChipRotationPhase(i));

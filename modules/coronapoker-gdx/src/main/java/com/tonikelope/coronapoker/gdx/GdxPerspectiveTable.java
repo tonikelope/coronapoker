@@ -571,11 +571,10 @@ final class GdxPerspectiveTable implements Disposable {
         }
     }
 
-    private void renderBackdrop(Texture felt, Texture logo, boolean stretch, float tileSpan,
+    void renderBackdrop(Texture felt, Texture logo, boolean stretch, float tileSpan,
             boolean cloth, int pixelWidth, int pixelHeight) {
         GL20 gl = Gdx.gl;
-        gl.glGetIntegerv(GL20.GL_FRAMEBUFFER_BINDING, framebufferBinding);
-        gl.glGetIntegerv(GL20.GL_VIEWPORT, viewportBinding);
+        saveBackdropTarget();
         try {
             if (backdrop == null || backdrop.getWidth() != pixelWidth
                     || backdrop.getHeight() != pixelHeight) {
@@ -599,10 +598,19 @@ final class GdxPerspectiveTable implements Disposable {
             backdropTileSpan = tileSpan;
         } finally {
             gl.glDisable(GL20.GL_DEPTH_TEST);
-            gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, framebufferBinding.get(0));
-            gl.glViewport(viewportBinding.get(0), viewportBinding.get(1),
-                    viewportBinding.get(2), viewportBinding.get(3));
+            restoreBackdropTarget();
         }
+    }
+
+    private void saveBackdropTarget() {
+        Gdx.gl.glGetIntegerv(GL20.GL_FRAMEBUFFER_BINDING, framebufferBinding);
+        Gdx.gl.glGetIntegerv(GL20.GL_VIEWPORT, viewportBinding);
+    }
+
+    private void restoreBackdropTarget() {
+        Gdx.gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, framebufferBinding.get(0));
+        Gdx.gl.glViewport(viewportBinding.get(0), viewportBinding.get(1),
+                viewportBinding.get(2), viewportBinding.get(3));
     }
 
     private GdxTableShaderPreparation shaderPreparation;
@@ -617,13 +625,18 @@ final class GdxPerspectiveTable implements Disposable {
         standingChipGeometry.prepare(diameter, rotation);
     }
 
-    void prepareStandingChipLayer() {
-        if (visiblePileCount == 0) return;
-        beginStandingChipLayer();
+    void prepareStandingChipLayer(Texture[] faces) {
+        if (visiblePileCount == 0 || backdrop == null) return;
+        // Exercise the real MSAA and resolve passes before the first swap.
+        // Reuse the opening background as scratch, never as the live table.
+        saveBackdropTarget();
+        backdropFelt = null;
         try {
-            chipShell.prepareLayer();
+            backdrop.begin();
+            drawStandingChipRack(faces, 1f, Color.WHITE, 0f);
+            backdrop.end();
         } finally {
-            chipShell.endPair();
+            restoreBackdropTarget();
         }
     }
 

@@ -400,12 +400,6 @@ final class GdxCardShell implements Disposable {
         }
     }
 
-    /** Reserve the cropped target without drawing into the lobby or advancing a presentation. */
-    void prepareLayer() {
-        ensureLayer(Gdx.graphics.getBackBufferWidth(), Gdx.graphics.getBackBufferHeight());
-        composites.batch(resolve);
-    }
-
     private void ensureLayer(int w, int h) {
         boolean cropped = regionWidth > 0;
         int neededWidth = cropped ? regionWidth : w;

@@ -237,15 +237,13 @@ final class GdxCrispButtonText {
         resolveFormattedAmountWithinBox(glyph, text, contentWidth, contentHeight, tiers, result, mode);
     }
 
-    /** Measure the result once in its native spacing. The roll shares those
-     * anchors, so reaching the result never triggers a second centering pass. */
+    /** Center one grid on the visible result. Each digit stays in its own
+     * column throughout the roll and all blinks, even next to a narrow 1. */
     static final class RollingAmount {
-        private static final int UNITS = 2; // hundreds, tens, units, point, tenths, hundredths
-        private final float[] centers = new float[6];
-        private final String result;
-        private final String template;
+        private final String result, template;
         private BitmapFont measured;
-        private float width, digit;
+        private char unit;
+        private float pitch, point, unitWidth, origin, width;
 
         RollingAmount(String result, boolean increasing) {
             this.result = result;
@@ -259,65 +257,73 @@ final class GdxCrispButtonText {
             } : result;
         }
 
-        private static int firstColumn(String text) {
-            int dot = text.indexOf('.');
-            return UNITS + 1 - (dot < 0 ? text.length() : dot);
+        private static char suffix(String text) {
+            char c = text.charAt(text.length() - 1);
+            return c == 'K' || c == 'M' || c == 'B' ? c : 0;
         }
 
-        private boolean measure(BitmapFont font) {
+        // Column zero is the units digit, one is the decimal point.
+        private float center(int column) {
+            if (column <= 0) return column * pitch;
+            if (column == 1) return (pitch + point) * .5f;
+            return (column - 1) * pitch + point;
+        }
+
+        private boolean measure(BitmapFont font, char suffix) {
             var data = font.getData();
-            var settled = new GlyphLayout(font, template);
-            if (settled.runs.size != 1 || settled.runs.first().glyphs.size != template.length()) return false;
-            var target = settled.runs.first();
-            width = settled.width;
-            digit = 0f;
+            float widest = 0f;
             for (char c = '0'; c <= '9'; c++) {
                 var g = data.getGlyph(c);
                 if (g == null) return false;
-                digit = Math.max(digit, Math.max(g.width, g.xadvance) * data.scaleX);
+                widest = Math.max(widest, g.width * data.scaleX);
             }
-            var point = data.getGlyph('.');
-            if (point == null) return false;
-            int first = firstColumn(template);
-            for (int i = 0; i < first; i++) centers[i] = (i - first + .5f) * digit;
-            float pen = 0f;
-            for (int i = 0; i < template.length(); i++) {
-                var g = target.glyphs.get(i);
-                pen += target.xAdvances.get(i);
-                centers[first + i] = pen + (g.xoffset + g.width * .5f) * data.scaleX;
-            }
-            float left = width;
-            for (int i = first + template.length(); i < centers.length; i++) {
-                float slot = i == UNITS + 1 ? point.xadvance * data.scaleX : digit;
-                centers[i] = left + slot * .5f;
-                left += slot;
-            }
+            var dot = data.getGlyph('.');
+            if (dot == null || (suffix != 0 && data.getGlyph(suffix) == null)) return false;
+            // If the roll crosses a denomination, reserve its full precision
+            // until the final denomination is reached.
+            String target = suffix(template) == suffix ? template : switch (suffix) {
+                case 'K' -> "000.00000K";
+                case 'M' -> "000.00000000M";
+                case 'B' -> "000.00000000000B";
+                default -> "000.00";
+            };
+            int length = target.length() - (suffix == 0 ? 0 : 1);
+            int decimal = target.indexOf('.');
+            if (decimal < 0) decimal = length;
+            pitch = widest;
+            point = Math.max(dot.width, dot.xadvance) * data.scaleX;
+            unitWidth = suffix == 0 ? 0f : data.getGlyph(suffix).width * data.scaleX;
+            origin = data.getGlyph(target.charAt(0)).width * data.scaleX * .5f - center(1 - decimal);
+            width = origin + center(length - decimal) + (suffix == 0
+                    ? data.getGlyph(target.charAt(length - 1)).width * data.scaleX * .5f
+                    : pitch * .5f + unitWidth);
             measured = font;
+            unit = suffix;
             return true;
         }
 
         void align(BitmapFont font, GlyphLayout layout, String text, float availableWidth) {
-            if (text.equals(result) || layout.runs.size != 1 || text.isEmpty()) return;
-            if (font != measured && !measure(font)) return;
+            if (layout.runs.size != 1 || text.isEmpty()) return;
+            if (!template.equals(result) && text.equals(result)) return;
             var run = layout.runs.first();
-            int first = firstColumn(text);
-            int last = first + text.length() - 1;
-            if (run.glyphs.size != text.length() || first < 0 || last >= centers.length) return;
-            float extent = Math.max(width * .5f - centers[first], centers[last] - width * .5f);
-            if (2f * extent + digit > availableWidth) return;
+            if (run.glyphs.size != text.length()) return;
+            char suffix = suffix(text);
+            if ((font != measured || suffix != unit) && !measure(font, suffix)) return;
+            int length = text.length() - (unit == 0 ? 0 : 1);
+            int decimal = text.indexOf('.');
+            if (decimal < 0) decimal = length;
+            float left = origin + center(1 - decimal) - pitch * .5f;
+            float right = origin + center(length - decimal) + pitch * .5f + unitWidth;
+            if (width - 2f * left > availableWidth || 2f * right - width > availableWidth) return;
 
             float pen = 0f;
-            float edge = Float.NEGATIVE_INFINITY;
             float scale = font.getData().scaleX;
             for (int i = 0; i < text.length(); i++) {
                 var g = run.glyphs.get(i);
-                // A changing 0 may be wider than the final 1. Give it room
-                // without displacing any earlier, already settled figures.
-                float x = Math.max(centers[first + i] - g.width * .5f * scale, edge);
-                float origin = x - g.xoffset * scale;
-                run.xAdvances.set(i, origin - pen);
-                pen = origin;
-                edge = x + g.width * scale;
+                float mid = i == length ? right - unitWidth * .5f : origin + center(i + 1 - decimal);
+                float x = mid - (g.xoffset + g.width * .5f) * scale;
+                run.xAdvances.set(i, x - pen);
+                pen = x;
             }
             layout.width = width;
         }

@@ -33038,8 +33038,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             local = summary.localBalance();
             net = local == null ? 0d : local.netResult();
             range = local == null ? null : finalAmountAnimationRange(local.totalBuyin(), local.finalStack());
-            // Compact K/M/B amounts have variable precision and keep their own fitted layout.
-            counter = range != null && Math.max(range[0], range[1]) < 1000d
+            counter = range != null
                     ? new GdxCrispButtonText.RollingAmount(mode.display(formatAmount(range[1])),
                             range[0] < range[1]) : null;
             title = finalSummaryTitle(summary.reason(), gameText);

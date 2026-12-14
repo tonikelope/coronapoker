@@ -2,7 +2,6 @@
 package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.math.Vector3;
-import java.util.SplittableRandom;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -350,9 +349,9 @@ final class GdxPlasticCardTest {
         assertEquals(0f, motion.freeEdge());
     }
 
-    @Test void draggingUsesThePressedThirdAndLeavesButtonRandomnessAlone() {
-        var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
-        var button = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
+    @Test void draggingUsesThePressedThirdAndTheNextButtonPeekIsCentred() {
+        var motion = new GdxPlasticCard.PeekMotion();
+        var button = new GdxPlasticCard.PeekMotion();
         for (float x : new float[]{.05f, .29f, .5f, .71f, .98f}) {
             motion.beginDrag(x);
             motion.drag(.4f, .02f);
@@ -369,16 +368,16 @@ final class GdxPlasticCardTest {
             motion.update(false, .4f);
             motion.update(true, .02f);
             button.update(true, .02f);
-            assertEquals(button.gripSkew(), motion.gripSkew());
+            assertEquals(0f, motion.gripSkew());
             assertEquals(button.lift(), motion.lift());
             motion.update(false, .4f);
             button.update(false, .4f);
         }
     }
 
-    @Test void onlyAPressAfterFullRestTakesANewGrip() {
-        var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
-        var reference = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
+    @Test void theCentreGripSurvivesInterruptionsAndFullRest() {
+        var motion = new GdxPlasticCard.PeekMotion();
+        var reference = new GdxPlasticCard.PeekMotion();
         motion.update(true, .05f);
         float firstLift = motion.lift(), firstGrip = motion.gripSkew();
         reference.update(true, .05f);
@@ -400,78 +399,64 @@ final class GdxPlasticCardTest {
         assertEquals(0f, motion.lift());
         motion.update(true, .05f);
         reference.update(true, .05f);
-        assertNotEquals(firstGrip, motion.gripSkew());
+        assertEquals(0f, motion.gripSkew());
         assertEquals(firstLift, motion.lift());
         assertEquals(reference.gripSkew(), motion.gripSkew());
         assertEquals(reference.lift(), motion.lift());
     }
 
-    @Test void successivePeeksMoveTheContactAcrossTheEdgeOnlyAfterReleaseAndRest() {
-        var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(325));
-        int zones = 0;
-        float previous = 0f;
-        for (int i = 0; i < 100; i++) {
-            motion.update(true, .02f);
-            float grip = motion.gripSkew();
-            assertTrue(Math.abs(grip) <= .8f);
-            if (i > 0) assertTrue(Math.abs(previous - grip) >= .43f);
-            zones |= grip < -.5f ? 1 : grip > .5f ? 2 : 4;
-            motion.drag(.7f, .02f);
-            motion.update(false, .15f);
-            motion.update(true, .01f);
-            assertEquals(grip, motion.gripSkew());
-            for (int j = 0; j < 20; j++) motion.update(false, .02f);
-            assertEquals(0f, motion.lift());
-            previous = grip;
-        }
-        assertEquals(7, zones);
-    }
-
-    @Test void varyingTheGripPreservesTheOriginalLiftAndReleaseAtEveryFrame() {
-        var a = new GdxPlasticCard.PeekMotion(new SplittableRandom(21));
-        var b = new GdxPlasticCard.PeekMotion(new SplittableRandom(47));
-        for (int frame = 1; frame <= 100; frame++) {
-            boolean held = frame <= 75;
-            a.update(held, 1f / 60f);
-            b.update(held, 1f / 60f);
-            if (held) {
-                double t = frame / 60.0;
-                assertEquals(1.0 - (1.0 + 12.0 * t) * Math.exp(-12.0 * t), a.lift(), .00011);
-                assertNotEquals(a.gripSkew(), b.gripSkew());
+    @Test void repeatedButtonPeeksLiftBothEdgesTogetherAtTheOriginalSpeed() {
+        var motion = new GdxPlasticCard.PeekMotion();
+        var shape = new GdxPlasticCard.UncoverShape();
+        var left = new Vector3();
+        var right = new Vector3();
+        var normal = new Vector3();
+        for (int attempt = 0; attempt < 10; attempt++) {
+            for (int frame = 1; frame <= 100; frame++) {
+                boolean held = frame <= 75;
+                motion.update(held, 1f / 60f);
+                if (held) {
+                    double t = frame / 60.0;
+                    assertEquals(1.0 - (1.0 + 12.0 * t) * Math.exp(-12.0 * t), motion.lift(), .00011);
+                }
+                if (motion.lift() == 0f) continue;
+                assertEquals(0f, motion.gripSkew());
+                shape.set(motion.lift(), 0f, .5f, motion.freeEdge(), motion.gripSkew());
+                shape.samplePacket(left, normal, 100f, 140f, -60f, 60f, 0f);
+                shape.samplePacket(right, normal, 100f, 140f, 60f, 60f, 0f);
+                assertEquals(left.y, right.y, .00001f);
+                assertEquals(left.z, right.z, .00001f);
             }
-            assertEquals(a.lift(), b.lift());
-            assertEquals(a.freeEdge(), b.freeEdge());
+            assertEquals(0f, motion.lift());
         }
-        assertEquals(0f, a.lift());
     }
 
-    @Test void gesturesVaryBetweenLiftsButShareTheSameReadingPoseAndFrameRateIndependentPath() {
+    @Test void centredPeeksKeepTheReadingPoseAndFrameRateIndependentPath() {
         var shape = new GdxPlasticCard.UncoverShape();
         var point = new Vector3();
         var normal = new Vector3();
         var expected = new Vector3();
         shape.set(1f, 0f);
         shape.samplePacket(expected, normal, 100f, 140f, -60f, 60f, 0f);
-        for (int seed = 0; seed < 32; seed++) {
-            var slow = new GdxPlasticCard.PeekMotion(new SplittableRandom(seed));
-            var fast = new GdxPlasticCard.PeekMotion(new SplittableRandom(seed));
-            for (int frame = 0; frame < 60; frame++) {
-                slow.update(true, 1f / 30f);
-                for (int i = 0; i < 8; i++) fast.update(true, 1f / 240f);
-                assertEquals(slow.lift(), fast.lift(), .0001f);
-                assertEquals(slow.gripSkew(), fast.gripSkew());
-            }
-            assertEquals(1f, fast.lift());
-            shape.set(fast.lift(), 0f, .5f, fast.freeEdge(), fast.gripSkew());
-            shape.samplePacket(point, normal, 100f, 140f, -60f, 60f, 0f);
-            assertEquals(expected, point);
+        var slow = new GdxPlasticCard.PeekMotion();
+        var fast = new GdxPlasticCard.PeekMotion();
+        for (int frame = 0; frame < 60; frame++) {
+            slow.update(true, 1f / 30f);
+            for (int i = 0; i < 8; i++) fast.update(true, 1f / 240f);
+            assertEquals(slow.lift(), fast.lift(), .0001f);
+            assertEquals(0f, slow.gripSkew());
+            assertEquals(0f, fast.gripSkew());
         }
+        assertEquals(1f, fast.lift());
+        shape.set(fast.lift(), 0f, .5f, fast.freeEdge(), fast.gripSkew());
+        shape.samplePacket(point, normal, 100f, 140f, -60f, 60f, 0f);
+        assertEquals(expected, point);
     }
 
     @Test void aHeldPeekAbsorbsTheLastDownwardPushBeforeLiftingAgain() {
         for (int fps : new int[]{30, 60, 120, 144, 240}) {
             float dt = 1f / fps;
-            var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(21));
+            var motion = new GdxPlasticCard.PeekMotion();
             motion.update(true, dt);
             float grip = motion.gripSkew();
             motion.drag(1f, dt);

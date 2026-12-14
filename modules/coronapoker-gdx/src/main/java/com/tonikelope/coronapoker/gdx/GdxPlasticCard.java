@@ -4,7 +4,6 @@ package com.tonikelope.coronapoker.gdx;
 import com.badlogic.gdx.math.Interpolation;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector3;
-import java.util.SplittableRandom;
 
 /** Inextensible transverse arcs with a small corner lead for a plastic card. */
 final class GdxPlasticCard {
@@ -38,14 +37,8 @@ final class GdxPlasticCard {
 
         // Presentation only. Both sheets are in one grip, including a catch
         // during their return. A drag can reach the felt without letting go.
-        private final SplittableRandom gestures;
-        private int lastButtonGrip = -1;
         private boolean gripping;
         private float gripSkew;
-
-        PeekMotion() { this(new SplittableRandom()); }
-
-        PeekMotion(SplittableRandom gestures) { this.gestures = gestures; }
 
         void beginDrag(float across) {
             // Catching a returning pair must not twist it mid-air. Only a
@@ -55,17 +48,6 @@ final class GdxPlasticCard {
             // Positive skew lifts the left edge first in packet coordinates.
             gripSkew = across < 1f / 3f ? DEFAULT_SKEW
                     : across > 2f / 3f ? -DEFAULT_SKEW : 0f;
-        }
-
-        private void takeButtonGrip() {
-            if (gripping) return;
-            // Shift thumb pressure between the left, centre and right.
-            // Avoid two nearly identical grips in a row without making the
-            // corners alternate predictably. The lift and spring are unchanged.
-            lastButtonGrip = lastButtonGrip < 0 ? gestures.nextInt(3)
-                    : (lastButtonGrip + 1 + gestures.nextInt(2)) % 3;
-            gripSkew = (lastButtonGrip - 1) * DEFAULT_SKEW + .24f * (gestures.nextFloat() - .5f);
-            gripping = true;
         }
 
         float gripSkew() { return gripping ? gripSkew : DEFAULT_SKEW; }
@@ -95,7 +77,10 @@ final class GdxPlasticCard {
             }
             float dt = held ? Math.min(delta, .05f) : delta;
             if (held) {
-                takeButtonGrip();
+                // The button and shortcut lift from the centre. Preserve a
+                // live drag's grip if the shortcut takes over mid-gesture.
+                if (!gripping) gripSkew = 0f;
+                gripping = true;
                 bend.follow(1f, 12f, dt);
             } else {
                 bend.release(dt);

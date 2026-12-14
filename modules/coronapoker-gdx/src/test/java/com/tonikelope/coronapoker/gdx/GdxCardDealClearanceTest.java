@@ -15,7 +15,7 @@ final class GdxCardDealClearanceTest {
     private static final float ASPECT = 88f / 63f;
     private static final float BOARD_CARD = 140f;
     private static final float CAMERA_CENTER = BOARD_Y + BOARD_CARD * ASPECT * .14f;
-    private static final float POCKET_CARD = 184f;
+    private static final float POCKET_CARD = 184f; // Oversized stress case, also test the live board width.
     private static final float REST = .72f;
     private static final float DIAMETER = GdxTableChipRack.diameter(BOARD_CARD);
     private static final int[][] RACK_HEIGHTS = {
@@ -46,15 +46,17 @@ final class GdxCardDealClearanceTest {
                     for (int slot = 0; slot < 5; slot++) {
                         Vector3 target = new Vector3((slot - 2f) * (BOARD_CARD + 18f),
                                 0f, 0f);
-                        verify(table, screenX, screenY, target, BOARD_CARD, slot, 0f, piles,
+                        verify(table, screenX, screenY, target, BOARD_CARD, slot, 0f, true, piles,
                                 players + "/" + dealer + " board " + slot + " layout " + layout);
                     }
-                    for (int slot = 0; slot < 2; slot++) {
-                        Vector3 target = new Vector3((slot == 0 ? .18f : -.18f) * POCKET_CARD,
-                                GdxPerspectiveTable.pocketLayerHeight(slot, POCKET_CARD), handZ);
-                        verify(table, screenX, screenY, target, POCKET_CARD, slot,
-                                slot == 0 ? -3f : 3f, piles,
-                                players + "/" + dealer + " pocket " + slot + " layout " + layout);
+                    for (float width : new float[]{BOARD_CARD, POCKET_CARD}) {
+                        for (int slot = 0; slot < 2; slot++) {
+                            Vector3 target = new Vector3((slot == 0 ? .18f : -.18f) * width,
+                                    GdxPerspectiveTable.pocketLayerHeight(slot, width), handZ);
+                            verify(table, screenX, screenY, target, width, slot,
+                                    slot == 0 ? -3f : 3f, false, piles,
+                                    players + "/" + dealer + " pocket " + slot + " width " + width + " layout " + layout);
+                        }
                     }
                 }
             }
@@ -229,7 +231,7 @@ final class GdxCardDealClearanceTest {
     }
 
     private static void verify(GdxPerspectiveTable table, float x, float y, Vector3 target,
-            float width, int slot, float restAngle, List<GdxCardDealMotion.Pile> piles, String caseName) {
+            float width, int slot, float restAngle, boolean community, List<GdxCardDealMotion.Pile> piles, String caseName) {
         Vector3 from = new Vector3();
         table.dealOrigin(from, x, y, width);
         float startAngle = (slot & 1) == 0 ? -18f : 18f;
@@ -239,15 +241,15 @@ final class GdxCardDealClearanceTest {
                 Math.min(from.x, -WIDTH * .5f + width * .5f),
                 Math.max(from.x, WIDTH * .5f - width * .5f),
                 Math.min(rear, from.z), Math.max(front, from.z));
-        var route = width == BOARD_CARD
+        var route = community
                 ? GdxCardDealMotion.planCommunity(from, target, width, width * ASPECT,
                         startAngle, restAngle, REST, piles, bounds)
                 : GdxCardDealMotion.plan(from, target, width, width * ASPECT,
                         startAngle, restAngle, REST, piles, bounds);
-        if (width == BOARD_CARD) {
+        if (community) {
             assertTrue(route.approachesAtFeltHeight(), caseName + " needs a clear slide: " + route);
         }
-        checkSweep(from, target, width, startAngle, restAngle, route, width == BOARD_CARD, piles, caseName);
+        checkSweep(from, target, width, startAngle, restAngle, route, community, piles, caseName);
     }
 
     private static void checkSweep(Vector3 from, Vector3 to, float width, float startAngle,

@@ -1012,14 +1012,8 @@ final class GdxPerspectiveTable implements Disposable {
                 : progress;
         GdxCardDealMotion.sample(dealPosition, plan.source, dealTarget, pathProgress, w, plan.route, community);
         float angle = GdxCardDealMotion.angle(startAngle, fan, pathProgress, plan.route);
-        float shadow = .35f;
-        if (community) {
-            float heightFraction = MathUtils.clamp((dealPosition.y - dealTarget.y) / (w * .15f), 0f, 1f);
-            float distanceFromFelt = Interpolation.smooth.apply(heightFraction);
-            shadow = MathUtils.lerp(1f, shadow, distanceFromFelt);
-        }
         drawFlexibleFlight(back, dealPosition.x, dealPosition.z, w, h, angle,
-                dealPosition.y, plan.route.airborne(pathProgress), plan.style.bend(), shadow);
+                dealPosition.y, plan.route.airborne(pathProgress), plan.style.bend(), community);
     }
 
     void dealOrigin(Vector3 out, float screenX, float screenY, float cardWidth) {
@@ -1554,29 +1548,35 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     private void drawFlexibleFlight(Texture back, float cx, float cz,
-            float w, float h, float fan, float lift, float progress, float bend, float shadow) {
-        if (shadow > 0f) drawContact(back, cx, cz, w, h, fan, shadow);
+            float w, float h, float fan, float lift, float progress, float bend, boolean community) {
         meshColumns = 1;
         meshRows = CARD_STRIPS;
         cardWorldThickness = GdxPlasticCard.thickness(w);
         cardGrid.clear();
+        shadowGrid.clear();
+        float cosine = MathUtils.cosDeg(fan), sine = MathUtils.sinDeg(fan);
+        float meshWidth = w * EDGE_MARGIN_SCALE;
         for (int row = 0; row <= meshRows; row++) {
+            // The bend is cylindrical. Both edges share one height and depth.
             float v = row / (float) meshRows;
-            putFlight(cx, cz, w, h, fan, lift, progress, bend, 0f, v);
-            putFlight(cx, cz, w, h, fan, lift, progress, bend, 1f, v);
+            GdxPlasticCard.flight(cardSample, meshWidth, h * EDGE_MARGIN_SCALE, 1f, v, progress, bend);
+            float elevation = lift + cardSample.y;
+            for (int side = 0; side <= 1; side++) {
+                float dx = side == 0 ? -cardSample.x : cardSample.x;
+                float x = dx * cosine - cardSample.z * sine;
+                float z = dx * sine + cardSample.z * cosine;
+                put(cardGrid, cx + x, CARD_REST_HEIGHT + elevation, cz + z, side, v, 1f);
+                // Use the receiving surface's exact contact shadow from the
+                // start. At touchdown the last moving frame matches the next pass.
+                if (community) {
+                    putBoardShadow(cx, cz, x, z, side, v, elevation, w);
+                } else {
+                    putPocketShadow(cx + x, cz + z, side, v, elevation, meshWidth);
+                }
+            }
         }
+        renderPocket(CARD_CONTACT_MATERIAL, back, back, community ? .16f : .20f, h / w);
         renderPocket(4, back, back, 1f, h / w);
-    }
-
-    private void putFlight(float cx, float cz, float w, float h, float fan,
-            float lift, float progress, float bend, float u, float v) {
-        GdxPlasticCard.flight(cardSample, w * EDGE_MARGIN_SCALE,
-                h * EDGE_MARGIN_SCALE, u, v, progress, bend);
-        float cosine = MathUtils.cosDeg(fan);
-        float sine = MathUtils.sinDeg(fan);
-        put(cardGrid, cx + cardSample.x * cosine - cardSample.z * sine,
-                CARD_REST_HEIGHT + lift + cardSample.y,
-                cz + cardSample.x * sine + cardSample.z * cosine, u, v, 1f);
     }
 
     void beginBoardCardPass(boolean trackPixels) {
@@ -1693,11 +1693,15 @@ final class GdxPerspectiveTable implements Disposable {
                 cz + cardSample.z, u, v, 1f);
         // Project the curved sheet along the light direction. Match the
         // resting contact footprint exactly as the last corner comes down.
-        float lift = Math.max(0f, cardSample.y);
+        putBoardShadow(cx, cz, cardSample.x, cardSample.z, u, v, Math.max(0f, cardSample.y), w);
+    }
+
+    private void putBoardShadow(float cx, float cz, float x, float z, float u, float v,
+            float lift, float w) {
         float margin = 1.10f / EDGE_MARGIN_SCALE;
         float weight = 1f / (1f + 4f * lift / w);
-        put(shadowGrid, cx + cardSample.x * margin + .45f + lift * .31f, .32f,
-                cz + cardSample.z * margin + 1.2f - lift * .36f, u, v, weight);
+        put(shadowGrid, cx + x * margin + .45f + lift * .31f, .32f,
+                cz + z * margin + 1.2f - lift * .36f, u, v, weight);
     }
 
     private void fillPocket(float x, float z, float w, float h, float fan,
@@ -1742,12 +1746,12 @@ final class GdxPerspectiveTable implements Disposable {
             wz = z + sine * cardSample.x + cosine * cardSample.z;
         }
         put(cardGrid, wx, CARD_REST_HEIGHT + cardSample.y, wz, u, v, light);
-        if (shadow) {
-            wx += cardSample.y * 0.31f;
-            wz -= cardSample.y * 0.36f;
-            float shadowLight = (float) Math.exp(-cardSample.y / (w * 0.24f));
-            put(shadowGrid, wx, 0.32f, wz, u, v, shadowLight);
-        }
+        if (shadow) putPocketShadow(wx, wz, u, v, cardSample.y, w);
+    }
+
+    private void putPocketShadow(float x, float z, float u, float v, float lift, float w) {
+        float light = (float) Math.exp(-lift / (w * 0.24f));
+        put(shadowGrid, x + lift * .31f, .32f, z - lift * .36f, u, v, light);
     }
 
     private void renderPocket(int material, Texture top, Texture bottom, float opacity, float aspect) {

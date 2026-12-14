@@ -13094,6 +13094,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return !secretFeltTexture && !"madera".equals(loadedFelt);
     }
 
+    static void setFlatPrintRegion(ShaderProgram shader, float width, float height, float w, float h,
+            float span) {
+        // The tiled felt starts at the bottom, the logo at the top.
+        float x = width * TABLE_LOGO_X - w * .5f;
+        float y = height * TABLE_LOGO_Y - h * .5f;
+        shader.setUniformf("u_clothRegion", x / span, (y + h) / span, w / span, -h / span);
+    }
+
     private void drawTableBranding(float height) {
         if (perspectiveActive) return; // The moving camera also owns the print.
         float w = TABLE_LOGO_WIDTH;
@@ -13109,9 +13117,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.begin();
         if (cloth) {
             tablePrintShader.setUniformi("u_cloth", 1);
-            // The tiled felt starts at the bottom, the logo at the top.
-            tablePrintShader.setUniformf("u_clothRegion", x / feltTileSpan, (y + h) / feltTileSpan,
-                    w / feltTileSpan, -h / feltTileSpan);
+            setFlatPrintRegion(tablePrintShader, viewport.getWorldWidth(), height, w, h, feltTileSpan);
         }
         batch.setColor(Color.WHITE);
         batch.draw(logo, x, y, w, h);

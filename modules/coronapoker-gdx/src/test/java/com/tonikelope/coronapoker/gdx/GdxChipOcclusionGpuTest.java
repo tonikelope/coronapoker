@@ -381,6 +381,20 @@ class GdxChipOcclusionGpuTest {
             pixels++;
         }
         assertTrue(pixels > 500 && pixels < W * H / 20, "One visible decal");
+        // Opaque green ink on a red table. The first moving frame must still
+        // match the flat artwork, before the table lighting takes over.
+        int lastGreen = 255;
+        for (float progress : new float[]{.0001f, .25f, .5f, .75f, .9999f, 1f}) {
+            renderer.moveCamera(progress);
+            ScreenUtils.clear(Color.RED);
+            renderer.drawBackdrop(batch, felt, logo, false, 64f, false, W, H, progress);
+            byte[] sample = ScreenUtils.getFrameBufferPixels(Math.round(.22f * W), Math.round(.55f * H), 1, 1, false);
+            int green = sample[1] & 255;
+            assertTrue(green <= lastGreen + 1 && lastGreen - green <= 12, "Sudden change at " + progress);
+            if (progress < .001f) assertTrue(green >= 254);
+            lastGreen = green;
+        }
+        assertTrue(lastGreen < 240 && lastGreen > 190);
         renderer.moveCamera(.5f);
         ScreenUtils.clear(Color.RED);
         renderer.drawBackdrop(batch, felt, logo, false, 64f, true, W, H, .5f);

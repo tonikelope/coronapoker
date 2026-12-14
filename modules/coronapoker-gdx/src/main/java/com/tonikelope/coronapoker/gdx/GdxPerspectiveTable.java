@@ -123,6 +123,8 @@ final class GdxPerspectiveTable implements Disposable {
             uniform vec4 u_chipPreviewTint;
             uniform vec2 u_repeat;
             uniform vec4 u_decalOnFelt;
+            uniform vec4 u_clothRegion;
+            uniform float u_printProgress;
             uniform float u_clothPrint;
             uniform float u_opacity;
             uniform float u_aspect;
@@ -245,7 +247,21 @@ final class GdxPerspectiveTable implements Disposable {
                     surface = vec4(texture2D(u_texture, v_uv * u_repeat).rgb, 1.0);
                 }
                 float vignette = 1.0 - 0.21 * length((feltUV - 0.5) * vec2(0.8, 1.21));
-                gl_FragColor = vec4(surface.rgb * v_light * vignette, surface.a);
+                vec4 projected = vec4(surface.rgb * v_light * vignette, surface.a);
+                // One moving decal. Fade the ink treatment with the camera, so the
+                // first degree of tilt does not switch the filter, weave and light.
+                if (u_material == 10 && u_printProgress < 1.0) {
+                    vec4 flatInk;
+                    if (u_clothPrint > 0.5) {
+                        flatInk = sampleProjectedCard(u_reverse, v_uv, u_aspect, 0.0);
+                        vec2 uv = u_clothRegion.xy + v_uv * u_clothRegion.zw;
+                        flatInk.rgb = printedInk(flatInk.rgb, u_texture, uv);
+                    } else {
+                        flatInk = texture2D(u_reverse, v_uv);
+                    }
+                    projected = mix(flatInk, projected, u_printProgress);
+                }
+                gl_FragColor = projected;
             }
             """;
 
@@ -546,6 +562,11 @@ final class GdxPerspectiveTable implements Disposable {
         batch.end();
         if (baked == null) {
             begin(0, felt, logo, 1f);
+            if (cloth) {
+                float w = CoronaPokerGdxTable.TABLE_LOGO_WIDTH;
+                float h = w * logo.getHeight() / logo.getWidth();
+                CoronaPokerGdxTable.setFlatPrintRegion(shader, width, height, w, h, tileSpan);
+            }
             drawDecal(logo);
         }
     }
@@ -678,6 +699,7 @@ final class GdxPerspectiveTable implements Disposable {
         decalProjection.set(view).translate(x, .02f, z).scale(w, 1f, h);
         shader.setUniformMatrix("u_projection", decalProjection);
         shader.setUniformi("u_material", 10);
+        shader.setUniformf("u_printProgress", cameraProgress);
         shader.setUniformf("u_aspect", h / w);
         shader.setUniformf("u_decalOnFelt", .5f + x / feltWidth, (z - rearEdge) / feltDepth,
                 w / feltWidth, h / feltDepth);

@@ -23,6 +23,82 @@ final class GdxPlasticCard {
         return angles[i] + (angles[i + 1] - angles[i]) * (cell - i);
     }
 
+    /** The thumb releases the edge before the body of the sheet has flattened. */
+    static final class PeekMotion {
+        // Damped angular frequency in rad/s. A fully lifted pair makes
+        // contact in about 260 ms, without a second swing through the felt.
+        private static final double RELEASE_FREQUENCY = 9.5;
+        private static final double RELEASE_DECAY = 11.5;
+        private static final float EDGE_RATE = 32f;
+        private final Mode bend = new Mode();
+        private final Mode unloaded = new Mode();
+
+        float lift() { return bend.position; }
+        float freeEdge() { return unloaded.position; }
+
+        void cover() {
+            bend.reset();
+            unloaded.reset();
+        }
+
+        void update(boolean held, float delta) {
+            if (delta <= 0f || (!held && bend.position == 0f)) return;
+            // Do not skip past first contact when resuming after a long frame.
+            if (!held && delta >= Math.PI / RELEASE_FREQUENCY) {
+                cover();
+                return;
+            }
+            float dt = held ? Math.min(delta, .05f) : delta;
+            if (held) bend.follow(1f, 12f, dt);
+            else bend.release(dt);
+            if (bend.position <= 0f) cover();
+            else unloaded.follow(held ? 0f : 1f, EDGE_RATE, dt);
+        }
+
+        void drag(float amount, float delta) {
+            float previous = bend.position;
+            bend.position = MathUtils.clamp(amount, 0f, 1f);
+            if (bend.position == 0f) {
+                cover();
+                return;
+            }
+            // Follow the pointer exactly. Carry a downward push into the
+            // release, but never expose more of a card after a manual drag.
+            bend.velocity = delta > 0f ? MathUtils.clamp((bend.position - previous) / delta, -4f, 0f) : 0f;
+            unloaded.follow(0f, EDGE_RATE, delta);
+        }
+
+        private static final class Mode {
+            private float position, velocity;
+
+            void reset() { position = velocity = 0f; }
+
+            // Critically damped response while following the thumb.
+            void follow(float target, float rate, float dt) {
+                float offset = position - target;
+                if (dt <= 0f || (offset == 0f && velocity == 0f)) return;
+                float c = velocity + rate * offset;
+                float decay = (float) Math.exp(-rate * dt);
+                position = target + (offset + c * dt) * decay;
+                velocity = (velocity - rate * c * dt) * decay;
+                if (Math.abs(position - target) < .0001f && Math.abs(velocity) < .005f) {
+                    position = target;
+                    velocity = 0f;
+                }
+            }
+
+            // Free motion until the first contact with the felt.
+            void release(float dt) {
+                double w = RELEASE_FREQUENCY, rate = RELEASE_DECAY;
+                double decay = Math.exp(-rate * dt);
+                double cosine = Math.cos(w * dt), sine = Math.sin(w * dt) / w;
+                double c = velocity + rate * position;
+                velocity = (float) (decay * (velocity * cosine - (rate * c + w * w * position) * sine));
+                position = (float) (decay * (position * cosine + c * sine));
+            }
+        }
+    }
+
     /**
      * Inextensible sheet with a broad cylindrical bend and gently ramped
      * curvature at the contact line and grip. The profile is integrated in
@@ -37,12 +113,15 @@ final class GdxPlasticCard {
         private final double[] forward = new double[STEPS + 1];
         private final double[] up = new double[STEPS + 1];
         private final double[] turn = new double[STEPS + 1];
-        private float amount = Float.NaN;
+        private float amount = Float.NaN, lastFreeEdge;
 
-        void set(float lift) {
+        void set(float lift) { set(lift, 0f); }
+
+        void set(float lift, float freeEdge) {
             lift = MathUtils.clamp(lift, 0f, 1f);
-            if (lift == amount) return;
+            if (lift == amount && freeEdge == lastFreeEdge) return;
             amount = lift;
+            lastFreeEdge = freeEdge;
             if (lift < 0.00001f) return;
             double tip = Math.toRadians(155.0) * lift;
             // Initially the fingers curl just the near end. As the hand rises,
@@ -56,7 +135,14 @@ final class GdxPlasticCard {
                 double integrated = q < ramp ? q * q / (2.0 * ramp)
                         : q > 1.0 - ramp ? 1.0 - ramp - (1.0 - q) * (1.0 - q) / (2.0 * ramp)
                         : q - ramp * .5;
+                // Releasing the near edge removes its bending moment before
+                // the body of the sheet has come to rest. Taper curvature
+                // towards that edge while integrating the same material length.
                 double angle = tip * integrated / (1.0 - ramp);
+                if (freeEdge > 0f) {
+                    double s = integrated / (1.0 - ramp);
+                    angle *= 1.0 - .23 * freeEdge * s * s;
+                }
                 double previous = turn[i - 1];
                 forward[i] = forward[i - 1] + ds * .5 * (Math.cos(previous) + Math.cos(angle));
                 up[i] = up[i - 1] + ds * .5 * (Math.sin(previous) + Math.sin(angle));
@@ -100,7 +186,7 @@ final class GdxPlasticCard {
         private final PeekShape peek = new PeekShape();
         private final double[] z = new double[STEPS + 1], y = new double[STEPS + 1];
         private final double[] angle = new double[STEPS + 1];
-        private float lastLift = Float.NaN, lastTurn = Float.NaN;
+        private float lastLift = Float.NaN, lastTurn = Float.NaN, lastFreeEdge;
         private double floor;
         private float axisX, axisZ;
         private float minimumV, range, lastExtent = Float.NaN;
@@ -108,19 +194,24 @@ final class GdxPlasticCard {
         void set(float lift, float turn) { set(lift, turn, .5f); }
 
         void set(float lift, float turn, float extent) {
-            if (lift == lastLift && turn == lastTurn && extent == lastExtent) return;
+            set(lift, turn, extent, 0f);
+        }
+
+        void set(float lift, float turn, float extent, float freeEdge) {
+            if (lift == lastLift && turn == lastTurn && extent == lastExtent && freeEdge == lastFreeEdge) return;
+            lastFreeEdge = freeEdge;
             lastExtent = extent;
             minimumV = .5f - extent;
             range = 2f * extent;
             lastLift = lift;
             lastTurn = turn;
-            peek.set(lift);
+            peek.set(lift, freeEdge);
             // Thumb pressure starts off centre, then spreads along the edge.
             // Rotate the bend axis of the entire packet, never the two cards
             // independently. The supported end and the final reading angle stay put.
             double phase = Math.min(1.0, turn / .90);
             double travel = gripTravel(phase);
-            double oblique = .68 * lift * (1.0 - lift) * (1.0 - lift) * (1.0 - travel);
+            double oblique = .68 * lift * (1.0 - lift) * (1.0 - lift) * (1.0 - travel) * (1.0 - freeEdge);
             axisX = (float) -Math.sin(oblique);
             axisZ = (float) Math.cos(oblique);
             // The hand turns both cards together. Their stored peek curvature

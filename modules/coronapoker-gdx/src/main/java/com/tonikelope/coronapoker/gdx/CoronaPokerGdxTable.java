@@ -15966,7 +15966,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             stopPocketPeekInput();
             perspectiveTable.updatePeek(false, Gdx.graphics.getDeltaTime());
         } else if (!Float.isNaN(pocketPeekDragAmount)) {
-            perspectiveTable.dragPeek(pocketPeekDragAmount);
+            perspectiveTable.dragPeek(pocketPeekDragAmount, Gdx.graphics.getDeltaTime());
         } else {
             perspectiveTable.updatePeek(pocketPeekRequested(), Gdx.graphics.getDeltaTime());
         }

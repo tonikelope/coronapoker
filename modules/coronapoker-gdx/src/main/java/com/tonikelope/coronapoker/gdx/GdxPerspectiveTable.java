@@ -312,8 +312,7 @@ final class GdxPerspectiveTable implements Disposable {
     private float rearEdge;
     private float feltWidth;
     private float feltDepth;
-    private float peek;
-    private float peekVelocity;
+    private final GdxPlasticCard.PeekMotion peek = new GdxPlasticCard.PeekMotion();
     private float artworkSampling;
     private float cameraProgress = Float.NaN;
 
@@ -338,10 +337,13 @@ final class GdxPerspectiveTable implements Disposable {
 
     private final GdxPlasticCard.UncoverShape uncoverShape = new GdxPlasticCard.UncoverShape();
     private final GdxPlasticCard.CommunityTurn communityTurn = new GdxPlasticCard.CommunityTurn();
-    private float uncoverStartPeek;
+    private float uncoverStartPeek, uncoverFreeEdge;
     private boolean uncoveringPacket;
 
-    void beginPocketUncover() { uncoverStartPeek = peek; }
+    void beginPocketUncover() {
+        uncoverStartPeek = peek.lift();
+        uncoverFreeEdge = peek.freeEdge();
+    }
 
     void preparePocket(float aspect) {
         pocketShell.prepare(POCKET_COLUMNS, CARD_STRIPS, aspect);
@@ -487,36 +489,22 @@ final class GdxPerspectiveTable implements Disposable {
         boardShell.setSupersamplingAllowed(supersample);
     }
 
-    float peekAmount() { return peek; }
+    float peekAmount() { return peek.lift(); }
 
     void updatePeek(boolean held, float delta) {
-        // Exact critically damped response. Smooth velocity on reversal and
-        // frame-rate-independent settling, without a rubber-like bounce.
-        float dt = MathUtils.clamp(delta, 0f, 0.05f);
-        float target = held ? 1f : 0f;
-        float omega = held ? 12f : 17f;
-        float offset = peek - target;
-        float c = peekVelocity + omega * offset;
-        float decay = (float) Math.exp(-omega * dt);
-        peek = target + (offset + c * dt) * decay;
-        peekVelocity = (peekVelocity - omega * c * dt) * decay;
-        if (Math.abs(peek - target) < 0.0001f && Math.abs(peekVelocity) < 0.005f) {
-            peek = target;
-            peekVelocity = 0f;
-        }
+        peek.update(held, delta);
     }
 
-    void dragPeek(float amount) {
-        peek = MathUtils.clamp(amount, 0f, 1f);
-        peekVelocity = 0f;
+    void dragPeek(float amount, float delta) {
+        peek.drag(amount, delta);
     }
 
     void coverCards() {
-        dragPeek(0f);
+        peek.cover();
     }
 
     boolean peeking() {
-        return peek > 0f;
+        return peek.lift() > 0f;
     }
 
     void drawBackdrop(SpriteBatch batch, Texture felt, boolean stretch, float tileSpan,
@@ -875,10 +863,10 @@ final class GdxPerspectiveTable implements Disposable {
         Vector3 center = pocketAt(x, y, cardWidth, slot, publicFace ? 1f : 0f);
         float cx = center.x;
         float cz = center.z;
-        float lift = publicFace || face == back ? 0f : peek;
+        float lift = publicFace || face == back ? 0f : peek.lift();
         if (!publicFace) cx += (pose.x() - GdxPocketOrder.Pose.resting(slot).x()) * cardWidth * cameraProgress;
         // The finger lifts the near edge while the back rests on the felt.
-        uncoverShape.set(lift, 0f);
+        uncoverShape.set(lift, 0f, .5f, lift == 0f ? 0f : peek.freeEdge());
         angle = MathUtils.lerp(angle, publicFace ? -angle : pose.fan(), cameraProgress);
         float meshWidth = cardWidth * EDGE_MARGIN_SCALE;
         float meshHeight = cardHeight * EDGE_MARGIN_SCALE;
@@ -918,7 +906,7 @@ final class GdxPerspectiveTable implements Disposable {
                 MathUtils.lerp(coveredFan(slot), fan, spread) * fanScale, cameraProgress);
         float angle = Math.abs(bendingFan);
         float extent = .5f * (MathUtils.cosDeg(angle) + w / h * MathUtils.sinDeg(angle));
-        uncoverShape.set(lift, turn, extent);
+        uncoverShape.set(lift, turn, extent, uncoverFreeEdge);
         try {
             fillPocket(cx, cz, w * EDGE_MARGIN_SCALE, h * EDGE_MARGIN_SCALE,
                     bendingFan, lift, true);

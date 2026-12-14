@@ -272,6 +272,94 @@ final class GdxPlasticCardTest {
         assertEquals(56f, at.z, 0.001f);
     }
 
+    @Test void aReleasedPeekLandsOnceAtTheSameTimeAcrossFrameRates() {
+        for (float lift : new float[]{.15f, .5f, 1f}) {
+            float reference = -1f;
+            for (int fps : new int[]{20, 30, 60, 120, 240}) {
+                var motion = new GdxPlasticCard.PeekMotion();
+                motion.drag(lift, 0f);
+                float previous = lift;
+                for (int frame = 1; frame <= fps; frame++) {
+                    motion.update(false, 1f / fps);
+                    float now = motion.lift();
+                    assertTrue(now >= 0f && now <= previous, "A resting card bounced");
+                    if (frame == fps / 10) {
+                        if (reference < 0f) reference = now;
+                        assertEquals(reference, now, .00001f);
+                        assertEquals(.5f, now / lift, .025f);
+                        assertTrue(motion.freeEdge() > .75f);
+                    }
+                    if (frame * 4 == fps) assertTrue(now > 0f && now < .02f);
+                    if (frame * 10 >= fps * 3) assertEquals(0f, now);
+                    previous = now;
+                }
+                motion.drag(lift, 0f);
+                motion.update(false, .7f);
+                assertEquals(0f, motion.lift());
+            }
+        }
+    }
+
+    @Test void aFreeEdgeStraightensBeforeTheBodyWithoutTwistingBackTowardsTheThumb() {
+        var shape = new GdxPlasticCard.UncoverShape();
+        var motion = new GdxPlasticCard.PeekMotion();
+        var point = new Vector3();
+        var normal = new Vector3();
+        motion.drag(1f, 0f);
+        motion.update(false, .1f);
+        float lift = motion.lift();
+        float[] angle = new float[2], height = new float[2], skew = new float[2];
+        for (int i = 0; i < 2; i++) {
+            shape.set(lift, 0f, .5f, i == 0 ? 0f : motion.freeEdge());
+            shape.samplePacket(point, normal, 100, 140, 0, 70, 0);
+            angle[i] = (float) Math.acos(normal.y);
+            shape.samplePacket(point, normal, 100, 140, 0, 0, 0);
+            height[i] = point.y;
+            shape.samplePacket(point, normal, 100, 140, -50, 60, 0);
+            float left = point.y;
+            shape.samplePacket(point, normal, 100, 140, 50, 60, 0);
+            skew[i] = Math.abs(left - point.y);
+        }
+        assertTrue(angle[1] < .85f * angle[0]);
+        assertTrue(height[1] > .95f * height[0] && height[0] > 1f);
+        assertTrue(skew[1] < .25f * skew[0]);
+    }
+
+    @Test void aRegripContinuesTheBendAndOnlyADownwardDragAddsClosingSpeed() {
+        var motion = new GdxPlasticCard.PeekMotion();
+        motion.drag(1f, 0f);
+        motion.update(false, .1f);
+        float lift = motion.lift(), unloaded = motion.freeEdge();
+        motion.update(true, .001f);
+        assertEquals(lift, motion.lift(), .008f);
+        assertEquals(unloaded, motion.freeEdge(), .01f);
+        for (int frame = 0; frame < 60; frame++) motion.update(true, 1f / 60f);
+        assertEquals(1f, motion.lift());
+        assertEquals(0f, motion.freeEdge());
+        motion.drag(.5f, .02f);
+        motion.update(false, .04f);
+        float pushed = motion.lift();
+        motion.cover();
+        motion.drag(.5f, .02f);
+        motion.update(false, .04f);
+        assertTrue(pushed < motion.lift() && motion.lift() < .5f);
+        motion.cover();
+        motion.update(false, .01f);
+        assertEquals(0f, motion.lift());
+        assertEquals(0f, motion.freeEdge());
+    }
+
+    @Test void aFastDownwardDragStopsAtTheFeltEvenIfTheKeyIsPressedAgain() {
+        var motion = new GdxPlasticCard.PeekMotion();
+        motion.drag(.2f, .02f);
+        motion.drag(.01f, .02f);
+        motion.update(true, 1f / 60f);
+        assertEquals(0f, motion.lift());
+        assertEquals(0f, motion.freeEdge());
+        motion.update(true, 1f / 60f);
+        assertTrue(motion.lift() > 0f && motion.lift() < .02f);
+    }
+
     @Test void peekStartsAtTheThumbAndKeepsBothSheetsAtFullLength() {
         var shape = new GdxPlasticCard.UncoverShape();
         var point = new Vector3();
@@ -310,11 +398,13 @@ final class GdxPlasticCardTest {
             for (float layer : new float[]{0f, GdxPerspectiveTable.pocketLayerHeight(1, 100f)}) {
                 for (float x : new float[]{-60f, 60f}) {
                     for (float z : new float[]{-65f, 0f, 65f}) {
-                        shape.set(lift, 0f);
-                        shape.samplePacket(held, normal, 100f, 140f, x, z, layer);
-                        shape.set(lift, .0001f, .52f);
-                        shape.samplePacket(point, normal, 100f, 140f, x, z, layer);
-                        assertEquals(0f, held.dst(point), .02f);
+                        for (float freeEdge : new float[]{0f, .8f}) {
+                            shape.set(lift, 0f, .5f, freeEdge);
+                            shape.samplePacket(held, normal, 100f, 140f, x, z, layer);
+                            shape.set(lift, .0001f, .52f, freeEdge);
+                            shape.samplePacket(point, normal, 100f, 140f, x, z, layer);
+                            assertEquals(0f, held.dst(point), .02f);
+                        }
                     }
                 }
             }

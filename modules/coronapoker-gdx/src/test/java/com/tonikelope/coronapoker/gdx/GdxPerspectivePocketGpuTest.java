@@ -539,13 +539,14 @@ final class GdxPerspectivePocketGpuTest {
             mouse.peekKeyDown = true;
             for (int frame = 0; frame < 20 && renderer.peekAmount() == 0f; frame++) table.render();
             assertTrue(renderer.peekAmount() > 0f, "Tab still peeks with the button hidden");
-            renderer.dragPeek(1f);
+            renderer.dragPeek(1f, 0f);
             table.showDialog(new GdxTableDialog(GdxTableDialog.Kind.INFO,
                     "Test dialog", GameDialogSink.Icon.NONE, 760, 0));
             table.render();
-            float modalDelta = Math.min(Gdx.graphics.getDeltaTime(), .05f);
-            float retractingPeek = (1f + 17f * modalDelta) * (float) Math.exp(-17f * modalDelta);
-            assertEquals(retractingPeek, renderer.peekAmount(), .0001f,
+            var released = new GdxPlasticCard.PeekMotion();
+            released.drag(1f, 0f);
+            released.update(false, Gdx.graphics.getDeltaTime());
+            assertEquals(released.lift(), renderer.peekAmount(), .0001f,
                     "opening a dialog must release the peek without jumping to the closed position");
             assertTrue(table.resolveActiveDialogChoice(true));
             table.advanceDialogState();
@@ -651,9 +652,10 @@ final class GdxPerspectivePocketGpuTest {
             assertTrue(processor.touchUp(dragOrigin.x, dragOrigin.y - 120, 0, Input.Buttons.LEFT));
             table.render();
             assertEquals(false, field(table, "pocketDragCursorApplied"));
-            float dt = Math.min(Gdx.graphics.getDeltaTime(), .05f);
-            float firstClosingAmount = (1f + 17f * dt) * (float) Math.exp(-17f * dt);
-            assertEquals(firstClosingAmount, renderer.peekAmount(), .0001f,
+            released.cover();
+            released.drag(1f, 0f);
+            released.update(false, Gdx.graphics.getDeltaTime());
+            assertEquals(released.lift(), renderer.peekAmount(), .0001f,
                     "Drag release must use the peek button's closing spring");
             assertEquals(CoronaPokerGdxTable.UI_NONE, field(table, "uiLayer"));
 

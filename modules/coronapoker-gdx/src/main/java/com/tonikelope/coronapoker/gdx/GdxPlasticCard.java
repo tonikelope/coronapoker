@@ -39,7 +39,7 @@ final class GdxPlasticCard {
         // Presentation only. Both sheets are in one grip, including a catch
         // during their return. A drag can reach the felt without letting go.
         private final SplittableRandom gestures;
-        private int lastGrip = -1;
+        private int lastButtonGrip = -1;
         private boolean gripping;
         private float gripSkew;
 
@@ -47,13 +47,24 @@ final class GdxPlasticCard {
 
         PeekMotion(SplittableRandom gestures) { this.gestures = gestures; }
 
-        private void takeGrip() {
+        void beginDrag(float across) {
+            // Catching a returning pair must not twist it mid-air. Only a
+            // fresh press on a resting pair can move the point of contact.
+            if (bend.position > 0f) return;
+            gripping = false;
+            // Positive skew lifts the left edge first in packet coordinates.
+            gripSkew = across < 1f / 3f ? DEFAULT_SKEW
+                    : across > 2f / 3f ? -DEFAULT_SKEW : 0f;
+        }
+
+        private void takeButtonGrip() {
             if (gripping) return;
             // Shift thumb pressure between the left, centre and right.
             // Avoid two nearly identical grips in a row without making the
             // corners alternate predictably. The lift and spring are unchanged.
-            lastGrip = lastGrip < 0 ? gestures.nextInt(3) : (lastGrip + 1 + gestures.nextInt(2)) % 3;
-            gripSkew = (lastGrip - 1) * DEFAULT_SKEW + .24f * (gestures.nextFloat() - .5f);
+            lastButtonGrip = lastButtonGrip < 0 ? gestures.nextInt(3)
+                    : (lastButtonGrip + 1 + gestures.nextInt(2)) % 3;
+            gripSkew = (lastButtonGrip - 1) * DEFAULT_SKEW + .24f * (gestures.nextFloat() - .5f);
             gripping = true;
         }
 
@@ -84,7 +95,7 @@ final class GdxPlasticCard {
             }
             float dt = held ? Math.min(delta, .05f) : delta;
             if (held) {
-                takeGrip();
+                takeButtonGrip();
                 bend.follow(1f, 12f, dt);
             } else {
                 bend.release(dt);
@@ -101,7 +112,7 @@ final class GdxPlasticCard {
                 rest();
                 return;
             }
-            takeGrip();
+            gripping = true;
             // Follow the pointer exactly. Carry a downward push into the
             // release, but never expose more of a card after a manual drag.
             bend.velocity = delta > 0f ? MathUtils.clamp((bend.position - previous) / delta, -4f, 0f) : 0f;

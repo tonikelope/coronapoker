@@ -12,6 +12,7 @@ import com.badlogic.gdx.graphics.GL20;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.math.Vector3;
 import com.badlogic.gdx.utils.ScreenUtils;
 import com.badlogic.gdx.utils.viewport.Viewport;
 import com.tonikelope.coronapoker.core.PreferencesService;
@@ -531,6 +532,22 @@ final class GdxPerspectivePocketGpuTest {
             assertTrue(button.width > 0f, "The button must be shown when the setting is absent");
             float buttonX = button.x + button.width / 2f, buttonY = button.y + button.height / 2f;
             assertTrue((boolean) hitsButton.invoke(table, buttonX, buttonY));
+            var buttonPoint = screenCenter(viewport, button);
+            var motion = (GdxPlasticCard.PeekMotion) field(renderer, "peek");
+            float previous = Float.NaN;
+            for (int attempt = 0; attempt < 3; attempt++) {
+                mouse.move(buttonPoint);
+                mouse.down = true;
+                assertTrue(table.inputProcessor().touchDown(buttonPoint.x, buttonPoint.y, 0, Input.Buttons.LEFT));
+                table.render();
+                assertTrue(motion.lift() > 0f);
+                if (attempt > 0) assertTrue(Math.abs(previous - motion.gripSkew()) > .43f);
+                previous = motion.gripSkew();
+                mouse.down = false;
+                assertTrue(table.inputProcessor().touchUp(buttonPoint.x, buttonPoint.y, 0, Input.Buttons.LEFT));
+                renderer.updatePeek(false, .4f);
+                table.render();
+            }
             prefs.properties().setProperty(GdxSettingsContract.TABLE_PEEK_BUTTON_KEY, "false");
             assertFalse((boolean) hitsButton.invoke(table, buttonX, buttonY));
             table.render();
@@ -604,10 +621,16 @@ final class GdxPerspectivePocketGpuTest {
                     assertEquals(Cursor.SystemCursor.Hand, field(table, "appliedSystemCursor"));
                 }
             }
+            verifyDragSide(table, renderer, mouse, visibleCards);
             var firstCard = visibleCards.get(0);
             var secondCard = visibleCards.get(1);
             Point center = firstCard.get(firstCard.size() / 2);
             Point dragOrigin = secondCard.get(secondCard.size() / 6);
+            prefs.properties().setProperty(GdxSettingsContract.TABLE_PEEK_BUTTON_KEY, "true");
+            table.render();
+            verifyMixedPeekInput(table, renderer, mouse, buttonPoint, dragOrigin);
+            prefs.properties().setProperty(GdxSettingsContract.TABLE_PEEK_BUTTON_KEY, "false");
+            table.render();
             Vector2 covered = viewport.unproject(new Vector2(center.x, center.y));
             assertNotNull(cardAt.invoke(table, covered.x, covered.y, false));
             assertNull(cardAt.invoke(table, covered.x, covered.y, true));
@@ -791,6 +814,153 @@ final class GdxPerspectivePocketGpuTest {
             assertTrue(changed < points.size() / 10,
                     "Rabbit Hunting changed the covered card in slot " + slot
                     + " at " + changed + " of " + points.size() + " pixels");
+        }
+    }
+
+    private static void verifyMixedPeekInput(CoronaPokerGdxTable table, GdxPerspectiveTable renderer,
+            Mouse mouse, Point button, Point card) throws Exception {
+        var input = table.inputProcessor();
+        var motion = (GdxPlasticCard.PeekMotion) field(renderer, "peek");
+        int left = Input.Buttons.LEFT;
+
+        // A press on the eye owns its pointer, even if it moves onto the cards.
+        mouse.move(button);
+        mouse.down = true;
+        assertTrue(input.touchDown(button.x, button.y, 0, left));
+        table.render();
+        float grip = motion.gripSkew();
+        mouse.move(card);
+        assertTrue(input.touchDragged(card.x, card.y, 0));
+        table.render();
+        assertTrue(Float.isNaN((float) field(table, "pocketPeekDragAmount")));
+        assertEquals(grip, motion.gripSkew());
+        mouse.down = false;
+        assertTrue(input.touchUp(card.x, card.y, 0, left));
+        renderer.updatePeek(false, .4f);
+        table.render();
+
+        // A second press on the eye and the shortcut cannot steal a live drag.
+        mouse.down = true;
+        assertTrue(input.touchDown(card.x, card.y, 0, left));
+        assertTrue(input.touchDragged(card.x, card.y - 12, 0));
+        table.render();
+        grip = motion.gripSkew();
+        assertTrue(input.touchDown(button.x, button.y, 1, left));
+        input.touchUp(button.x, button.y, 1, left);
+        mouse.peekKeyDown = true;
+        assertTrue(input.keyDown(Input.Keys.TAB));
+        table.render();
+        assertEquals(.25f, motion.lift(), .002f);
+        assertEquals(grip, motion.gripSkew());
+        mouse.down = false;
+        assertTrue(input.touchUp(card.x, card.y - 12, 0, left));
+        table.render();
+        assertTrue(motion.lift() > .25f, "Held shortcut resumes after the pointer lets go");
+        assertEquals(grip, motion.gripSkew());
+        mouse.peekKeyDown = false;
+        input.keyUp(Input.Keys.TAB);
+        renderer.updatePeek(false, .4f);
+        table.render();
+
+        // Starting a drag during a keyboard peek takes over at the current height.
+        mouse.peekKeyDown = true;
+        assertTrue(input.keyDown(Input.Keys.TAB));
+        table.render();
+        float start = motion.lift();
+        grip = motion.gripSkew();
+        mouse.down = true;
+        assertTrue(input.touchDown(card.x, card.y, 0, left));
+        table.render();
+        assertEquals(start, motion.lift());
+        assertTrue(input.touchDragged(card.x, card.y - 12, 0));
+        table.render();
+        assertEquals(start + .25f, motion.lift(), .002f);
+        assertEquals(grip, motion.gripSkew());
+        mouse.down = false;
+        assertTrue(input.touchUp(card.x, card.y - 12, 0, left));
+
+        // Pull a fully raised pair down, then let the still-held key lift it again.
+        var viewport = (Viewport) field(table, "viewport");
+        var acceptsDrag = CoronaPokerGdxTable.class.getDeclaredMethod(
+                "pocketPeekDragContains", float.class, float.class);
+        acceptsDrag.setAccessible(true);
+        var point = new Vector2();
+        for (int down : new int[]{24, 60}) {
+            for (int i = 0; i < 30; i++) renderer.updatePeek(true, .05f);
+            table.render();
+            assertEquals(1f, motion.lift());
+            int x = WIDTH / 2;
+            int y = HEIGHT / 2;
+            for (; y < HEIGHT; y++) {
+                viewport.unproject(point.set(x, y));
+                if ((boolean) acceptsDrag.invoke(table, point.x, point.y)) break;
+            }
+            assertTrue(y < HEIGHT, "The raised cards must accept a drag");
+            mouse.move(new Point(x, y));
+            mouse.down = true;
+            assertTrue(input.touchDown(x, y, 0, left));
+            assertTrue(input.touchDragged(x, y + down, 0));
+            table.render();
+            float lowered = motion.lift();
+            assertEquals(Math.max(0f, 1f - down / 48f), lowered, .002f);
+            mouse.down = false;
+            assertTrue(input.touchUp(x, y + down, 0, left));
+            table.render();
+            // On a fast release the packet can dip briefly before rising.
+            var expected = new GdxPlasticCard.PeekMotion();
+            expected.drag(1f, 0f);
+            expected.drag(lowered, Gdx.graphics.getDeltaTime());
+            expected.update(true, Gdx.graphics.getDeltaTime());
+            assertEquals(expected.lift(), motion.lift(), .0001f);
+            assertEquals(grip, motion.gripSkew());
+            for (int i = 0; i < 8; i++) renderer.updatePeek(true, 1f / 60f);
+            assertTrue(motion.lift() > lowered);
+            assertEquals(grip, motion.gripSkew());
+        }
+        mouse.peekKeyDown = false;
+        input.keyUp(Input.Keys.TAB);
+        renderer.updatePeek(false, .4f);
+    }
+
+    private static void verifyDragSide(CoronaPokerGdxTable table, GdxPerspectiveTable renderer,
+            Mouse mouse, List<ArrayList<Point>> visibleCards) throws Exception {
+        var input = table.inputProcessor();
+        var motion = (GdxPlasticCard.PeekMotion) field(renderer, "peek");
+        var points = visibleCards.stream().flatMap(List::stream).toList();
+        int left = points.stream().mapToInt(p -> p.x).min().orElseThrow();
+        int right = points.stream().mapToInt(p -> p.x).max().orElseThrow();
+        for (int side : new int[]{-1, -1, 0, 1, 1}) {
+            int target = (left + right) / 2 + side * (right - left) / 3;
+            Point start = points.stream().min(java.util.Comparator.comparingInt(
+                    p -> Math.abs(p.x - target))).orElseThrow();
+            mouse.move(start);
+            mouse.down = true;
+            assertTrue(input.touchDown(start.x, start.y, 0, Input.Buttons.LEFT));
+            // Cross the packet before the first rendered frame. Only the press chooses the grip.
+            int opposite = side < 0 ? right : left;
+            assertTrue(input.touchDragged(opposite, start.y - 19, 0));
+            table.render();
+            assertEquals(19f / 48f, motion.lift(), .002f);
+            float grip = motion.gripSkew();
+            var shape = (GdxPlasticCard.UncoverShape) field(renderer, "uncoverShape");
+            var point = new Vector3();
+            var normal = new Vector3();
+            shape.samplePacket(point, normal, 100f, 140f, -50f, 60f, 0f);
+            float leftHeight = point.y;
+            shape.samplePacket(point, normal, 100f, 140f, 50f, 60f, 0f);
+            float lead = leftHeight - point.y;
+            if (side == 0) assertEquals(0f, lead, .001f);
+            else assertTrue(-side * lead > 4f, "Wrong edge at x=" + start.x + ", lead=" + lead);
+            assertTrue(input.touchDragged(opposite, start.y, 0));
+            table.render();
+            assertEquals(0f, motion.lift());
+            assertTrue(input.touchDragged(opposite, start.y - 24, 0));
+            table.render();
+            assertEquals(grip, motion.gripSkew());
+            mouse.down = false;
+            assertTrue(input.touchUp(opposite, start.y - 24, 0, Input.Buttons.LEFT));
+            renderer.updatePeek(false, .4f);
+            table.render();
         }
     }
 

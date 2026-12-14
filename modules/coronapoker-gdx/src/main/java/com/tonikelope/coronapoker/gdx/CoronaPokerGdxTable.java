@@ -2281,11 +2281,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if ((peekButton || drag) && !gameLogPanelContains(pointer.x, pointer.y)) {
                     pocketPeekPointer.capture(pointerIndex, button);
                     pocketPeekInputThisFrame = true;
-
-
                     if (button == Input.Buttons.LEFT) capturePrimaryPointerGesture();
                     mousePeekHeld = peekButton && button == Input.Buttons.LEFT && canPeekPerspectivePocket();
                     if (drag) {
+                        perspectiveTable.beginPeekDrag(pointer.x);
                         pocketPeekDragStartY = pointer.y;
                         pocketPeekDragStartAmount = pocketPeekDragAmount = perspectiveTable.peekAmount();
                     }
@@ -16000,6 +15999,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private boolean releasePocketPeekPointer(int pointerIndex, int button) {
         if (!pocketPeekPointer.release(pointerIndex, button)) return false;
+        // A held shortcut takes over on the next frame with the same grip
+        // and downward velocity, so pressure eases off before the pair rises.
         stopPocketPeekInput();
         pocketPeekInputThisFrame = true;
         if (button == Input.Buttons.LEFT) capturePrimaryPointerGesture();

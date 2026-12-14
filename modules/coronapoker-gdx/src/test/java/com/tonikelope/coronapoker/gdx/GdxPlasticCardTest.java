@@ -350,6 +350,32 @@ final class GdxPlasticCardTest {
         assertEquals(0f, motion.freeEdge());
     }
 
+    @Test void draggingUsesThePressedThirdAndLeavesButtonRandomnessAlone() {
+        var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
+        var button = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
+        for (float x : new float[]{.05f, .29f, .5f, .71f, .98f}) {
+            motion.beginDrag(x);
+            motion.drag(.4f, .02f);
+            float grip = motion.gripSkew();
+            assertEquals(x < .33f ? .68f : x > .67f ? -.68f : 0f, grip);
+            motion.update(false, .05f);
+            assertTrue(motion.lift() > 0f);
+            motion.beginDrag(1f - x);
+            motion.drag(.6f, .02f);
+            assertEquals(grip, motion.gripSkew(), "Catching a moving pair keeps the same grip");
+            motion.drag(0f, .02f);
+            motion.drag(.4f, .02f);
+            assertEquals(grip, motion.gripSkew());
+            motion.update(false, .4f);
+            motion.update(true, .02f);
+            button.update(true, .02f);
+            assertEquals(button.gripSkew(), motion.gripSkew());
+            assertEquals(button.lift(), motion.lift());
+            motion.update(false, .4f);
+            button.update(false, .4f);
+        }
+    }
+
     @Test void onlyAPressAfterFullRestTakesANewGrip() {
         var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
         var reference = new GdxPlasticCard.PeekMotion(new SplittableRandom(67));
@@ -439,6 +465,28 @@ final class GdxPlasticCardTest {
             shape.set(fast.lift(), 0f, .5f, fast.freeEdge(), fast.gripSkew());
             shape.samplePacket(point, normal, 100f, 140f, -60f, 60f, 0f);
             assertEquals(expected, point);
+        }
+    }
+
+    @Test void aHeldPeekAbsorbsTheLastDownwardPushBeforeLiftingAgain() {
+        for (int fps : new int[]{30, 60, 120, 144, 240}) {
+            float dt = 1f / fps;
+            var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(21));
+            motion.update(true, dt);
+            float grip = motion.gripSkew();
+            motion.drag(1f, dt);
+            motion.drag(.5f, dt);
+            boolean rising = false;
+            for (int i = 0; i < 2 * fps; i++) {
+                float previous = motion.lift();
+                motion.update(true, dt);
+                if (i == 0) assertTrue(motion.lift() < previous, "Preserve the downward push");
+                if (motion.lift() > previous) rising = true;
+                if (rising) assertTrue(motion.lift() >= previous);
+                assertTrue(motion.lift() > .43f && motion.lift() <= 1f);
+                assertEquals(grip, motion.gripSkew());
+            }
+            assertEquals(1f, motion.lift());
         }
     }
 

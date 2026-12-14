@@ -346,6 +346,7 @@ final class GdxPerspectiveTable implements Disposable {
     private float feltWidth;
     private float feltDepth;
     private final GdxPlasticCard.PeekMotion peek = new GdxPlasticCard.PeekMotion();
+    private float pocketLeft, pocketRight;
     private float artworkSampling;
     private float cameraProgress = Float.NaN;
 
@@ -529,6 +530,11 @@ final class GdxPerspectiveTable implements Disposable {
 
     void updatePeek(boolean held, float delta) {
         peek.update(held, delta);
+    }
+
+    void beginPeekDrag(float x) {
+        float span = pocketRight - pocketLeft;
+        peek.beginDrag(span > 0f ? (x - pocketLeft) / span : .5f);
     }
 
     void dragPeek(float amount, float delta) {
@@ -866,6 +872,12 @@ final class GdxPerspectiveTable implements Disposable {
             right = Math.max(right, x);
             bottom = Math.min(bottom, y);
             top = Math.max(top, y);
+        }
+        // Keep the last drawn pair in the same viewport coordinates as the
+        // pointer. Neither the top card nor its logical slot identifies a side.
+        if (pocketPair && target == pocketShell) {
+            pocketLeft = left;
+            pocketRight = right;
         }
         int w = Gdx.graphics.getBackBufferWidth(), h = Gdx.graphics.getBackBufferHeight();
         // Pad for the shell thickness and the downsample footprint.

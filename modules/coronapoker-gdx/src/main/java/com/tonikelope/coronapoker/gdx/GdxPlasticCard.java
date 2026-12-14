@@ -39,6 +39,8 @@ final class GdxPlasticCard {
         // Presentation only. Both sheets are in one grip, including a catch
         // during their return. A drag can reach the felt without letting go.
         private final SplittableRandom gestures;
+        private int lastGrip = -1;
+        private boolean gripping;
         private float gripSkew;
 
         PeekMotion() { this(new SplittableRandom()); }
@@ -46,15 +48,21 @@ final class GdxPlasticCard {
         PeekMotion(SplittableRandom gestures) { this.gestures = gestures; }
 
         private void takeGrip() {
-            if (gripSkew == 0f) gripSkew = .52f + .28f * gestures.nextFloat();
+            if (gripping) return;
+            // Shift thumb pressure between the left, centre and right.
+            // Avoid two nearly identical grips in a row without making the
+            // corners alternate predictably. The lift and spring are unchanged.
+            lastGrip = lastGrip < 0 ? gestures.nextInt(3) : (lastGrip + 1 + gestures.nextInt(2)) % 3;
+            gripSkew = (lastGrip - 1) * DEFAULT_SKEW + .24f * (gestures.nextFloat() - .5f);
+            gripping = true;
         }
 
-        float gripSkew() { return gripSkew == 0f ? DEFAULT_SKEW : gripSkew; }
+        float gripSkew() { return gripping ? gripSkew : DEFAULT_SKEW; }
         float lift() { return bend.position; }
         float freeEdge() { return unloaded.position; }
 
         void cover() {
-            gripSkew = 0f;
+            gripping = false;
             rest();
         }
 
@@ -65,7 +73,7 @@ final class GdxPlasticCard {
 
         void update(boolean held, float delta) {
             if (!held && bend.position == 0f) {
-                gripSkew = 0f;
+                gripping = false;
                 return;
             }
             if (delta <= 0f) return;

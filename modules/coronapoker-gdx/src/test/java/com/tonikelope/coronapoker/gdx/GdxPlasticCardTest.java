@@ -380,6 +380,27 @@ final class GdxPlasticCardTest {
         assertEquals(reference.lift(), motion.lift());
     }
 
+    @Test void successivePeeksMoveTheContactAcrossTheEdgeOnlyAfterReleaseAndRest() {
+        var motion = new GdxPlasticCard.PeekMotion(new SplittableRandom(325));
+        int zones = 0;
+        float previous = 0f;
+        for (int i = 0; i < 100; i++) {
+            motion.update(true, .02f);
+            float grip = motion.gripSkew();
+            assertTrue(Math.abs(grip) <= .8f);
+            if (i > 0) assertTrue(Math.abs(previous - grip) >= .43f);
+            zones |= grip < -.5f ? 1 : grip > .5f ? 2 : 4;
+            motion.drag(.7f, .02f);
+            motion.update(false, .15f);
+            motion.update(true, .01f);
+            assertEquals(grip, motion.gripSkew());
+            for (int j = 0; j < 20; j++) motion.update(false, .02f);
+            assertEquals(0f, motion.lift());
+            previous = grip;
+        }
+        assertEquals(7, zones);
+    }
+
     @Test void varyingTheGripPreservesTheOriginalLiftAndReleaseAtEveryFrame() {
         var a = new GdxPlasticCard.PeekMotion(new SplittableRandom(21));
         var b = new GdxPlasticCard.PeekMotion(new SplittableRandom(47));
@@ -435,7 +456,7 @@ final class GdxPlasticCardTest {
     }
 
     @Test void peekStartsAtTheThumbAndKeepsBothSheetsAtFullLength() {
-        for (float skew : new float[]{.52f, .68f, .80f}) {
+        for (float skew : new float[]{-.8f, -.56f, -.12f, 0f, .12f, .56f, .68f, .8f}) {
             verifyGripShape(skew);
         }
     }
@@ -464,7 +485,11 @@ final class GdxPlasticCardTest {
             }
             shape.samplePacket(previous, normal, 100f, 140f, -50f, 60f, 0f);
             shape.samplePacket(point, normal, 100f, 140f, 50f, 60f, 0f);
-            if (step == 16) assertTrue(previous.y - point.y > 4f && previous.y - point.y < 10f);
+            if (step == 16) {
+                float lead = previous.y - point.y;
+                if (Math.abs(skew) <= .12f) assertTrue(Math.abs(lead) < 1.6f);
+                else assertTrue(lead * Math.signum(skew) > 4f && Math.abs(lead) < 10f);
+            }
             if (step == 40) assertEquals(previous.y, point.y, .001f);
         }
     }

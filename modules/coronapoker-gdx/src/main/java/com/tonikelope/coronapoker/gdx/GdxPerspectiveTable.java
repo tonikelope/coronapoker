@@ -123,6 +123,7 @@ final class GdxPerspectiveTable implements Disposable {
             uniform vec4 u_chipPreviewTint;
             uniform vec2 u_repeat;
             uniform vec4 u_decalOnFelt;
+            uniform float u_clothPrint;
             uniform float u_opacity;
             uniform float u_aspect;
             uniform vec3 u_eye;
@@ -131,7 +132,7 @@ final class GdxPerspectiveTable implements Disposable {
             varying float v_light;
             varying vec3 v_normal;
             varying vec3 v_position;
-            """ + CARD_PROJECTION_SAMPLER + GdxPrintedCardFrame.GLSL + "\n#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n" + """
+            """ + CoronaPokerGdxTable.TABLE_INK_GLSL + CARD_PROJECTION_SAMPLER + GdxPrintedCardFrame.GLSL + "\n#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n" + """
             float cardDistance(vec2 uv) {
                 float radius = CARD_CORNER_RADIUS;
                 vec2 side = (abs(uv - 0.5) - 0.5) * vec2(1.0, u_aspect) + radius;
@@ -230,13 +231,16 @@ final class GdxPerspectiveTable implements Disposable {
                     gl_FragColor = vec4(printed, ink.a * opacity);
                     return;
                 }
-                // The decal shares the table lighting but covers the fabric or wood.
+                // The print shares the table light and the exact cloth coordinates.
                 // Only its two triangles need the high-quality projected artwork filter.
                 vec2 feltUV = v_uv;
                 vec4 surface;
                 if (u_material == 10) {
                     surface = sampleProjectedCard(u_reverse, v_uv, u_aspect, 1.0);
                     feltUV = u_decalOnFelt.xy + (v_uv - 0.5) * u_decalOnFelt.zw;
+                    if (u_clothPrint > 0.5) {
+                        surface.rgb = printedInk(surface.rgb, u_texture, feltUV * u_repeat);
+                    }
                 } else {
                     surface = vec4(texture2D(u_texture, v_uv * u_repeat).rgb, 1.0);
                 }
@@ -313,10 +317,10 @@ final class GdxPerspectiveTable implements Disposable {
     private float cardWorldThickness;
     private FrameBuffer backdrop;
     private Texture backdropFelt, backdropLogo;
-    private final Matrix4 restingInverse = new Matrix4();
+    private final Vector3 printCenter = new Vector3();
     private final Matrix4 decalProjection = new Matrix4();
     private Mesh decal;
-    private boolean backdropStretch;
+    private boolean backdropStretch, backdropCloth;
     private float backdropTileSpan;
     private float width;
     private float height;
@@ -385,8 +389,8 @@ final class GdxPerspectiveTable implements Disposable {
         moveCamera(1f);
         frontEdge = surfaceAt(width * 0.5f, height * 0.10f, 0f).z;
         rearEdge = surfaceAt(width * 0.5f, height * 0.89f, 0f).z;
-        // Reproject from this fixed view, even halfway through a camera transition.
-        restingInverse.set(inverseView);
+        // Fit between the left column of players and all five community cards.
+        printCenter.set(surfaceAt(width * .215f, height * CoronaPokerGdxTable.TABLE_LOGO_Y, 0f));
         if (surface != null) {
             surface.dispose();
             rail.dispose();
@@ -523,11 +527,15 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     void drawBackdrop(SpriteBatch batch, Texture felt, Texture logo, boolean stretch, float tileSpan,
-            int pixelWidth, int pixelHeight, float opacity) {
+            boolean cloth, int pixelWidth, int pixelHeight, float opacity) {
+        // Crossfade the backgrounds, but project exactly one print throughout
+        // the camera move. At rest it is baked into the cached backdrop.
+        Texture baked = opacity >= 1f ? logo : null;
         if (backdrop == null || backdrop.getWidth() != pixelWidth
-                || backdrop.getHeight() != pixelHeight || backdropFelt != felt || backdropLogo != logo
+                || backdrop.getHeight() != pixelHeight || backdropFelt != felt
+                || backdropLogo != baked || backdropCloth != cloth
                 || backdropStretch != stretch || backdropTileSpan != tileSpan) {
-            renderBackdrop(felt, logo, stretch, tileSpan, pixelWidth, pixelHeight);
+            renderBackdrop(felt, baked, stretch, tileSpan, cloth, pixelWidth, pixelHeight);
         }
         batch.begin();
         batch.setColor(1f, 1f, 1f, opacity);
@@ -535,10 +543,14 @@ final class GdxPerspectiveTable implements Disposable {
                 0f, 0f, 1f, 1f);
         batch.setColor(1f, 1f, 1f, 1f);
         batch.end();
+        if (baked == null) {
+            begin(0, felt, logo, 1f);
+            drawDecal(logo);
+        }
     }
 
     private void renderBackdrop(Texture felt, Texture logo, boolean stretch, float tileSpan,
-            int pixelWidth, int pixelHeight) {
+            boolean cloth, int pixelWidth, int pixelHeight) {
         GL20 gl = Gdx.gl;
         gl.glGetIntegerv(GL20.GL_FRAMEBUFFER_BINDING, framebufferBinding);
         gl.glGetIntegerv(GL20.GL_VIEWPORT, viewportBinding);
@@ -556,11 +568,12 @@ final class GdxPerspectiveTable implements Disposable {
             gl.glClear(GL20.GL_COLOR_BUFFER_BIT | GL20.GL_DEPTH_BUFFER_BIT);
             gl.glEnable(GL20.GL_DEPTH_TEST);
             gl.glDepthFunc(GL20.GL_LEQUAL);
-            drawGeometry(felt, logo, stretch, tileSpan);
+            drawGeometry(felt, logo, stretch, tileSpan, cloth);
             backdrop.end();
             backdropFelt = felt;
             backdropLogo = logo;
             backdropStretch = stretch;
+            backdropCloth = cloth;
             backdropTileSpan = tileSpan;
         } finally {
             gl.glDisable(GL20.GL_DEPTH_TEST);
@@ -634,15 +647,15 @@ final class GdxPerspectiveTable implements Disposable {
         if (surface == null) buildTable();
     }
 
-    private void drawGeometry(Texture felt, Texture logo, boolean stretch, float tileSpan) {
+    private void drawGeometry(Texture felt, Texture logo, boolean stretch, float tileSpan, boolean cloth) {
         prepareShader();
         prepareSurface();
-        begin(0, felt, logo, 1f);
-        // Unit 1 already holds the logo for the decal pass.
+        begin(0, felt, logo == null ? felt : logo, 1f);
+        shader.setUniformf("u_clothPrint", cloth ? 1f : 0f);
         shader.setUniformf("u_repeat", stretch ? 1f : feltWidth / tileSpan,
                 stretch ? 1f : feltDepth / tileSpan);
         surface.render(shader, GL20.GL_TRIANGLES);
-        drawDecal(logo);
+        if (logo != null) drawDecal(logo);
         begin(1, felt, felt, 1f);
         rail.render(shader, GL20.GL_TRIANGLES);
     }
@@ -656,16 +669,16 @@ final class GdxPerspectiveTable implements Disposable {
             put(quad,  .5f, 0f,  .5f, 1f, 1f, .95f);
             decal = mesh(true, quad);
         }
-        // The flat logo sits 42 units from the left. Keep this print in the
-        // corresponding corner inside the curved rail, clear of the eight-seat row.
-        float w = Math.min(CoronaPokerGdxTable.TABLE_LOGO_WIDTH, width * .1224f);
+        float w = MathUtils.lerp(CoronaPokerGdxTable.TABLE_LOGO_WIDTH,
+                Math.min(196f, width * .102f), cameraProgress);
         float h = w * logo.getHeight() / logo.getWidth();
-        Vector3 p = surfaceAt(width * .068f, height * .846f, 0f, restingInverse);
-        decalProjection.set(view).translate(p.x, .02f, p.z).scale(w, 1f, h);
+        float x = MathUtils.lerp(width * (CoronaPokerGdxTable.TABLE_LOGO_X - .5f), printCenter.x, cameraProgress);
+        float z = MathUtils.lerp(boardCenterY - height * CoronaPokerGdxTable.TABLE_LOGO_Y, printCenter.z, cameraProgress);
+        decalProjection.set(view).translate(x, .02f, z).scale(w, 1f, h);
         shader.setUniformMatrix("u_projection", decalProjection);
         shader.setUniformi("u_material", 10);
         shader.setUniformf("u_aspect", h / w);
-        shader.setUniformf("u_decalOnFelt", .5f + p.x / feltWidth, (p.z - rearEdge) / feltDepth,
+        shader.setUniformf("u_decalOnFelt", .5f + x / feltWidth, (z - rearEdge) / feltDepth,
                 w / feltWidth, h / feltDepth);
         decal.render(shader, GL20.GL_TRIANGLE_STRIP);
     }

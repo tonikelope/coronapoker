@@ -369,19 +369,28 @@ class GdxChipOcclusionGpuTest {
 
     private static void verifyLogoPlacement(GdxPerspectiveTable renderer, SpriteBatch batch,
             Texture felt, Texture logo) {
-        renderer.drawBackdrop(batch, felt, logo, false, 64f, W, H, 1f);
+        renderer.drawBackdrop(batch, felt, logo, false, 64f, false, W, H, 1f);
         byte[] image = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
         int pixels = 0;
         for (int i = 0; i < image.length; i += 4) {
             if ((image[i + 1] & 255) < 150) continue;
             int x = i / 4 % W, y = i / 4 / W;
-            assertTrue(x > 0 && x < .13f * W && y > .79f * H && y < .89f * H,
-                    "The print must stay inside the upper-left corner of the felt");
+            assertTrue(x > .15f * W && x < .29f * W && y > .49f * H && y < .61f * H,
+                    "The print must fit between the side seats and the community cards");
             assertTrue((image[i] & 255) < 10, "The material must not bleed through opaque ink");
             pixels++;
         }
         assertTrue(pixels > 500 && pixels < W * H / 20, "One visible decal");
-        renderer.drawBackdrop(batch, felt, felt, false, 64f, W, H, 1f);
+        renderer.moveCamera(.5f);
+        ScreenUtils.clear(Color.RED);
+        renderer.drawBackdrop(batch, felt, logo, false, 64f, true, W, H, .5f);
+        byte[] transition = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
+        int middle = 4 * (Math.round(.55f * H) * W + Math.round(.22f * W));
+        int dyed = transition[middle] & 255;
+        assertTrue((transition[middle + 1] & 255) > 180 && dyed > 15 && dyed < 40,
+                "The moving print stays legible while the two backgrounds crossfade");
+        renderer.moveCamera(1f);
+        renderer.drawBackdrop(batch, felt, felt, false, 64f, true, W, H, 1f);
         byte[] plain = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
         for (int i = 1; i < plain.length; i += 4) {
             assertTrue((plain[i] & 255) < 150, "A replaced decal must leave no stale pixels");

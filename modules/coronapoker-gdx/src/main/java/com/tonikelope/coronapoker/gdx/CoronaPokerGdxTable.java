@@ -130,6 +130,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static final float BASE_WIDTH = 1920f;
     private static final float BASE_HEIGHT = 1080f;
     static final float TABLE_LOGO_WIDTH = 235f;
+    static final float TABLE_LOGO_X = .228f;
+    static final float TABLE_LOGO_Y = .55f;
     static final float STARTUP_PRESENTATION_DELAY_SECONDS = 1f;
     private static final float STARTUP_PRESENTATION_FADE_IN_SECONDS = 0.90f;
     static final float STARTUP_PRESENTATION_HOLD_SECONDS = 2f;
@@ -867,6 +869,36 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "    gl_FragColor = pixel;\n"
             + "}\n";
 
+    // Relative contrast keeps the threads visible on dark and light felt.
+    // Read the local base shade from a coarser mip of the same cloth.
+    static final String TABLE_INK_GLSL = """
+            vec3 printedInk(vec3 ink, sampler2D cloth, vec2 uv) {
+                vec3 thread = texture2D(cloth, uv).rgb;
+                vec3 base = texture2D(cloth, uv, 2.5).rgb;
+                const vec3 luma = vec3(0.30, 0.59, 0.11);
+                float relief = dot(thread - base, luma) / max(dot(base, luma), 0.10);
+                float light = 0.96 + clamp(relief * 0.61, -0.38, 0.29);
+                return mix(thread, ink * light, 0.88);
+            }
+            """;
+    private static final String TABLE_PRINT_FRAGMENT = """
+            #ifdef GL_ES
+            #extension GL_OES_standard_derivatives : enable
+            precision mediump float;
+            #endif
+            uniform sampler2D u_texture;
+            uniform sampler2D u_cloth;
+            uniform vec4 u_clothRegion;
+            varying vec2 v_texCoords;
+            varying vec4 v_color;
+            """ + TABLE_INK_GLSL + GdxPerspectiveTable.CARD_PROJECTION_SAMPLER + """
+            void main() {
+                vec4 ink = sampleProjectedCard(u_texture, v_texCoords, -u_clothRegion.w / u_clothRegion.z, 1.0);
+                vec2 uv = u_clothRegion.xy + v_texCoords * u_clothRegion.zw;
+                gl_FragColor = vec4(printedInk(ink.rgb, u_cloth, uv), ink.a) * v_color;
+            }
+            """;
+
     /** Each SpriteBatch quad carries a seat, plume and opacity in its vertex colour. */
     private static final String ALL_IN_FIRE_FRAGMENT_SHADER = """
             #ifdef GL_ES
@@ -1332,6 +1364,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private ShapeRenderer shapes;
     private SpriteBatch batch;
     private ShaderProgram roundedCardShader;
+    private ShaderProgram tablePrintShader;
     private final GdxCommunityTurn2D flatTurn = new GdxCommunityTurn2D();
     private ShaderProgram rabbitPeelShader;
     private GdxRabbitPeel rabbitPeel;
@@ -3979,6 +4012,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (!sharedRackBatch) rackBatch = GdxRackBatch.create();
             }
             case 13 -> {
+                tablePrintShader = new ShaderProgram(CARD_VERTEX_SHADER, TABLE_PRINT_FRAGMENT);
+                requireCompiled(tablePrintShader, "Table print shader");
+            }
+            case 14 -> {
                 // Compile the deck and shadow programs during table loading,
                 // before the first animated shuffle starts its presentation.
                 if (liveShuffleAnimationEnabled()) {
@@ -7317,16 +7354,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return clampRivalSeatY(anchorY, viewportHeight, rivalHandEnvelope(cardAspect).height * .5f);
     }
 
-    static float seatAnchorX(int seat, int count, float width, float perspective) {
-        float x = seatAnchor(seat, 0, count) * width;
-        // Only the eight-seat top row extends into the print at the narrowest viewport.
-        if (count == 8 && (seat == 3 || seat == 5)) {
-            float inset = Math.max(0f, PLAYER_POD_WIDTH * .5f + 252f - seatAnchor(3, 0, count) * width);
-            x += (seat == 3 ? inset : -inset) * perspective;
-        }
-        return x;
-    }
-
     // Only unusually tall mod backs exceed the vertical budget of a side row.
     // Keep the art's proportions and the official decks' full card width.
     static float perspectiveRivalHalfHeight(int count, float height, float halfHeight) {
@@ -7336,34 +7363,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         };
     }
 
-    // Leave room above the side columns for the print on the tilted felt.
-    // Move the entire seat and share the displacement between rows. Never
-    // compress tall custom backs into the pod above them to fit the logo.
     static float rivalSeatY(int seat, int count, float height, float halfHeight, float perspective) {
         float anchor = seatAnchor(seat, 1, count) * height;
         float flat = clampRivalSeatY(anchor, height, halfHeight);
         if (perspective == 0f) return flat;
-        halfHeight = perspectiveRivalHalfHeight(count, height, halfHeight);
-        int rows = switch (count) {
-            case 3 -> 1;
-            case 6 -> 2;
-            case 9, 10 -> 3;
-            default -> 0;
-        };
-        int row = Math.min(seat, count - seat);
-        if (row > 0 && row <= rows) {
-            float top = seatAnchor(rows, 1, count) * height;
-            float limit = height * .754f;
-            if (rows > 1) {
-                float bottom = clampRivalSeatY(seatAnchor(1, 1, count) * height, height, halfHeight);
-                float spacing = PLAYER_POD_HEIGHT + 42f
-                        + Math.max(AVATAR_OUTER_RADIUS, halfHeight + RIVAL_HAND_VERTICAL_OFFSET) + 8f;
-                limit = Math.max(limit, bottom + (rows - 1) * spacing);
-            }
-            float weight = rows == 1 ? 1f : (row - 1f) / (rows - 1f);
-            anchor -= Math.max(0f, top - limit) * weight;
-        }
-        return MathUtils.lerp(flat, clampRivalSeatY(anchor, height, halfHeight), perspective);
+        float projected = perspectiveRivalHalfHeight(count, height, halfHeight);
+        return MathUtils.lerp(flat, clampRivalSeatY(anchor, height, projected), perspective);
     }
 
     private static float clampRivalSeatY(float anchorY, float viewportHeight, float rotatedHalfHeight) {
@@ -12483,7 +12488,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             preparePerspectivePocket();
             perspectiveTable.moveCamera(perspectiveBlend);
             perspectiveTable.setArtworkMode(requestedCardRenderingMode());
-            perspectiveTable.drawBackdrop(batch, feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
+            perspectiveTable.drawBackdrop(batch, feltTexture.texture, logo,
+                    secretFeltTexture, feltTileSpan, printedOnCloth(),
                     Math.max(1, Gdx.graphics.getBackBufferWidth()),
                     Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend);
         } else if (perspectiveTable != null) {
@@ -13082,15 +13088,34 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 name.width, LOCAL_ACTION_BADGE_HEIGHT);
     }
 
+    private boolean printedOnCloth() {
+        return !secretFeltTexture && !"madera".equals(loadedFelt);
+    }
+
     private void drawTableBranding(float height) {
-        if (perspectiveBlend >= 1f) return; // The 3D backdrop includes its own decal.
+        if (perspectiveActive) return; // The moving camera also owns the print.
+        float w = TABLE_LOGO_WIDTH;
+        float h = w * logo.getHeight() / logo.getWidth();
+        float x = viewport.getWorldWidth() * TABLE_LOGO_X - w * .5f;
+        float y = height * TABLE_LOGO_Y - h * .5f;
+        boolean cloth = printedOnCloth();
+        if (cloth) {
+            feltTexture.texture.bind(1);
+            Gdx.gl.glActiveTexture(GL20.GL_TEXTURE0);
+            batch.setShader(tablePrintShader);
+        }
         batch.begin();
-        batch.setColor(1f, 1f, 1f, 1f - perspectiveBlend);
-        float logoWidth = TABLE_LOGO_WIDTH;
-        float logoHeight = logoWidth * logo.getHeight() / logo.getWidth();
-        batch.draw(logo, 42f, height - 32f - logoHeight, logoWidth, logoHeight);
+        if (cloth) {
+            tablePrintShader.setUniformi("u_cloth", 1);
+            tablePrintShader.setUniformf("u_tableArtworkLodOffset", GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET);
+            // The tiled felt starts at the bottom, the logo at the top.
+            tablePrintShader.setUniformf("u_clothRegion", x / feltTileSpan, (y + h) / feltTileSpan,
+                    w / feltTileSpan, -h / feltTileSpan);
+        }
         batch.setColor(Color.WHITE);
+        batch.draw(logo, x, y, w, h);
         batch.end();
+        if (cloth) batch.setShader(null);
     }
 
     // The entrance curve crosses its resting position before the overshoot.
@@ -13131,7 +13156,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         rivalCardScale = MathUtils.lerp(1f, perspectiveRivalHalfHeight(visibleCount, height, halfHeight)
                 / halfHeight, perspectiveBlend);
         for (int i = 0; i < seats.length; i++) {
-            float anchorX = seatAnchorX(i, visibleCount, width, perspectiveBlend);
+            float anchorX = seatAnchor(i, 0, visibleCount) * width;
             if (i == 0) {
                 seats[i].y = seatAnchor(i, 1, visibleCount) * height;
                 seats[i].x = anchorX;
@@ -34062,6 +34087,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(nestedModalBackdropBlur);
         if (!sharedAllInFireShader) disposeSafely(allInFireShader);
         disposeSafely(cinematicShader);
+        disposeSafely(tablePrintShader);
         if (!sharedRackBatch) disposeSafely(rackBatch);
         disposeSafely(avatarShader);
         disposeSafely(alphaEdgeRenderer);
@@ -34205,6 +34231,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (rabbitPeel != null) rabbitPeel.dispose();
         if (avatarShader != null) avatarShader.dispose();
         if (cinematicShader != null) cinematicShader.dispose();
+        if (tablePrintShader != null) tablePrintShader.dispose();
         if (!sharedRackBatch && rackBatch != null) rackBatch.dispose();
         if (!sharedAllInFireShader && allInFireShader != null) {
             allInFireShader.dispose();

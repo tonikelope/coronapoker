@@ -384,7 +384,7 @@ final class GdxPerspectiveTable implements Disposable {
         rearEdge = surfaceAt(width * 0.5f, height * 0.89f, 0f).z;
         // Anchor once beside the board at the resting camera angle. During a
         // view change the print must stay fixed to the same patch of cloth.
-        Vector3 print = surfaceAt(width * .228f, height * .550f, 0f);
+        Vector3 print = surfaceAt(width * .215f, height * .550f, 0f);
         printX = print.x;
         printZ = print.z;
         if (surface != null) {

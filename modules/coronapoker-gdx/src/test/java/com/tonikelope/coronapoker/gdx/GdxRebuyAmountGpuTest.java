@@ -33,6 +33,7 @@ final class GdxRebuyAmountGpuTest {
                 if (Gdx.graphics.getDeltaTime() <= 0f) return;
                 try {
                     verifyRebuyAmount();
+                    verifyCountdownTextureHandoff();
                 } catch (Throwable error) {
                     failure.set(error);
                 } finally {
@@ -41,6 +42,51 @@ final class GdxRebuyAmountGpuTest {
             }
         }, config);
         if (failure.get() != null) throw new AssertionError(failure.get());
+    }
+
+    private static void verifyCountdownTextureHandoff() throws Exception {
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        String zero = "cinematics/misc/game_over_zero.gif";
+        var first = StreamingGifTextureAnimation.load("cinematics/misc/game_over.gif", 782);
+        var next = StreamingGifTextureAnimation.loadDeferred(() -> {
+            try {
+                gate.await();
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+                throw new java.io.IOException(stopped);
+            }
+            return new javax.imageio.stream.MemoryCacheImageInputStream(Gdx.files.internal(zero).read());
+        }, zero, 782);
+        try {
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (first.frameAt(0f) == null && !first.failed() && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+            var image = first.frameAt(0f);
+            org.junit.jupiter.api.Assertions.assertNotNull(image);
+            int handle = image.getTextureObjectHandle();
+            next.takeDisplayFrom(first);
+            first.dispose();
+            assertTrue(org.lwjgl.opengl.GL11.glIsTexture(handle));
+            for (int i = 0; i < 10; i++) {
+                assertEquals(image, next.frameAt(i / 240f));
+                assertEquals(Float.POSITIVE_INFINITY, next.finalDurationSeconds());
+            }
+            gate.countDown();
+            while (!next.playbackComplete(60f) && System.nanoTime() < deadline) {
+                next.frameAt(60f);
+                Thread.sleep(1);
+            }
+            assertFalse(next.failed());
+            assertTrue(next.playbackComplete(60f));
+            assertEquals(handle, next.frameAt(60f).getTextureObjectHandle());
+            next.dispose();
+            assertFalse(org.lwjgl.opengl.GL11.glIsTexture(handle));
+        } finally {
+            gate.countDown();
+            first.dispose();
+            next.dispose();
+        }
     }
 
     private static void verifyRebuyAmount() throws ReflectiveOperationException {

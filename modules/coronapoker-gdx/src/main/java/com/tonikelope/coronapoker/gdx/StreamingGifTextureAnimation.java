@@ -253,6 +253,28 @@ final class StreamingGifTextureAnimation implements Disposable {
                 prepared.label(), size.width(), true, output, true);
     }
 
+    /**
+     * Render-thread handoff between adjacent clips. The old player can now be
+     * disposed without clearing the last image or reallocating its GL storage.
+     */
+    void takeDisplayFrom(StreamingGifTextureAnimation previous) {
+        if (previous == null || previous.texture == null || previous.mipMaps != mipMaps) return;
+        if (disposed || texture != null || uploadPixmap != null) {
+            throw new IllegalStateException("Only a new player can take over a display");
+        }
+        texture = previous.texture;
+        textureWidth = previous.textureWidth;
+        textureHeight = previous.textureHeight;
+        uploadPixmap = previous.uploadPixmap;
+        previous.texture = null;
+        previous.uploadPixmap = null;
+    }
+
+    /** An in-progress decoder reports the end of its queue, not the end of the clip. */
+    float finalDurationSeconds() {
+        return decodingFinished ? durationSeconds() : Float.POSITIVE_INFINITY;
+    }
+
     /** Returns the current frame, or {@code null} while the first one decodes. */
     Texture frameAt(float elapsedSeconds) {
         if (disposed) return null;

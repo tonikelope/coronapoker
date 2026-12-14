@@ -12777,8 +12777,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             // the authoritative pot must remain a tangible destination. Chips
             // are painted immediately afterwards so they cross the cinematic
             // and visibly land on this foreground pot surface.
-            drawPotPanelSurface(ALL_IN_CINEMATIC_POT_ALPHA);
-            if (perspectiveActive) drawPerspectiveChipRack(true, ALL_IN_CINEMATIC_POT_ALPHA);
+            float potAlpha = ALL_IN_CINEMATIC_POT_ALPHA * liveCinematic.opacity;
+            if (potAlpha > 0f) {
+                drawPotPanelSurface(potAlpha);
+                if (perspectiveActive) drawPerspectiveChipRack(true, potAlpha);
+            }
             drawTableChipFlights(false);
         }
         // The physical chip flies above every money surface, including the
@@ -21547,7 +21550,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (active == null) {
             return;
         }
-        Texture frame = active.animation.frameAt(renderElapsedSeconds(active.startedAtNanos));
+        float elapsed = renderElapsedSeconds(active.startedAtNanos);
+        Texture frame = active.animation.frameAt(elapsed);
+        if (frame == null) return;
+        if (Float.isNaN(active.firstFrameAt)) active.firstFrameAt = elapsed;
+        float declared = active.event.durationMillis() / 1000f;
+        float end = active.event.type() == TableVisualEvent.Cinematic.Type.ALL_IN || declared <= 0f
+                ? Math.max(declared, active.animation.finalDurationSeconds()) : declared;
+        active.opacity = cinematicOpacity(elapsed - active.firstFrameAt, end - active.firstFrameAt);
+        if (active.opacity <= 0f) return;
         float worldWidth = viewport.getWorldWidth();
         float worldHeight = viewport.getWorldHeight();
         float height = worldHeight * 0.5f;
@@ -21565,12 +21576,17 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         Gdx.gl.glEnable(GL20.GL_BLEND);
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
         shapes.begin(ShapeRenderer.ShapeType.Filled);
-        shapes.setColor(0f, 0f, 0f, 0.34f);
+        shapes.setColor(0f, 0f, 0f, 0.34f * active.opacity);
         shapes.rect(0f, 0f, worldWidth, worldHeight);
         shapes.end();
-        if (frame != null) {
-            drawRoundedCinematicFrame(frame, x, y, width, height);
-        }
+        drawRoundedCinematicFrame(frame, x, y, width, height, active.opacity);
+    }
+
+    /** Fade only within the presentation interval. The dealer still owns the timeline. */
+    static float cinematicOpacity(float age, float duration) {
+        if (duration <= .2f) return 1f;
+        float ramp = Math.min(age / .11f, (duration - age) / .09f);
+        return Interpolation.smooth.apply(MathUtils.clamp(ramp, 0f, 1f));
     }
 
     static float cinematicCornerRadius(float width, float height) {
@@ -21605,15 +21621,21 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void drawRoundedCinematicFrame(Texture frame, float x, float y,
             float width, float height) {
+        drawRoundedCinematicFrame(frame, x, y, width, height, 1f);
+    }
+
+    private void drawRoundedCinematicFrame(Texture frame, float x, float y,
+            float width, float height, float opacity) {
         if (frame == null || width <= 0f || height <= 0f) return;
         batch.setShader(cinematicShader);
         batch.begin();
-        batch.setColor(Color.WHITE);
+        batch.setColor(1f, 1f, 1f, opacity);
         cinematicShader.setUniformf("u_size", width, height);
         cinematicShader.setUniformf("u_cornerRadius",
                 cinematicCornerRadius(width, height));
         cinematicShader.setUniformf("u_verticalInset", 0f);
         batch.draw(frame, x, y, width, height);
+        batch.setColor(Color.WHITE);
         batch.end();
         batch.setShader(null);
     }
@@ -27445,6 +27467,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     "GAME OVER GIF decode failed. Using live fallback",
                     animation.failure());
         }
+        if (animation != null && animation.failed()) gameOverFrame = null;
         if (gameOverFrame != null) {
             drawRoundedCinematicFrame(gameOverFrame, imageX, imageY,
                     imageW, imageH);
@@ -27487,7 +27510,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (!gameOverCinematicsEnabled()) return null;
         if (gameOverAnimationDialog != dialog
                 || gameOverAnimationZero != zero) {
-            if (gameOverAnimation != null) gameOverAnimation.dispose();
+            StreamingGifTextureAnimation previous = gameOverAnimation;
+            boolean continueCountdown = zero && gameOverAnimationDialog == dialog;
             gameOverAnimation = null;
             gameOverAnimationDialog = dialog;
             gameOverAnimationZero = zero;
@@ -27500,6 +27524,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         zero ? "cinematics/misc/game_over_zero.gif"
                                 : "cinematics/misc/game_over.gif",
                         782);
+                if (continueCountdown) gameOverAnimation.takeDisplayFrom(previous);
             } catch (IOException | RuntimeException missing) {
                 // The static, live countdown fallback remains visible. A
                 // missing/broken cosmetic asset must never strand the dealer.
@@ -27507,6 +27532,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 Gdx.app.error("CoronaPoker GDX",
                         "GAME OVER GIF unavailable. Using live fallback",
                         missing);
+            } finally {
+                if (previous != null) previous.dispose();
             }
         }
         return gameOverAnimation;
@@ -27583,7 +27610,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void startRemoteRebuyAnimation(boolean zero) {
-        if (remoteRebuyAnimation != null) remoteRebuyAnimation.dispose();
+        StreamingGifTextureAnimation previous = remoteRebuyAnimation;
         remoteRebuyAnimation = null;
         remoteRebuyAnimationZero = zero;
         remoteRebuyAnimationStartedAt = totalTime;
@@ -27592,11 +27619,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     zero ? "cinematics/misc/game_over_zero.gif"
                             : "cinematics/misc/game_over.gif",
                     782);
+            if (zero) remoteRebuyAnimation.takeDisplayFrom(previous);
         } catch (IOException | RuntimeException failure) {
             remoteRebuyAnimationFailed = true;
             LOGGER.log(Level.WARNING,
                     "Could not load remote GAME OVER cinematic. Using numeric countdown",
                     failure);
+        } finally {
+            if (previous != null) previous.dispose();
         }
     }
 
@@ -27624,6 +27654,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             releaseRemoteRebuyAnimationOnly();
             return;
         }
+        if (frame == null) return;
         for (String nickname : remoteRebuyStartedAt.keySet()) {
             Seat seat = seatByNickname(nickname);
             if (seat == null || seat.index == 0) continue;
@@ -27637,10 +27668,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             shapes.setColor(Color.BLACK);
             roundedRect(imageX, imageY, imageW, imageH, 7f);
             shapes.end();
-            if (frame != null) {
-                drawRoundedCinematicFrame(frame, imageX, imageY,
-                        imageW, imageH);
-            }
+            drawRoundedCinematicFrame(frame, imageX, imageY, imageW, imageH);
         }
     }
 
@@ -35471,6 +35499,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final class LiveCinematic {
 
+        float firstFrameAt = Float.NaN;
+        float opacity;
         final TableVisualEvent.Cinematic event;
         final StreamingGifTextureAnimation animation;
         final long startedAtNanos;

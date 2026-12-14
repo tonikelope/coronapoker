@@ -12,6 +12,26 @@ import org.junit.jupiter.api.Test;
 final class GdxCinematicPresentationContractTest {
 
     @Test
+    void overlayRampsOnlyAtTheEndsAndDoesNotFadeOutAtTheDecoderQueueBoundary() {
+        assertEquals(0f, CoronaPokerGdxTable.cinematicOpacity(0f, 3f));
+        assertEquals(1f, CoronaPokerGdxTable.cinematicOpacity(.11f, 3f));
+        assertEquals(1f, CoronaPokerGdxTable.cinematicOpacity(2f, Float.POSITIVE_INFINITY));
+        assertEquals(1f, CoronaPokerGdxTable.cinematicOpacity(0f, .08f));
+        assertEquals(0f, CoronaPokerGdxTable.cinematicOpacity(3f, 3f));
+        for (int fps : new int[]{30, 60, 144, 240}) {
+            float previous = 0f;
+            for (int frame = 0; frame <= 3 * fps; frame++) {
+                float t = frame / (float) fps;
+                float alpha = CoronaPokerGdxTable.cinematicOpacity(t, 3f);
+                assertTrue(alpha >= 0f && alpha <= 1f);
+                if (t <= 1.5f) assertTrue(alpha >= previous);
+                else assertTrue(alpha <= previous);
+                previous = alpha;
+            }
+        }
+    }
+
+    @Test
     void cinematicShaderAntialiasesOnlyTheRoundedSilhouette() {
         String shader = CoronaPokerGdxTable.CINEMATIC_FRAGMENT_SHADER;
 

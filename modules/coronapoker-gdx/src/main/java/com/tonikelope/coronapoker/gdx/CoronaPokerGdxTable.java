@@ -1713,7 +1713,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private int creationResourceIndex;
     private int creationCardIndex;
     private int creationAvatarIndex;
-    private int creationChipColumn;
+    private static final long OPENING_CHIP_BUDGET_NANOS = 2_000_000L;
+    private int creationChipColumn, creationChipPile;
     private GdxTableChipSlots openingChipSlots;
     private int creationPrimaryFontFinalizationStep;
     private boolean creationComplete;
@@ -4670,8 +4671,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             case 13 -> {
                 if (perspectiveTable != null && GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
-                    prepareOpeningChipColumn(creationChipColumn++);
-                    if (creationChipColumn < GdxChipDenominations.COLUMN_COUNT) return false;
+                    if (!prepareOpeningChipColumn(creationChipColumn)) return false;
+                    if (++creationChipColumn < GdxChipDenominations.COLUMN_COUNT) return false;
                 }
             }
             case 14 -> {
@@ -4691,10 +4692,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return false;
     }
 
-    private void prepareOpeningChipColumn(int column) {
-        // Build one denomination per loading frame. Use the opening camera
-        // for the initial bounds. The normal cache checks still handle any
-        // change in stack, viewport or camera at handoff.
+    private void beginOpeningChipColumn(int column) {
+        // Use the opening camera for the initial bounds. The normal cache
+        // checks handle any change in stack, viewport or camera at handoff.
         printedTableChipFace(column, GdxChipDenominations.color(column));
         float diameter = GdxTableChipRack.diameter(communityCardWidth());
         for (int i = column; i < STACK_CHIP_ROTATION_VARIANTS; i += GdxChipDenominations.COLUMN_COUNT) {
@@ -4715,7 +4715,17 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             openingChipSlots.arrange(plannedLocalChips);
             openingChipSlots.compactLocalRows();
         }
-        for (int pile = 0; pile < openingChipSlots.piles(column); pile++) {
+    }
+
+    private boolean prepareOpeningChipColumn(int column) {
+        // One colour can fill most of the rack. Yield between piles without
+        // charging empty slots or fast machines an extra frame per pile.
+        long start = System.nanoTime();
+        if (creationChipPile == 0) beginOpeningChipColumn(column);
+        int piles = openingChipSlots.piles(column);
+        float diameter = tableChipDiameter;
+        while (creationChipPile < piles) {
+            int pile = creationChipPile++;
             int slot = openingChipSlots.slot(column, pile);
             int count = openingChipSlots.height(column, pile, plannedLocalChips[column]);
             if (count > 0) {
@@ -4723,7 +4733,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         localPileX(slot), localPileY(slot), count, diameter, GdxTableChipRack.thickness(diameter),
                         GdxTableChipRack.localDepthSway(viewport.getWorldHeight()), null, 0);
             }
+            if (creationChipPile < piles && System.nanoTime() - start >= OPENING_CHIP_BUDGET_NANOS) return false;
         }
+        creationChipPile = 0;
+        return true;
     }
 
     void shareBackgroundMusic(Music music) {

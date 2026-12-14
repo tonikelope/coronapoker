@@ -77,6 +77,15 @@ class GdxShuffleDeckWarmupGpuTest {
                         assertEquals(true, field(riffle, "meshPerspective"));
                         assertEquals(true, field(riffle, "shadowReady"));
                         assertNull(field(table, "liveShuffle"), "Loading must not start the presentation clock");
+                        Object renderer = field(table, "perspectiveTable");
+                        var planned = (int[]) field(table, "plannedLocalChips");
+                        int[] built = new int[planned.length];
+                        for (Object pile : (Object[]) field(renderer, "localPiles")) {
+                            if (pile != null) built[(int) field(pile, "column")] += (int) field(pile, "count");
+                        }
+                        assertTrue(java.util.Arrays.stream(planned).sum() > 0);
+                        assertArrayEquals(planned, built, "Each opening pile is built exactly once");
+                        assertNotNull(field(field(renderer, "chipShell"), "layer"));
                         var backs = (Map<?, ?>) field(table, "liveCardBacks");
                         var primary = (Texture) field(table, "defaultCardBack");
                         assertNotNull(primary);

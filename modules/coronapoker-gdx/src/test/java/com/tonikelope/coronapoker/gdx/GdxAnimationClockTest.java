@@ -6,6 +6,27 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 final class GdxAnimationClockTest {
     @Test
+    void scrollAndHoverKeepTheirSixtyHertzMotionAcrossFrameRatesAndHitches() {
+        for (float rate : new float[]{13f, 14f}) {
+            float reference = 0f;
+            for (int i = 0; i < 6; i++) reference += (1f - reference) * (1f / 60f * rate);
+            for (int fps : new int[]{20, 30, 60, 120, 144, 240, 360}) {
+                float value = 0f;
+                for (double left = .1; left > 1e-8; left -= 1d / fps) {
+                    float dt = (float) Math.min(left, 1d / fps);
+                    value += (1f - value) * GdxAnimationClock.blend(dt, rate);
+                }
+                assertEquals(reference, value, 1e-6f);
+            }
+            float remaining = 1f;
+            for (float dt : new float[]{0f, .045f, .005f, .045f, .005f}) {
+                remaining *= 1f - GdxAnimationClock.blend(dt, rate);
+            }
+            assertEquals(1f - reference, remaining, 1e-6f);
+        }
+    }
+
+    @Test
     void longSessionsPreserveTheSumOfTheActualFrameDeltas() {
         for (int fps : new int[]{60, 120, 144, 240, 250}) {
             var clock = new GdxAnimationClock();

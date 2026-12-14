@@ -5,6 +5,15 @@ package com.tonikelope.coronapoker.gdx;
 final class GdxAnimationClock {
     private double seconds;
 
+    /** Preserve the original 60 Hz response by compounding the remaining distance. */
+    static float blend(float delta, float rateAt60Hz) {
+        return (float) (1d - Math.pow(1d - rateAt60Hz / 60d, 60d * Math.max(0f, delta)));
+    }
+
+    static float hoverBlend(float delta) {
+        return blend(delta, 13f);
+    }
+
     float advance(float delta) {
         seconds += delta;
         return (float) seconds;

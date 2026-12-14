@@ -278,7 +278,7 @@ final class GdxDebugShareDialog extends InputAdapter {
         float networkLeft = cx - networkWidth / 2f;
         Action hover = slide.moving() ? Action.NONE : actionAt(Gdx.input.getX(), Gdx.input.getY());
         Action highlight = keyboardFocus && !slide.moving() ? focused : hover;
-        float hoverStep = Math.min(1f, Gdx.graphics.getDeltaTime() * 13f);
+        float hoverStep = GdxAnimationClock.hoverBlend(Gdx.graphics.getDeltaTime());
         primaryHover += ((highlight == Action.PRIMARY ? 1f : 0f) - primaryHover) * hoverStep;
         cancelHover += ((highlight == Action.CANCEL ? 1f : 0f) - cancelHover) * hoverStep;
         boolean moving = slide.begin(viewport, shapes, batch);

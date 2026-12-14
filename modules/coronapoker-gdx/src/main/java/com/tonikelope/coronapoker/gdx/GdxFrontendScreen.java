@@ -437,7 +437,14 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             new GdxToggleTransitionStore();
     private final GdxToggleTransitionStore footerToggleTransitions =
             new GdxToggleTransitionStore();
-    private final Map<String, Float> hoverAnimations = new HashMap<>();
+    private static final class ButtonHover {
+        float amount;
+        int lastFrame;
+    }
+
+    private final Map<String, ButtonHover> hoverAnimations = new HashMap<>();
+    private int hoverFrame;
+    private float hoverStep;
     private final GlyphLayout glyph = new GlyphLayout();
     private final Vector2 pointer = new Vector2();
     private final GdxImagePreview imagePreview = new GdxImagePreview();
@@ -1357,38 +1364,19 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             networkBlockCache.update(frameDelta,
                     lobby != null && lobby.host());
         }
-        statsPickerScroll += (statsPickerScrollTarget - statsPickerScroll)
-                * Math.min(1f, frameDelta * 14f);
-        if (Math.abs(statsPickerScrollTarget - statsPickerScroll) < 0.1f) {
-            statsPickerScroll = statsPickerScrollTarget;
-        }
-        statsResultScroll += (statsResultScrollTarget - statsResultScroll)
-                * Math.min(1f, frameDelta * 14f);
-        if (Math.abs(statsResultScrollTarget - statsResultScroll) < 0.1f) {
-            statsResultScroll = statsResultScrollTarget;
-        }
-        statsSummaryPlayersScroll += (statsSummaryPlayersScrollTarget
-                - statsSummaryPlayersScroll)
-                * Math.min(1f, frameDelta * 14f);
-        if (Math.abs(statsSummaryPlayersScrollTarget
-                - statsSummaryPlayersScroll) < 0.1f) {
-            statsSummaryPlayersScroll = statsSummaryPlayersScrollTarget;
-        }
-        statsEvidenceScroll += (statsEvidenceScrollTarget
-                - statsEvidenceScroll) * Math.min(1f, frameDelta * 14f);
-        if (Math.abs(statsEvidenceScrollTarget
-                - statsEvidenceScroll) < 0.1f) {
-            statsEvidenceScroll = statsEvidenceScrollTarget;
-        }
-        customBotScroll += (customBotScrollTarget - customBotScroll)
-                * Math.min(1f, frameDelta * 14f);
-        if (Math.abs(customBotScrollTarget - customBotScroll) < 0.1f) {
-            customBotScroll = customBotScrollTarget;
-        }
-        statsChartPanX += (statsChartPanTargetX - statsChartPanX)
-                * Math.min(1f, frameDelta * 14f);
-        statsChartPanY += (statsChartPanTargetY - statsChartPanY)
-                * Math.min(1f, frameDelta * 14f);
+        // Only buttons drawn last frame can carry a transition into this one.
+        hoverAnimations.values().removeIf(hover -> hover.lastFrame != hoverFrame);
+        hoverFrame++;
+        hoverStep = GdxAnimationClock.hoverBlend(frameDelta);
+        float scrollStep = GdxAnimationClock.blend(frameDelta, 14f);
+        statsPickerScroll = advanceScroll(statsPickerScroll, statsPickerScrollTarget, scrollStep);
+        statsResultScroll = advanceScroll(statsResultScroll, statsResultScrollTarget, scrollStep);
+        statsSummaryPlayersScroll = advanceScroll(statsSummaryPlayersScroll,
+                statsSummaryPlayersScrollTarget, scrollStep);
+        statsEvidenceScroll = advanceScroll(statsEvidenceScroll, statsEvidenceScrollTarget, scrollStep);
+        customBotScroll = advanceScroll(customBotScroll, customBotScrollTarget, scrollStep);
+        statsChartPanX += (statsChartPanTargetX - statsChartPanX) * scrollStep;
+        statsChartPanY += (statsChartPanTargetY - statsChartPanY) * scrollStep;
         resolveStartupUpdateGate();
         if (surface == Surface.MENU
                 && !startupMenuWaitingForUpdate
@@ -4096,6 +4084,11 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 GdxFloatingGameLogLayout.ResizeHandle.NONE;
     }
 
+    private static float advanceScroll(float current, float target, float step) {
+        float next = current + (target - current) * step;
+        return Math.abs(target - next) < 0.1f ? target : next;
+    }
+
     private void drawStatsPicker() {
         boolean games = statsPicker == StatsPicker.GAME;
         boolean modes = statsPicker == StatsPicker.MODE;
@@ -4121,12 +4114,11 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         outerBox(520f, STATS_PICKER_VIEW_BOTTOM - 10f, 884f,
                 STATS_PICKER_VIEW_TOP - STATS_PICKER_VIEW_BOTTOM + 20f,
                 LINE, new Color(0x06101dff));
-        for (int item = 0; item < itemCount; item++) {
+        int first = (int) (statsPickerScroll / STATS_PICKER_ROW_STRIDE);
+        for (int item = first; item < itemCount; item++) {
             float y = statsPickerRowY(item, statsPickerScroll);
-            if (y < STATS_PICKER_VIEW_BOTTOM
-                    || y + STATS_PICKER_ROW_HEIGHT > STATS_PICKER_VIEW_TOP) {
-                continue;
-            }
+            if (y < STATS_PICKER_VIEW_BOTTOM) break;
+            if (y + STATS_PICKER_ROW_HEIGHT > STATS_PICKER_VIEW_TOP) continue;
             int index = modes ? item : item - 1;
             String label;
             if (modes) {
@@ -4156,7 +4148,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                         else if (players) selectStatsPlayerAt(selectedIndex);
                         else if (games) selectStatsGameAt(selectedIndex);
                         else selectStatsHandAt(selectedIndex);
-                    }, true);
+                    }, true, actionFont, false, "picker:" + statsPicker + ":" + item);
         }
         drawStatsPickerScrollbar();
     }
@@ -15486,13 +15478,23 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void themedButton(float x, float y, float w, float h,
             String label, ButtonTone tone, Runnable action, boolean enabled,
             BitmapFont labelFont, boolean repeatable) {
-        boolean hover = enabled && hovered(x, y, w, h);
-        float hoverTarget = hover ? 1f : 0f;
-        String hoverKey = buttonHoverKey(label, x, y, w, h);
-        float hoverAmount = hoverAnimations.getOrDefault(hoverKey, hoverTarget);
-        hoverAmount += (hoverTarget - hoverAmount)
-                * Math.min(1f, frameDelta * 13f);
-        hoverAnimations.put(hoverKey, hoverAmount);
+        themedButton(x, y, w, h, label, tone, action, enabled, labelFont,
+                repeatable, buttonHoverKey(label, x, y, w, h));
+    }
+
+    private void themedButton(float x, float y, float w, float h,
+            String label, ButtonTone tone, Runnable action, boolean enabled,
+            BitmapFont labelFont, boolean repeatable, String hoverKey) {
+        float target = enabled && hovered(x, y, w, h) ? 1f : 0f;
+        ButtonHover hover = hoverAnimations.get(hoverKey);
+        if (hover == null) {
+            hover = new ButtonHover();
+            hover.amount = target;
+            hoverAnimations.put(hoverKey, hover);
+        }
+        hover.lastFrame = hoverFrame;
+        hover.amount += (target - hover.amount) * hoverStep;
+        float hoverAmount = hover.amount;
         boolean down = enabled && pressed(x, y, w, h);
         GdxUiButtonStyle.Tone sharedTone = GdxUiButtonStyle.Tone.valueOf(
                 tone.name());

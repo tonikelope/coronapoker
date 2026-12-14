@@ -214,6 +214,7 @@ final class GdxFrontendSettingsGpuTest {
                 verifySettings(screen, presentation, GdxSettingsSession.Context.MENU);
                 verifyMsaaRestartNotice(screen, presentation, true);
                 verifyImageViewer(screen);
+                verifyScrollingPickerReleasesHoverState(screen);
                 try (var lobby = lobby()) {
                     screen.openLobby(lobby);
                     verifyEmojiScrollbar(screen);
@@ -1972,6 +1973,42 @@ final class GdxFrontendSettingsGpuTest {
                 - (row + .5f) * GdxSettingsLayout.POPUP_ROW_HEIGHT);
         assertTrue(screen.touchDown((int) point.x, (int) point.y, 0, Input.Buttons.LEFT));
         return point;
+    }
+
+    private static void verifyScrollingPickerReleasesHoverState(GdxFrontendScreen screen)
+            throws Exception {
+        Object menu = field(screen, "surface");
+        Object picker = field(screen, "statsPicker");
+        Object players = field(screen, "statsPlayers");
+        Object stats = List.of(menu.getClass().getEnumConstants()).stream()
+                .filter(item -> item.toString().equals("STATS")).findFirst().orElseThrow();
+        Object player = List.of(picker.getClass().getEnumConstants()).stream()
+                .filter(item -> item.toString().equals("PLAYER")).findFirst().orElseThrow();
+        // Exercise the native picker without opening the optional browser.
+        invoke(screen, "activateSurface", new Class<?>[]{menu.getClass()}, stats);
+        try {
+            setField(screen, "statsPlayers", java.util.stream.IntStream.range(0, 500)
+                    .mapToObj(index -> "Player " + index).toList());
+            invoke(screen, "openStatsPicker", new Class<?>[]{picker.getClass()}, player);
+            var animations = (Map<?, ?>) field(screen, "hoverAnimations");
+            screen.render();
+            int visible = animations.size();
+            assertTrue(visible >= 9);
+            for (int i = 1; i <= 20; i++) {
+                float offset = 11.5f * i * GdxFrontendScreen.STATS_PICKER_ROW_STRIDE;
+                setField(screen, "statsPickerScroll", offset);
+                setField(screen, "statsPickerScrollTarget", offset);
+                screen.render();
+                assertTrue(animations.size() <= 2 * visible + 2,
+                        "Only the current and previous frame can own hover state");
+            }
+        } finally {
+            setField(screen, "statsPlayers", players);
+            setField(screen, "statsPicker", picker);
+            setField(screen, "statsPickerScroll", 0f);
+            setField(screen, "statsPickerScrollTarget", 0f);
+            invoke(screen, "activateSurface", new Class<?>[]{menu.getClass()}, menu);
+        }
     }
 
     private static void verifyImageViewer(GdxFrontendScreen screen) throws Exception {

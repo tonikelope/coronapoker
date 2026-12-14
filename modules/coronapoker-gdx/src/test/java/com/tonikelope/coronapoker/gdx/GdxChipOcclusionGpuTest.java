@@ -369,21 +369,19 @@ class GdxChipOcclusionGpuTest {
 
     private static void verifyLogoPlacement(GdxPerspectiveTable renderer, SpriteBatch batch,
             Texture felt, Texture logo) {
-        for (int players = 2; players <= 10; players++) {
-            renderer.drawBackdrop(batch, felt, logo, false, 64f, W, H, 1f, players);
-            byte[] image = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
-            int pixels = 0;
-            for (int i = 0; i < image.length; i += 4) {
-                if ((image[i + 1] & 255) < 150) continue;
-                int x = i / 4 % W, y = i / 4 / W;
-                assertTrue(x > 0 && x < .30f * W && y > .58f * H && y < .90f * H,
-                        "The decal must sit on the upper-left felt");
-                assertTrue((image[i] & 255) < 10, "The material must not bleed through opaque ink");
-                pixels++;
-            }
-            assertTrue(pixels > 500 && pixels < W * H / 20, "One visible decal for " + players + " seats");
+        renderer.drawBackdrop(batch, felt, logo, false, 64f, W, H, 1f);
+        byte[] image = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
+        int pixels = 0;
+        for (int i = 0; i < image.length; i += 4) {
+            if ((image[i + 1] & 255) < 150) continue;
+            int x = i / 4 % W, y = i / 4 / W;
+            assertTrue(x > 0 && x < .13f * W && y > .79f * H && y < .89f * H,
+                    "The print must stay inside the upper-left corner of the felt");
+            assertTrue((image[i] & 255) < 10, "The material must not bleed through opaque ink");
+            pixels++;
         }
-        renderer.drawBackdrop(batch, felt, felt, false, 64f, W, H, 1f, 10);
+        assertTrue(pixels > 500 && pixels < W * H / 20, "One visible decal");
+        renderer.drawBackdrop(batch, felt, felt, false, 64f, W, H, 1f);
         byte[] plain = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
         for (int i = 1; i < plain.length; i += 4) {
             assertTrue((plain[i] & 255) < 150, "A replaced decal must leave no stale pixels");
@@ -398,7 +396,12 @@ class GdxChipOcclusionGpuTest {
         Texture[] faces = {green, red, red, red};
         try {
             renderer.layout(W, H, H * .5f);
-            verifyLogoPlacement(renderer, batch, red, green);
+            Texture print = texture(Color.GREEN, 16);
+            try {
+                verifyLogoPlacement(renderer, batch, red, print);
+            } finally {
+                print.dispose();
+            }
             verifyOverlappingShadows(renderer, faces);
             verifyStackPreview(renderer, green);
             verifyPreviewBrightnessFollowsHud(renderer, yellow);
@@ -602,7 +605,11 @@ class GdxChipOcclusionGpuTest {
     }
 
     private static Texture texture(Color color) {
-        var pixmap = new Pixmap(8, 8, Pixmap.Format.RGBA8888);
+        return texture(color, 8);
+    }
+
+    private static Texture texture(Color color, int width) {
+        var pixmap = new Pixmap(width, 8, Pixmap.Format.RGBA8888);
         pixmap.setColor(color);
         pixmap.fill();
         try { return new Texture(pixmap); }

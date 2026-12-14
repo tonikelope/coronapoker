@@ -129,6 +129,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private static final float BASE_WIDTH = 1920f;
     private static final float BASE_HEIGHT = 1080f;
+    static final float TABLE_LOGO_WIDTH = 235f;
     static final float STARTUP_PRESENTATION_DELAY_SECONDS = 1f;
     private static final float STARTUP_PRESENTATION_FADE_IN_SECONDS = 0.90f;
     static final float STARTUP_PRESENTATION_HOLD_SECONDS = 2f;
@@ -1364,6 +1365,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private PreActionHudLayout cachedPreActionHudLayout;
     private float cachedSeatLayoutWidth = Float.NaN;
     private float cachedSeatLayoutHeight = Float.NaN;
+    private float cachedSeatPerspective = Float.NaN;
+    private float rivalCardScale = 1f;
     private float cachedSeatCardAspect = Float.NaN;
     private int cachedSeatPlayerCount = -1;
     private boolean cachedSeatLayoutValid;
@@ -7295,8 +7298,59 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     static float adjustedRivalSeatY(float anchorY, float viewportHeight,
             float cardAspect) {
-        Rectangle envelope = rivalHandEnvelope(cardAspect);
-        float rotatedHalfHeight = envelope.height / 2f;
+        return clampRivalSeatY(anchorY, viewportHeight, rivalHandEnvelope(cardAspect).height * .5f);
+    }
+
+    static float seatAnchorX(int seat, int count, float width, float perspective) {
+        float x = seatAnchor(seat, 0, count) * width;
+        // Only the eight-seat top row extends into the print at the narrowest viewport.
+        if (count == 8 && (seat == 3 || seat == 5)) {
+            float inset = Math.max(0f, PLAYER_POD_WIDTH * .5f + 252f - seatAnchor(3, 0, count) * width);
+            x += (seat == 3 ? inset : -inset) * perspective;
+        }
+        return x;
+    }
+
+    // Only unusually tall mod backs exceed the vertical budget of a side row.
+    // Keep the art's proportions and the official decks' full card width.
+    static float perspectiveRivalHalfHeight(int count, float height, float halfHeight) {
+        return switch (count) {
+            case 3, 6, 7, 9, 10 -> Math.min(halfHeight, height * .0875f);
+            default -> halfHeight;
+        };
+    }
+
+    // Leave room above the side columns for the print on the tilted felt.
+    // Move the entire seat and share the displacement between rows. Never
+    // compress tall custom backs into the pod above them to fit the logo.
+    static float rivalSeatY(int seat, int count, float height, float halfHeight, float perspective) {
+        float anchor = seatAnchor(seat, 1, count) * height;
+        float flat = clampRivalSeatY(anchor, height, halfHeight);
+        if (perspective == 0f) return flat;
+        halfHeight = perspectiveRivalHalfHeight(count, height, halfHeight);
+        int rows = switch (count) {
+            case 3 -> 1;
+            case 6 -> 2;
+            case 9, 10 -> 3;
+            default -> 0;
+        };
+        int row = Math.min(seat, count - seat);
+        if (row > 0 && row <= rows) {
+            float top = seatAnchor(rows, 1, count) * height;
+            float limit = height * .754f;
+            if (rows > 1) {
+                float bottom = clampRivalSeatY(seatAnchor(1, 1, count) * height, height, halfHeight);
+                float spacing = PLAYER_POD_HEIGHT + 42f
+                        + Math.max(AVATAR_OUTER_RADIUS, halfHeight + RIVAL_HAND_VERTICAL_OFFSET) + 8f;
+                limit = Math.max(limit, bottom + (rows - 1) * spacing);
+            }
+            float weight = rows == 1 ? 1f : (row - 1f) / (rows - 1f);
+            anchor -= Math.max(0f, top - limit) * weight;
+        }
+        return MathUtils.lerp(flat, clampRivalSeatY(anchor, height, halfHeight), perspective);
+    }
+
+    private static float clampRivalSeatY(float anchorY, float viewportHeight, float rotatedHalfHeight) {
         float minimumSeatY = LOCAL_HUD_SAFE_TOP + rotatedHalfHeight
                 + RIVAL_REVEAL_HUD_GAP - RIVAL_HAND_VERTICAL_OFFSET;
         float maximumSeatY = viewportHeight - rotatedHalfHeight
@@ -12415,7 +12469,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             perspectiveTable.setArtworkMode(requestedCardRenderingMode());
             perspectiveTable.drawBackdrop(batch, feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
                     Math.max(1, Gdx.graphics.getBackBufferWidth()),
-                    Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend, livePlayerCount());
+                    Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend);
         } else if (perspectiveTable != null) {
             perspectiveTable.coverCards();
         }
@@ -13013,7 +13067,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (perspectiveBlend >= 1f) return; // The 3D backdrop includes its own decal.
         batch.begin();
         batch.setColor(1f, 1f, 1f, 1f - perspectiveBlend);
-        float logoWidth = 235f;
+        float logoWidth = TABLE_LOGO_WIDTH;
         float logoHeight = logoWidth * logo.getHeight() / logo.getWidth();
         batch.draw(logo, 42f, height - 32f - logoHeight, logoWidth, logoHeight);
         batch.setColor(Color.WHITE);
@@ -13030,16 +13084,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (stableLayout && cachedSeatLayoutValid
                 && Float.compare(cachedSeatLayoutWidth, width) == 0
                 && Float.compare(cachedSeatLayoutHeight, height) == 0
+                && cachedSeatPerspective == perspectiveBlend
                 && Float.compare(cachedSeatCardAspect, cardAspect) == 0
                 && cachedSeatPlayerCount == visibleCount) {
             updateDealerSource(width, height);
             return;
         }
         LocalHudLayout localHud = cachedLocalHudLayout(width);
+        float halfHeight = rivalHandEnvelope(cardAspect).height * .5f;
+        rivalCardScale = MathUtils.lerp(1f, perspectiveRivalHalfHeight(visibleCount, height, halfHeight)
+                / halfHeight, perspectiveBlend);
         for (int i = 0; i < seats.length; i++) {
-            float anchorX = seatAnchor(i, 0, visibleCount) * width;
-            seats[i].y = seatAnchor(i, 1, visibleCount) * height;
+            float anchorX = seatAnchorX(i, visibleCount, width, perspectiveBlend);
             if (i == 0) {
+                seats[i].y = seatAnchor(i, 1, visibleCount) * height;
                 seats[i].x = anchorX;
                 // Keep the 2D counter anchor for sprite flights and rebuy effects.
                 seats[i].stackX = localHud.stackChipCenterX();
@@ -13059,8 +13117,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                  * its avatar/pod and made one card appear to float over another
                  * seat. Raise the whole unit by the same constraint instead.
                  */
-                seats[i].y = adjustedRivalSeatY(seats[i].y, height,
-                        cardAspect);
+                seats[i].y = rivalSeatY(i, visibleCount, height, halfHeight, perspectiveBlend);
                 float podCenterX = centeredRivalX(anchorX / width, width);
                 seats[i].podX = podCenterX - PLAYER_POD_WIDTH / 2f;
                 // All rival seats use the same composition: avatar on the left,
@@ -13087,6 +13144,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         cachedSeatLayoutValid = stableLayout;
         cachedSeatLayoutWidth = width;
         cachedSeatLayoutHeight = height;
+        cachedSeatPerspective = perspectiveBlend;
         cachedSeatCardAspect = cardAspect;
         cachedSeatPlayerCount = visibleCount;
         if (stableLayout) refreshCachedHolePlacements(cardAspect);
@@ -16214,7 +16272,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private LiveCardPlacement computeLiveHolePlacement(Seat seat, int slot,
             float aspect) {
         float width = seat.index == 0 ? localCardWidth(false)
-                : rivalHoleCardWidth(aspect);
+                : rivalHoleCardWidth(aspect) * rivalCardScale;
         float height = width * aspect;
         if (seat.index != 0) {
             float centerX = seat.podX + RIVAL_HAND_CENTER_X_INSET;

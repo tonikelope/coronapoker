@@ -26,6 +26,36 @@ final class GdxCardDealClearanceTest {
     };
 
     @Test
+    void perspectiveReservesTheCornerWithoutMovingFlatSeatsOrDetachingCards() {
+        for (int count = 2; count <= 10; count++) {
+            float[][] anchors = CoronaPokerGdxTable.createSeatAnchors(count);
+            for (float aspect : new float[]{1242f / 923f, ASPECT, 1.5f, 2f, 3f}) {
+                float half = CoronaPokerGdxTable.rivalHandEnvelope(aspect).height * .5f;
+                float projected = CoronaPokerGdxTable.perspectiveRivalHalfHeight(count, HEIGHT, half);
+                if (aspect <= ASPECT) assertEquals(half, projected);
+                for (int i = 1; i < count; i++) {
+                    assertEquals(anchors[i][0] * WIDTH, CoronaPokerGdxTable.seatAnchorX(i, count, WIDTH, 0f));
+                    assertEquals(WIDTH, CoronaPokerGdxTable.seatAnchorX(i, count, WIDTH, 1f)
+                            + CoronaPokerGdxTable.seatAnchorX(count - i, count, WIDTH, 1f), .001f);
+                    float flat = CoronaPokerGdxTable.adjustedRivalSeatY(anchors[i][1] * HEIGHT, HEIGHT, aspect);
+                    assertEquals(flat, CoronaPokerGdxTable.rivalSeatY(i, count, HEIGHT, half, 0f));
+                    float tilted = CoronaPokerGdxTable.rivalSeatY(i, count, HEIGHT, half, 1f);
+                    assertEquals(tilted, CoronaPokerGdxTable.rivalSeatY(count - i, count, HEIGHT, half, 1f), .001f);
+                    assertEquals((flat + tilted) * .5f,
+                            CoronaPokerGdxTable.rivalSeatY(i, count, HEIGHT, half, .5f), .001f);
+                    if (anchors[i][0] < .16f) {
+                        assertTrue(tilted + projected - 22f < .83f * HEIGHT);
+                    }
+                    if (count >= 9 && (i == 2 || i == 3)) {
+                        float below = CoronaPokerGdxTable.rivalSeatY(i - 1, count, HEIGHT, half, 1f);
+                        assertTrue(tilted - below >= 162f + projected - 22f + 8f - .001f);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void clearsBothRacksFromEveryDealerSeatAtEveryTableSize() {
         GdxNativesLoader.load();
         GdxPerspectiveTable table = new GdxPerspectiveTable(4);
@@ -35,11 +65,12 @@ final class GdxCardDealClearanceTest {
             float handScreenY = anchors[0][1] * HEIGHT + 102f + 60f;
             float handZ = CAMERA_CENTER - table.layoutBoardAt(WIDTH * .5f, handScreenY).y;
             for (int dealer = 0; dealer < players; dealer++) {
-                float screenX = anchors[dealer][0] * WIDTH;
+                float screenX = CoronaPokerGdxTable.seatAnchorX(dealer, players, WIDTH, 1f);
                 float screenY = anchors[dealer][1] * HEIGHT;
                 if (dealer != 0) {
                     screenX = Math.max(151f, Math.min(WIDTH - 151f, screenX)) - 91f;
-                    screenY = CoronaPokerGdxTable.adjustedRivalSeatY(screenY, HEIGHT, ASPECT);
+                    screenY = CoronaPokerGdxTable.rivalSeatY(dealer, players, HEIGHT,
+                            CoronaPokerGdxTable.rivalHandEnvelope(ASPECT).height * .5f, 1f);
                 }
                 for (int layout = 0; layout < RACK_HEIGHTS.length; layout++) {
                     List<GdxCardDealMotion.Pile> piles = racks(handZ, layout);

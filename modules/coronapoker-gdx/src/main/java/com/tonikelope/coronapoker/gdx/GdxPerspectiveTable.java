@@ -316,34 +316,6 @@ final class GdxPerspectiveTable implements Disposable {
     private final Matrix4 restingInverse = new Matrix4();
     private final Matrix4 decalProjection = new Matrix4();
     private Mesh decal;
-    private LogoPlacement backdropPlacement;
-
-    // Normalized screen anchors at the resting camera angle. The upper-left
-    // corner can contain either a side seat or the first seat in the top row.
-    private enum LogoPlacement {
-        CORNER(.089f, .808f, .122f),
-        BESIDE_SEAT(.229f, .814f, .106f),
-        LEFT_OF_TOP_ROW(.064f, .791f, .094f),
-        BELOW_TOP_ROW(.219f, .681f, .108f);
-
-        final float x, y, width;
-
-        LogoPlacement(float x, float y, float width) {
-            this.x = x;
-            this.y = y;
-            this.width = width;
-        }
-
-        static LogoPlacement forSeats(int seats) {
-            return switch (seats) {
-                case 3, 6, 7, 9 -> BESIDE_SEAT;
-                case 8 -> LEFT_OF_TOP_ROW;
-                case 10 -> BELOW_TOP_ROW;
-                default -> CORNER;
-            };
-        }
-    }
-
     private boolean backdropStretch;
     private float backdropTileSpan;
     private float width;
@@ -551,12 +523,11 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     void drawBackdrop(SpriteBatch batch, Texture felt, Texture logo, boolean stretch, float tileSpan,
-            int pixelWidth, int pixelHeight, float opacity, int seats) {
-        LogoPlacement placement = LogoPlacement.forSeats(seats);
+            int pixelWidth, int pixelHeight, float opacity) {
         if (backdrop == null || backdrop.getWidth() != pixelWidth
                 || backdrop.getHeight() != pixelHeight || backdropFelt != felt || backdropLogo != logo
-                || backdropPlacement != placement || backdropStretch != stretch || backdropTileSpan != tileSpan) {
-            renderBackdrop(felt, logo, stretch, tileSpan, pixelWidth, pixelHeight, placement);
+                || backdropStretch != stretch || backdropTileSpan != tileSpan) {
+            renderBackdrop(felt, logo, stretch, tileSpan, pixelWidth, pixelHeight);
         }
         batch.begin();
         batch.setColor(1f, 1f, 1f, opacity);
@@ -567,7 +538,7 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     private void renderBackdrop(Texture felt, Texture logo, boolean stretch, float tileSpan,
-            int pixelWidth, int pixelHeight, LogoPlacement placement) {
+            int pixelWidth, int pixelHeight) {
         GL20 gl = Gdx.gl;
         gl.glGetIntegerv(GL20.GL_FRAMEBUFFER_BINDING, framebufferBinding);
         gl.glGetIntegerv(GL20.GL_VIEWPORT, viewportBinding);
@@ -585,11 +556,10 @@ final class GdxPerspectiveTable implements Disposable {
             gl.glClear(GL20.GL_COLOR_BUFFER_BIT | GL20.GL_DEPTH_BUFFER_BIT);
             gl.glEnable(GL20.GL_DEPTH_TEST);
             gl.glDepthFunc(GL20.GL_LEQUAL);
-            drawGeometry(felt, logo, stretch, tileSpan, placement);
+            drawGeometry(felt, logo, stretch, tileSpan);
             backdrop.end();
             backdropFelt = felt;
             backdropLogo = logo;
-            backdropPlacement = placement;
             backdropStretch = stretch;
             backdropTileSpan = tileSpan;
         } finally {
@@ -664,7 +634,7 @@ final class GdxPerspectiveTable implements Disposable {
         if (surface == null) buildTable();
     }
 
-    private void drawGeometry(Texture felt, Texture logo, boolean stretch, float tileSpan, LogoPlacement placement) {
+    private void drawGeometry(Texture felt, Texture logo, boolean stretch, float tileSpan) {
         prepareShader();
         prepareSurface();
         begin(0, felt, logo, 1f);
@@ -672,12 +642,12 @@ final class GdxPerspectiveTable implements Disposable {
         shader.setUniformf("u_repeat", stretch ? 1f : feltWidth / tileSpan,
                 stretch ? 1f : feltDepth / tileSpan);
         surface.render(shader, GL20.GL_TRIANGLES);
-        drawDecal(logo, placement);
+        drawDecal(logo);
         begin(1, felt, felt, 1f);
         rail.render(shader, GL20.GL_TRIANGLES);
     }
 
-    private void drawDecal(Texture logo, LogoPlacement placement) {
+    private void drawDecal(Texture logo) {
         if (decal == null) {
             FloatArray quad = new FloatArray(24);
             put(quad, -.5f, 0f, -.5f, 0f, 0f, .95f);
@@ -686,9 +656,11 @@ final class GdxPerspectiveTable implements Disposable {
             put(quad,  .5f, 0f,  .5f, 1f, 1f, .95f);
             decal = mesh(true, quad);
         }
-        Vector3 p = surfaceAt(width * placement.x, height * placement.y, 0f, restingInverse);
-        float w = Math.min(235f, width * placement.width);
+        // The flat logo sits 42 units from the left. Keep this print in the
+        // corresponding corner inside the curved rail, clear of the eight-seat row.
+        float w = Math.min(CoronaPokerGdxTable.TABLE_LOGO_WIDTH, width * .1224f);
         float h = w * logo.getHeight() / logo.getWidth();
+        Vector3 p = surfaceAt(width * .068f, height * .846f, 0f, restingInverse);
         decalProjection.set(view).translate(p.x, .02f, p.z).scale(w, 1f, h);
         shader.setUniformMatrix("u_projection", decalProjection);
         shader.setUniformi("u_material", 10);

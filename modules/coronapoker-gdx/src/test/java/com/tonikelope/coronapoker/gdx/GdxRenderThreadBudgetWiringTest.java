@@ -47,8 +47,10 @@ final class GdxRenderThreadBudgetWiringTest {
         assertTrue(table.contains("CHIP_TEXTURES_PER_COLOR = 1"));
         assertTrue(table.contains("worker.setPriority(Thread.MIN_PRIORITY)"));
         assertTrue(table.contains("}, creationPreparationExecutor);"));
-        assertFalse(table.contains("case 9, 10 ->"));
-        assertTrue(table.contains("case 9 ->"));
+        String preparation = method(table, "boolean createNextPhase()", "private static Texture createSolidTexture(");
+        assertFalse(preparation.contains("case 9, 10 ->"));
+        assertTrue(preparation.contains("case 9 ->"));
+        assertTrue(preparation.contains("case 10 ->"));
         assertTrue(table.contains("if (!modalBackdropBlur.prepareNextPass("));
         assertTrue(table.contains("modalBackdropBlur.prepareNextPass("));
         assertTrue(table.contains("createNextTableFinalizationStep()"));

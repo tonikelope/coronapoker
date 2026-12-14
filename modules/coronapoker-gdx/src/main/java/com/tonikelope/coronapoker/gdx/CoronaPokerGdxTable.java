@@ -12415,7 +12415,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             perspectiveTable.setArtworkMode(requestedCardRenderingMode());
             perspectiveTable.drawBackdrop(batch, feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
                     Math.max(1, Gdx.graphics.getBackBufferWidth()),
-                    Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend);
+                    Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend, livePlayerCount());
         } else if (perspectiveTable != null) {
             perspectiveTable.coverCards();
         }
@@ -13010,7 +13010,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void drawTableBranding(float height) {
-        if (perspectiveBlend >= 1f) return; // Printed into the 3D surface.
+        if (perspectiveBlend >= 1f) return; // The 3D backdrop includes its own decal.
         batch.begin();
         batch.setColor(1f, 1f, 1f, 1f - perspectiveBlend);
         float logoWidth = 235f;

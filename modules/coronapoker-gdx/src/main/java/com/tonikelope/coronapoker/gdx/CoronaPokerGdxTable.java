@@ -14894,7 +14894,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (presence > 0f
                     && seatHasAllInFire(liveState, seat.name)) {
                 allInFireSeats.add(seat);
-                allInFirePresence[seat.index] = presence;
+                // The three flame layers, bloom and embers overlap the remote
+                // fan. Follow the yellow hand highlight for this frame only.
+                boolean inspect = seat.index != 0 && seat.name.equals(liveShowdownHoverNickname);
+                allInFirePresence[seat.index] = inspect ? presence * .08f : presence;
                 float avatarX = seatAvatarX(seat);
                 allInFireAvatarX[seat.index] = avatarX;
                 for (int layer = 0; layer < ALL_IN_FIRE_LAYER_COUNT;

@@ -113,10 +113,50 @@ final class GdxHoleCardOverlapGpuTest {
                 verifyFan(table, state, draw, REMOTE, 1, perspective ? "remote in 3D" : "remote in 2D");
                 present(state, REMOTE, HIDDEN, HIDDEN);
                 verifyCommunityHighlight(table, state);
+                verifyShowdownFlames(table, state);
             } finally {
                 table.dispose();
             }
         }
+    }
+
+    private static void verifyShowdownFlames(CoronaPokerGdxTable table, GdxTableViewState state)
+            throws Exception {
+        for (String name : List.of(LOCAL, REMOTE)) {
+            state.apply(new TableVisualEvent.PlayerAction(state.lastSequence() + 1, name,
+                    TableVisualEvent.PlayerAction.ActionKind.ALL_IN, "ALL IN", 20d, 20d, 0d, 20d, 40d));
+            setHighlight(state, name, List.of(0), List.of());
+        }
+        field("remoteSeatEntryStartedAt").setFloat(table, -2f);
+        table.render();
+        var flames = CoronaPokerGdxTable.class.getDeclaredMethod("drawAllInSeatFlames");
+        flames.setAccessible(true);
+        var hover = field("liveShowdownHoverNickname");
+        var time = field("allInFireTime");
+        // Compare the same instant, with the local seat below and the remote above.
+        byte[][] frames = new byte[4][];
+        String[] names = { null, LOCAL, REMOTE, null };
+        for (int i = 0; i < names.length; i++) {
+            hover.set(table, names[i]);
+            time.setFloat(table, 2f);
+            frames[i] = capture(table, flames, new Object[0]);
+        }
+        assertArrayEquals(frames[0], frames[1], "Local inspection must keep both fires intact");
+        assertArrayEquals(frames[0], frames[3], "Leaving the highlight restores the flames immediately");
+        int split = frames[0].length / 2;
+        long before = 0, after = 0;
+        for (int i = 0; i < frames[0].length; i += 4) {
+            if (i < split) {
+                if (difference(frames[0], frames[2], i) != 0) {
+                    throw new AssertionError("Remote inspection changed the local fire");
+                }
+            } else {
+                before += Math.max(0, (frames[0][i] & 255) - 39);
+                after += Math.max(0, (frames[2][i] & 255) - 39);
+            }
+        }
+        assertTrue(after > 0 && after < before / 4,
+                "Remote flames must remain faintly visible: " + before + " -> " + after);
     }
 
     private static void verifyFan(CoronaPokerGdxTable table, GdxTableViewState state,

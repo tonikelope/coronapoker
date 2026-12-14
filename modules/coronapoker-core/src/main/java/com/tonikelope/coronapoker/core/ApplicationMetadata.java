@@ -16,8 +16,6 @@ public final class ApplicationMetadata {
     public static final String VERSION = loadVersion();
     public static final URI LATEST_RELEASE_URI
             = URI.create("https://github.com/tonikelope/coronapoker/releases/latest");
-    public static final URI UPDATER_URI
-            = URI.create("https://github.com/tonikelope/coronapoker/raw/master/coronaupdater.jar");
 
     private ApplicationMetadata() {
     }

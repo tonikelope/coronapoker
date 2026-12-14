@@ -264,6 +264,7 @@ can safely overlay the supported presentation assets:
 ## 🖥️ UX & display
 
 - **Main menu.** Aligned PEGI 18 and Krusty seals fade in with the menu. Poker quotes stay centred between the footer elements, with each author kept on one line.
+- **In-game updates.** Download game and MOD updates from the main menu in the selected language. Follow the progress, cancel a download or retry after an error. Once the download is ready, the bundled installer waits for the game to close before replacing files. It checks that an updated game reaches its first menu frame and restores the previous JAR if startup fails.
 - **One responsive GDX table layout** that scales and extends with the available window while preserving the same controls and presentation model.
 - **Three display modes**: exclusive fullscreen, borderless fullscreen (the default) and windowed, with optional automatic fullscreen when a table starts.
 - **Appearance controls** for the deck, card back, felt and table-light level. Right-click a visible card or an unoccupied area of the felt during play to open the corresponding deck or felt list. The selected appearance is saved to your profile.
@@ -402,8 +403,8 @@ duplicated product classes.
   build and its native CoronaPoker icon.
 - `docs/`: architecture, security, testing and contributor documentation.
 - `target/`: generated product JAR and platform distribution artifacts.
-- `coronaupdater.jar`: special root-level updater artifact required by the
-  GitHub self-update mechanism.
+- `coronaupdater.jar` is bundled in the game and remains available at the same
+  URL for older clients that download the updater separately.
 
 The cryptographic subsystem, covering verifiable **SRA / Ristretto255** dealing with DLEQ proofs, the zero-knowledge **Bayer-Groth** shuffle, per-nick **Ed25519** identity, the per-hand `H_t` ratchet and the receipt consensus, has three diagrams (component architecture, per-hand protocol sequence and denial-of-service resistance) embedded in **[`docs/SECURITY.md`](docs/SECURITY.md)**.
 
@@ -475,8 +476,8 @@ and shows installation size and progress. The optional MODs section can
 download Chilean MOD from GitHub or install a personal ZIP from disk.
 See [how to package a personal MOD](docs/MODS.md#package-a-personal-mod)
 for the supported ZIP layouts and optional password protection.
-Its internal stable JAR and retained private `java.exe` preserve the same
-`coronaupdater.jar` self-update path used by the portable release. Build it
+The bundled installer uses the private Java runtime and relaunches the
+installed game through `CoronaPoker.exe` after the update. Build it
 after the product JAR with `tools/windows/build-release-installer.ps1`. The
 wrapper securely verifies and reuses its Git-ignored local JDK 25 cache. See
 [`packaging/windows/README.md`](packaging/windows/README.md) for prerequisites,
@@ -568,8 +569,8 @@ Launch CoronaPoker:
 java -jar target/CoronaPoker_<version>.jar
 ```
 
-`coronaupdater.jar` is intentionally the only JAR outside `target/`: the
-self-update mechanism requires that special helper at the repository root.
+The game packages the root `coronaupdater.jar` as a resource. Keep it at
+that path for existing installations through version 28.29.
 
 ## 🧪 Testing & certification
 

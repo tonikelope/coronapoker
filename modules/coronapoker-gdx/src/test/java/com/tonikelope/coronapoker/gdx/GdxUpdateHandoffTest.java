@@ -56,6 +56,17 @@ class GdxUpdateHandoffTest {
     }
 
     @Test
+    void darwinUsesTheMacRuntimeForGameAndModUpdates() {
+        Path current = Path.of("CoronaPoker.jar");
+        Path home = Path.of("runtime");
+        var game = GdxUpdateHandoff.request("28.30", "en", current, home, "Darwin");
+        var mod = GdxUpdateHandoff.modRequest("1.2", URI.create("https://example.org/mod.zip"),
+                "", "en", current, home, "Darwin");
+        assertEquals(home.resolve("bin/java").toAbsolutePath().normalize(), game.javaExecutable());
+        assertEquals(game.javaExecutable(), mod.javaExecutable());
+    }
+
+    @Test
     void versionedInstallationHandsTheUpdaterTheStableDestination() throws Exception {
         Path updaterJar = Path.of("C:/Temp/coronaupdater.jar");
         Path current = Path.of("C:/CoronaPoker/CoronaPoker_25.2.jar");

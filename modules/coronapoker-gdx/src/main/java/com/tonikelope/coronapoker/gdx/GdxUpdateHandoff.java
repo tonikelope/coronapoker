@@ -8,7 +8,7 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Optional;
 
-/** Resolves the installed GDX JAR and the external updater handoff paths. */
+/** Resolves the installed GDX JAR and the bundled installer handoff paths. */
 final class GdxUpdateHandoff {
 
     private GdxUpdateHandoff() {
@@ -65,7 +65,7 @@ final class GdxUpdateHandoff {
         Path installedJar = currentJar.toAbsolutePath().normalize();
         Path stableJar = installedJar.resolveSibling("CoronaPoker.jar");
         boolean windows = operatingSystem.toLowerCase(Locale.ROOT)
-                .contains("win");
+                .startsWith("win");
         Path javaExecutable = javaHome.toAbsolutePath().normalize()
                 .resolve("bin").resolve(windows ? "java.exe" : "java");
         return new UpdaterService.Request(version, installedJar, stableJar,
@@ -77,7 +77,7 @@ final class GdxUpdateHandoff {
             Path currentJar, Path javaHome, String operatingSystem) {
         Path installedJar = currentJar.toAbsolutePath().normalize();
         boolean windows = operatingSystem.toLowerCase(Locale.ROOT)
-                .contains("win");
+                .startsWith("win");
         Path javaExecutable = javaHome.toAbsolutePath().normalize()
                 .resolve("bin").resolve(windows ? "java.exe" : "java");
         return new UpdaterService.ModRequest(

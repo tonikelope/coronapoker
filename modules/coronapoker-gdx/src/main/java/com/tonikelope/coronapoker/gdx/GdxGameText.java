@@ -2,6 +2,7 @@
 package com.tonikelope.coronapoker.gdx;
 
 import com.tonikelope.coronapoker.core.game.GameText;
+import com.tonikelope.coronaupdater.UpdateText;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -120,6 +121,12 @@ final class GdxGameText implements GameText {
             String value = current.properties().getProperty(key);
             value.codePoints().forEach(characters::add);
             value.toUpperCase(current.locale()).codePoints().forEach(characters::add);
+        }
+        // The download dialog shares its translations with the bundled installer.
+        var updater = new UpdateText(current.language());
+        for (String key : List.of("updating", "updatingMod", "restarting", "invalid",
+                "installFailed", "downloadFailed")) {
+            updater.get(key).codePoints().forEach(characters::add);
         }
         var unique = new StringBuilder(characters.size());
         characters.forEach(unique::appendCodePoint);

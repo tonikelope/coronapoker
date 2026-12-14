@@ -54,9 +54,10 @@ artifact directory:
 target/CoronaPoker_<version>.jar
 ```
 
-The root `coronaupdater.jar` is retained because the self-updater requires that
-location. Module-local `target` directories contain intermediate Maven output,
-not additional distributions.
+The assets module packages the root `coronaupdater.jar` and its translations.
+The root location also serves clients through 28.29. The standalone updater
+compiles the same download and localization sources as the core module.
+Module-local `target` directories contain intermediate Maven output.
 
 ## Validation
 

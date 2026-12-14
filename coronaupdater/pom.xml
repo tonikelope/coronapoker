@@ -18,6 +18,9 @@
                 <version>3.8.1</version>
                 <configuration>
                     <debug>false</debug>
+                    <includes>
+                        <include>com/tonikelope/coronaupdater/**/*.java</include>
+                    </includes>
                 </configuration>
             </plugin>
             <plugin>
@@ -53,7 +56,7 @@
                         <phase>generate-sources</phase>
                         <goals><goal>add-source</goal></goals>
                         <configuration>
-                            <sources><source>${project.basedir}/src/shared/java</source></sources>
+                            <sources><source>${project.basedir}/../modules/coronapoker-core/src/main/java</source></sources>
                         </configuration>
                     </execution>
                     <execution>

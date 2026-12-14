@@ -31,6 +31,15 @@
                     <include>robert_rules_es.pdf</include>
                 </includes>
             </resource>
+            <resource>
+                <directory>${project.basedir}/../..</directory>
+                <targetPath>updater</targetPath>
+                <includes><include>coronaupdater.jar</include></includes>
+            </resource>
+            <resource>
+                <directory>${project.basedir}/../../coronaupdater/src/main/resources</directory>
+                <includes><include>updater/*.properties</include></includes>
+            </resource>
         </resources>
         <plugins>
             <plugin>

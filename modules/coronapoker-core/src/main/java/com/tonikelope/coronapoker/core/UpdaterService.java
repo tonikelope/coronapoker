@@ -1,8 +1,7 @@
 package com.tonikelope.coronapoker.core;
 
-import java.io.BufferedInputStream;
-import java.io.BufferedOutputStream;
-import java.net.HttpURLConnection;
+import java.io.IOException;
+import java.nio.file.StandardCopyOption;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,7 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Process service that downloads and launches the external updater. */
+/** Prepares the bundled installer and keeps the previous handoff API for callers without a progress UI. */
 public final class UpdaterService implements ApplicationService {
 
     public record Request(String version, Path currentJar, Path newJar,
@@ -69,14 +68,40 @@ public final class UpdaterService implements ApplicationService {
         this.launcher = Objects.requireNonNull(launcher, "launcher");
     }
 
-    public static UpdaterService production(URI updaterUri, Path temporaryDirectory,
-            int connectTimeoutMillis, int readTimeoutMillis) {
-        Objects.requireNonNull(updaterUri, "updaterUri");
-        Path target = Objects.requireNonNull(temporaryDirectory, "temporaryDirectory")
-                .toAbsolutePath().normalize().resolve("coronaupdater.jar");
-        return new UpdaterService(
-                () -> download(updaterUri, target, connectTimeoutMillis, readTimeoutMillis),
+    public static UpdaterService production(Path directory) {
+        return new UpdaterService(() -> extractInstaller(directory),
                 command -> new ProcessBuilder(command).start());
+    }
+
+    static Path extractInstaller(Path directory) throws IOException {
+        Files.createDirectories(directory);
+        Path jar = directory.resolve("coronaupdater.jar");
+        Path staged = Files.createTempFile(directory, "installer-", ".part");
+        try (var source = UpdaterService.class.getResourceAsStream("/updater/coronaupdater.jar")) {
+            if (source == null) throw new IOException("Missing embedded updater");
+            Files.copy(source, staged, StandardCopyOption.REPLACE_EXISTING);
+            if (!Files.isRegularFile(jar) || Files.mismatch(staged, jar) != -1) {
+                Files.move(staged, jar, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return jar;
+        } finally {
+            Files.deleteIfExists(staged);
+        }
+    }
+
+    public synchronized UpdateTransfer prepare(Request request, String language) {
+        ensureStarted();
+        return new UpdateTransfer(request.javaExecutable(), request.newJar(),
+                List.of(request.version(), request.currentJar().toString(), request.newJar().toString()),
+                null, language, downloader);
+    }
+
+    public synchronized UpdateTransfer prepare(ModRequest request, String language) {
+        ensureStarted();
+        return new UpdateTransfer(request.javaExecutable(), request.modDirectory(),
+                List.of(request.modDirectory().toString().replace('\\', '/'), request.version(),
+                        request.currentJar().toString(), request.downloadUri().toString(), request.password()),
+                request.downloadUri(), language, downloader);
     }
 
     @Override
@@ -143,26 +168,6 @@ public final class UpdaterService implements ApplicationService {
         }
         if (closed) {
             throw new IllegalStateException("Updater service is closed");
-        }
-    }
-
-    private static Path download(URI uri, Path target, int connectTimeout, int readTimeout)
-            throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) uri.toURL().openConnection();
-        try {
-            connection.addRequestProperty("User-Agent",
-                    "Mozilla/5.0 (X11; Linux x86_64; rv:61.0) Gecko/20100101 Firefox/61.0");
-            connection.setUseCaches(false);
-            connection.setConnectTimeout(connectTimeout);
-            connection.setReadTimeout(readTimeout);
-            Files.createDirectories(target.getParent());
-            try (BufferedInputStream input = new BufferedInputStream(connection.getInputStream());
-                    BufferedOutputStream output = new BufferedOutputStream(Files.newOutputStream(target))) {
-                input.transferTo(output);
-            }
-            return target;
-        } finally {
-            connection.disconnect();
         }
     }
 }

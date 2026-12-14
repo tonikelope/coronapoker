@@ -44,11 +44,7 @@ public final class CoronaPokerBootstrap {
                         ApplicationMetadata.VERSION,
                         2,
                         Duration.ofSeconds(4)),
-                UpdaterService.production(
-                        ApplicationMetadata.UPDATER_URI,
-                        java.nio.file.Path.of(System.getProperty("java.io.tmpdir")),
-                        10_000,
-                        60_000),
+                UpdaterService.production(coronaDirectory.resolve("Cache").resolve("updater")),
                 new AudioService()));
     }
 

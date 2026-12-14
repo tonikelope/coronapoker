@@ -61,6 +61,7 @@ import com.tonikelope.coronapoker.core.RecoverableGameRepository;
 import com.tonikelope.coronapoker.core.StatsRepository;
 import com.tonikelope.coronapoker.core.UpdateService;
 import com.tonikelope.coronapoker.core.UpdaterService;
+import com.tonikelope.coronapoker.core.UpdateTransfer;
 import com.tonikelope.coronapoker.core.game.GameDialogSink;
 import com.tonikelope.coronapoker.core.network.UpnpPortReservation;
 import com.tonikelope.coronapoker.core.network.LobbyConnectionRefusedException;
@@ -780,7 +781,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private final GdxHandGeneratorModel handGenerator =
             new GdxHandGeneratorModel();
     private CompletableFuture<UpdateService.CheckResult> updateCheck;
-    private boolean updateInstalling;
+    private UpdateTransfer updateTransfer;
+    private String updateFailure;
     private UpdateService.CheckResult updateResult;
     private boolean updatePromptOpen;
     private boolean updatePromptDismissed;
@@ -5487,9 +5489,10 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void dismissUpdatePrompt() {
-        if (updateInstalling
+        if (updateTransfer != null
                 || deferMenuDialogClose(MenuDialog.UPDATE, this::dismissUpdatePrompt)) return;
         updatePromptOpen = false;
+        updateFailure = null;
         if (updatePromptForMod) {
             updatePromptForMod = false;
             if (updateReturnToAbout) {
@@ -5508,7 +5511,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void startUpdateHandoff() {
-        if (updatePromptForMod || updateInstalling || updateResult == null
+        if (updatePromptForMod || updateTransfer != null || updateResult == null
                 || updateResult.status()
                         != UpdateService.Status.UPDATE_AVAILABLE) return;
         String version = updateResult.version();
@@ -5518,27 +5521,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             openLatestRelease();
             return;
         }
-        updateInstalling = true;
-        CompletableFuture.supplyAsync(() -> {
-            try {
-                return updaterService.handoff(request.orElseThrow());
-            } catch (Exception failure) {
-                throw new CompletionException(failure);
-            }
-        }, recoveryExecutor).whenComplete((handedOff, failure) ->
-                Gdx.app.postRunnable(() -> {
-                    if (disposed) return;
-                    updateInstalling = false;
-                    Throwable cause = unwrap(failure);
-                    if (cause != null || !Boolean.TRUE.equals(handedOff)) {
-                        LOGGER.log(Level.WARNING,
-                                "GDX updater handoff failed", cause);
-                        showToast(gameText.translate(
-                                "gdx.update.install_failed"));
-                        return;
-                    }
-                    Gdx.app.exit();
-                }));
+        beginTransfer(updaterService.prepare(request.orElseThrow(), gameText.language()));
     }
 
     private void checkForModUpdates() {
@@ -5584,7 +5567,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void startModUpdateHandoff() {
-        if (!updatePromptForMod || updateInstalling
+        if (!updatePromptForMod || updateTransfer != null
                 || modUpdateResult == null
                 || modUpdateResult.status()
                         != GdxModUpdateChecker.Status.UPDATE_AVAILABLE) return;
@@ -5608,27 +5591,62 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             openExternalUri(downloadUri, "gdx.update.open_failed");
             return;
         }
-        updateInstalling = true;
+        beginTransfer(updaterService.prepare(request.orElseThrow(), gameText.language()));
+    }
+
+    private void beginTransfer(UpdateTransfer transfer) {
+        updateFailure = null;
+        updateTransfer = transfer;
         CompletableFuture.supplyAsync(() -> {
             try {
-                return updaterService.handoff(request.orElseThrow());
+                return transfer.run();
             } catch (Exception failure) {
                 throw new CompletionException(failure);
             }
         }, recoveryExecutor).whenComplete((handedOff, failure) ->
                 Gdx.app.postRunnable(() -> {
-                    if (disposed) return;
-                    updateInstalling = false;
-                    Throwable cause = unwrap(failure);
-                    if (cause != null || !Boolean.TRUE.equals(handedOff)) {
-                        LOGGER.log(Level.WARNING,
-                                "GDX MOD updater handoff failed", cause);
-                        showToast(gameText.translate(
-                                "gdx.mod_update.install_failed"));
+                    if (disposed || updateTransfer != transfer) return;
+                    if (Boolean.TRUE.equals(handedOff)) {
+                        Gdx.app.exit();
                         return;
                     }
-                    Gdx.app.exit();
+                    updateTransfer = null;
+                    if (transfer.cancelled()) return;
+                    Throwable cause = unwrap(failure);
+                    LOGGER.log(Level.WARNING, "Could not prepare the update", cause);
+                    updateFailure = transfer.error(cause);
                 }));
+    }
+
+    private void drawTransfer(UpdateTransfer transfer, float x, float y, float w) {
+        int percent = transfer.percent();
+        float left = x + 96f, width = w - 192f;
+        boolean determinate = percent >= 0 && percent < 100;
+        textFit(headingFont, transfer.status(), left, y + 276f,
+                GOLD, false, determinate ? width - 122f : width);
+        if (!determinate) {
+            drawIndeterminateProgressBar(left, y + 186f, width, 18f, 170f, .52f, 9f);
+        } else {
+            textFitRight(headingFont, percent + " %", left + width, y + 276f, CYAN, 104f);
+            shapes.setColor(PROGRESS_TRACK);
+            roundedRect(left, y + 186f, width, 18f, 9f);
+            shapes.setColor(LINE);
+            roundedRect(left + 2f, y + 188f, width - 4f, 14f, 7f);
+            if (percent > 0) {
+                float filled = (width - 8f) * percent / 100f;
+                shapes.setColor(CYAN);
+                roundedRect(left + 4f, y + 190f, filled, 10f, Math.min(5f, filled / 2f));
+            }
+        }
+        themedButton(WIDTH / 2f - 150f, y + 48f, 300f, 70f,
+                uppercase(gameText.translate("ui.cancelar")), ButtonTone.NEUTRAL,
+                () -> cancelTransfer(transfer), transfer.canCancel());
+    }
+
+    private void cancelTransfer(UpdateTransfer transfer) {
+        transfer.cancel();
+        // Let the worker release the socket and staging file off the render thread.
+        if (transfer.cancelled() && updateTransfer == transfer) updateTransfer = null;
     }
 
     private void openLatestRelease() {
@@ -5659,7 +5677,11 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         float w = 840f;
         float h = 390f;
         GdxUiDialogStyle.drawPanel(shapes, x, y, w, h, CYAN_DARK, 1f);
-        String titleKey = updatePromptForMod
+        if (updateTransfer != null) {
+            drawTransfer(updateTransfer, x, y, w);
+            return;
+        }
+        String titleKey = updateFailure != null ? "gdx.dialog.error" : updatePromptForMod
                 ? "gdx.mod_update.title" : "gdx.update.title";
         textFit(headingFont, uppercase(gameText.translate(
                 titleKey)), WIDTH / 2f, y + h - 76f,
@@ -5671,23 +5693,19 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 : (updateResult == null ? ""
                         : Objects.requireNonNullElse(
                                 updateResult.version(), ""));
-        String messageKey = updateInstalling
-                ? (updatePromptForMod ? "gdx.mod_update.installing"
-                        : "gdx.update.installing")
-                : (updatePromptForMod ? "gdx.mod_update.message"
-                        : "gdx.update.message");
-        dialogMessage(smallFont, gameText.translate(messageKey, version),
+        String messageKey = updatePromptForMod ? "gdx.mod_update.message" : "gdx.update.message";
+        dialogMessage(smallFont, updateFailure != null ? updateFailure : gameText.translate(messageKey, version),
                 new Rectangle(x + 65f, y + 136f, w - 130f, 108f), Color.WHITE);
         themedButton(x + 70f, y + 42f, 320f, 72f,
                 uppercase(gameText.translate("gdx.update.later")),
                 ButtonTone.NEUTRAL, this::dismissUpdatePrompt,
-                !updateInstalling);
+                true);
         themedButton(x + w - 390f, y + 42f, 320f, 72f,
-                uppercase(gameText.translate("gdx.update.install")),
+                uppercase(gameText.translate(updateFailure != null ? "gdx.video.retry" : "gdx.update.install")),
                 ButtonTone.FEATURED, updatePromptForMod
                         ? this::startModUpdateHandoff
                         : this::startUpdateHandoff,
-                !updateInstalling);
+                true);
     }
 
     private void drawUpdateCheckingDialog() {
@@ -17623,7 +17641,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 return true;
             }
             if (updatePromptOpen) {
-                if (!updateInstalling) dismissUpdatePrompt();
+                if (updateTransfer != null) cancelTransfer(updateTransfer);
+                else dismissUpdatePrompt();
                 return true;
             }
             if (fingerprintDialog != null) {
@@ -17852,7 +17871,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             return true;
         }
         if (surface == Surface.MENU && updatePromptOpen) {
-            if (!updateInstalling) {
+            if (updateTransfer == null) {
                 if (updatePromptForMod) startModUpdateHandoff();
                 else startUpdateHandoff();
             }
@@ -18301,6 +18320,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         disposed = true;
         fontRefresh.close();
         if (updateCheck != null) updateCheck.cancel(true);
+        if (updateTransfer != null) updateTransfer.cancel();
         lobbyGallery.close();
         closeStatsDashboard();
         pokerVideoOverlay.close();

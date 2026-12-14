@@ -206,6 +206,7 @@ final class GdxFrontendSettingsGpuTest {
                 screen.resize(WIDTH, HEIGHT);
                 invoke(screen, "cancelUpdateCheck", new Class<?>[0]);
                 screen.completeStartupReveal();
+                verifyIntegratedUpdate(screen, updater, dir);
                 verifyExitDialogKeepsItsPosition(screen);
                 verifyAudioDeviceAlignment(screen);
                 verifyMenuDialogSlide(screen);
@@ -345,6 +346,37 @@ final class GdxFrontendSettingsGpuTest {
     private static void assertSlideDirection(GdxDialogSlide slide, int x, int y) {
         assertEquals(x, (int) Math.signum(slide.offsetX(WIDTH)));
         assertEquals(y, (int) Math.signum(slide.offsetY(HEIGHT)));
+    }
+
+    private static void verifyIntegratedUpdate(GdxFrontendScreen screen,
+            UpdaterService updater, Path dir) throws Exception {
+        var request = new UpdaterService.Request("28.30", dir.resolve("game.jar"),
+                dir.resolve("game.jar"), dir.resolve("java"), true);
+        var transfer = updater.prepare(request, "es");
+        setField(screen, "updatePromptOpen", true);
+        setField(screen, "updateTransfer", transfer);
+        try {
+            screen.render();
+            ((GdxDialogSlide) field(screen, "menuDialogSlide")).advance(1f);
+            for (int p : new int[]{-1, 0, 1, 67, 100}) {
+                setField(transfer, "percent", p);
+                screen.render();
+                assertEquals(com.badlogic.gdx.graphics.GL20.GL_NO_ERROR, Gdx.gl.glGetError());
+            }
+            screen.keyDown(Input.Keys.ESCAPE);
+            screen.keyUp(Input.Keys.ESCAPE);
+            assertTrue(transfer.cancelled(), "Escape cancels the download without closing the game");
+            assertNull(field(screen, "updateTransfer"));
+            assertTrue((boolean) field(screen, "updatePromptOpen"));
+            setField(screen, "updateFailure", transfer.error(new java.io.IOException()));
+            screen.render();
+            assertEquals(com.badlogic.gdx.graphics.GL20.GL_NO_ERROR, Gdx.gl.glGetError());
+        } finally {
+            setField(screen, "updatePromptOpen", false);
+            setField(screen, "updateTransfer", null);
+            setField(screen, "updateFailure", null);
+            screen.render();
+        }
     }
 
     private static void verifyExitDialogKeepsItsPosition(GdxFrontendScreen screen) throws Exception {

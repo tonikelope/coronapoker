@@ -276,6 +276,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private static final Color PANEL_LIGHT = new Color(
             GdxSettingsStyle.PANEL_LIGHT_RGBA);
     private static final Color CYAN = new Color(GdxSettingsStyle.CYAN_RGBA);
+    private static final Color PROGRESS_TRACK = new Color(0x020813ff);
     private static final Color CYAN_DARK = new Color(
             GdxSettingsStyle.CYAN_DARK_RGBA);
     private static final Color MOD_OVERRIDE = new Color(
@@ -553,6 +554,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private long toastUntil;
     private String toast = "";
     private float volumeOverlayUntil;
+    private final GdxAnimationClock animationClock = new GdxAnimationClock();
     private float elapsed;
     private float frameDelta;
     private final GdxDialogSlide menuDialogSlide = new GdxDialogSlide();
@@ -1345,7 +1347,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         frameDelta = Math.min(Gdx.graphics.getDeltaTime(), 1f / 20f);
         refreshPointerFromDevice();
         prepareFrontendGraphicsState();
-        elapsed += frameDelta;
+        elapsed = animationClock.advance(frameDelta);
         menuDialogSlide.update(menuSlideTarget(), frameDelta,
                 settingsSession.dialogSlideDirection(initialProperties));
         if (debugShare.isOpen() && frontendNoticeOwnsPointer()) debugShare.close();
@@ -8377,14 +8379,13 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void drawIndeterminateProgressBar(float trackX, float trackY,
             float trackW, float trackH, float segmentW, float speed,
             float radius) {
-        shapes.setColor(new Color(0x020813ff));
+        shapes.setColor(PROGRESS_TRACK);
         roundedRect(trackX, trackY, trackW, trackH, radius);
         shapes.setColor(LINE);
         roundedRect(trackX + 2f, trackY + 2f, trackW - 4f,
                 trackH - 4f, radius - 2f);
         float travel = trackW - segmentW - 8f;
-        float phase = (elapsed * speed) % 2f;
-        float eased = phase <= 1f ? phase : 2f - phase;
+        float eased = animationClock.pingPong(speed);
         shapes.setColor(CYAN);
         roundedRect(trackX + 4f + travel * eased, trackY + 4f,
                 segmentW, trackH - 8f, radius - 4f);

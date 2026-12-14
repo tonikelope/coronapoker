@@ -1652,6 +1652,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private double lastPotValue = Double.NaN;
     private PotPanelText potText = new PotPanelText("", "");
 
+    private final GdxAnimationClock animationClock = new GdxAnimationClock();
     private float totalTime;
     private float volumeOverlayUntil;
     private float tableToastUntil;
@@ -7446,7 +7447,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             introVisibleSignalled = true;
             delta = 0f;
         }
-        totalTime += delta;
+        totalTime = animationClock.advance(delta);
         // A short, local clock retains sub-frame precision after hours at the table.
         if (finalSummary != null && finalSummaryText != null) finalSummaryElapsed += delta;
         sceneTime += delta;
@@ -23074,7 +23075,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         shapes.setColor(0.018f, 0.032f, 0.055f, 0.96f);
         roundedRect(x, y, width, height, 5f);
         float segmentWidth = width * 0.24f;
-        float segmentX = x - segmentWidth + (totalTime * 0.48f % 1f) * (width + segmentWidth);
+        float segmentX = x - segmentWidth + animationClock.phase(.48, 1d) * (width + segmentWidth);
         float clippedX = Math.max(x, segmentX);
         float clippedRight = Math.min(x + width, segmentX + segmentWidth);
         if (clippedRight > clippedX) {
@@ -26790,8 +26791,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     progressW, 8f, 4f);
             float segmentW = Math.max(96f, progressW * 0.24f);
             float travel = progressW - segmentW;
-            float phase = (totalTime * 0.65f) % 2f;
-            float normalized = phase <= 1f ? phase : 2f - phase;
+            float normalized = animationClock.pingPong(.65f);
             shapes.setColor(accent.r, accent.g, accent.b, 0.94f);
             roundedRect(panelX + 42f + travel * normalized, progressY,
                     segmentW, 8f, 4f);
@@ -33152,8 +33152,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         roundedRect(boxX - 2f, boxY - 2f, boxW + 4f, boxH + 4f, 15f);
         shapes.setColor(GdxUiDialogStyle.NOTICE_FILL);
         roundedRect(boxX, boxY, boxW, boxH, 13f);
+        float rotation = animationClock.phase(4.2, 2d * Math.PI);
         for (int index = 0; index < 8; index++) {
-            float phase = totalTime * 4.2f - index * MathUtils.PI2 / 8f;
+            float phase = rotation - index * MathUtils.PI2 / 8f;
             float alpha = 0.22f + 0.78f * ((index + 1f) / 8f);
             shapes.setColor(CYAN.r, CYAN.g, CYAN.b, alpha);
             shapes.circle(boxX + 56f + MathUtils.cos(phase) * 19f,

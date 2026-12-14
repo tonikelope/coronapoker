@@ -893,7 +893,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             varying vec4 v_color;
             """ + TABLE_INK_GLSL + GdxPerspectiveTable.CARD_PROJECTION_SAMPLER + """
             void main() {
-                vec4 ink = sampleProjectedCard(u_texture, v_texCoords, -u_clothRegion.w / u_clothRegion.z, 1.0);
+                // Keep the softer mip transition of the flat print. The tilted
+                // decal still needs the full projected filter at grazing angles.
+                vec4 ink = sampleProjectedCard(u_texture, v_texCoords, -u_clothRegion.w / u_clothRegion.z, 0.0);
                 vec2 uv = u_clothRegion.xy + v_texCoords * u_clothRegion.zw;
                 gl_FragColor = vec4(printedInk(ink.rgb, u_cloth, uv), ink.a) * v_color;
             }
@@ -13107,7 +13109,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.begin();
         if (cloth) {
             tablePrintShader.setUniformi("u_cloth", 1);
-            tablePrintShader.setUniformf("u_tableArtworkLodOffset", GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET);
             // The tiled felt starts at the bottom, the logo at the top.
             tablePrintShader.setUniformf("u_clothRegion", x / feltTileSpan, (y + h) / feltTileSpan,
                     w / feltTileSpan, -h / feltTileSpan);

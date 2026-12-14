@@ -79,6 +79,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
     private volatile LobbySession lobby;
     private CoronaPokerGdxTable startupIntro;
     private ShaderProgram allInFireShader;
+    private GdxRackBatch rackBatch;
     private volatile CoronaPokerGdxTable table;
     private TableOpen pendingTableOpen;
     private TableOpen activeTableOpen;
@@ -210,12 +211,14 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 new StatsRepository(database));
         menu.holdStartupAudio();
         menu.create();
+        rackBatch = GdxRackBatch.create();
         allInFireShader = CoronaPokerGdxTable.createAllInFireShader();
         long fireWarmup = beginAllInFireWarmup();
         try {
             startupIntro = new CoronaPokerGdxTable(refreshRate,
                     () -> Gdx.app.postRunnable(this::finishStartupIntro),
                     menu::releaseStartupAudio, preferences, presentationSettings);
+            startupIntro.shareRackBatch(rackBatch);
             startupIntro.create();
             startupIntro.resize(Gdx.graphics.getWidth(), Gdx.graphics.getHeight());
             if (fireWarmup != 0L) {
@@ -652,6 +655,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 pending.table.shareBackgroundMusic(menu.tableBackgroundMusic());
                 pending.table.shareMediaFrontend(menu);
                 pending.table.shareAllInFireShader(allInFireShader);
+                pending.table.shareRackBatch(rackBatch);
                 return;
             }
             if (!pending.creationComplete) {
@@ -1071,6 +1075,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
         suspendedFinalTable = null;
         if (suspended != null && suspended != current) suspended.dispose();
         if (allInFireShader != null) allInFireShader.dispose();
+        if (rackBatch != null) rackBatch.dispose();
         if (menu != null) {
             menu.dispose();
             menu = null;

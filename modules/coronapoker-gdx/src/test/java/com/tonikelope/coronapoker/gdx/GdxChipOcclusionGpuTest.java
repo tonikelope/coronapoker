@@ -388,6 +388,58 @@ class GdxChipOcclusionGpuTest {
         }
     }
 
+    private static void verifyRackBatch(SpriteBatch batch) {
+        if (!org.lwjgl.opengl.GL.getCapabilities().OpenGL30) return;
+        GdxRackBatch rack = GdxRackBatch.create();
+        assertNotNull(rack);
+        Texture[] images = new Texture[19]; // Force slot reuse halfway through a stack.
+        try {
+            for (int i = 0; i < images.length; i++) {
+                var pixels = new Pixmap((i % 2 + 1) * 8, 8, Pixmap.Format.RGBA8888);
+                try {
+                    for (int row = 0; row < pixels.getHeight(); row++) {
+                        pixels.setColor(i / 18f, row / 7f, (i * 7 % 19) / 18f, .8f);
+                        pixels.drawLine(0, row, pixels.getWidth() - 1, row);
+                    }
+                    images[i] = new Texture(pixels);
+                } finally {
+                    pixels.dispose();
+                }
+            }
+            byte[] baseline = rackPixels(batch, images, null);
+            int calls = batch.renderCalls;
+            byte[] grouped = rackPixels(batch, images, rack);
+            assertTrue(batch.renderCalls < calls);
+            assertArrayEquals(baseline, grouped, "Stack order, opacity and cropped edges");
+            assertEquals(org.lwjgl.opengl.GL13.GL_TEXTURE0,
+                    org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL13.GL_ACTIVE_TEXTURE));
+        } finally {
+            for (Texture image : images) if (image != null) image.dispose();
+            rack.dispose();
+        }
+    }
+
+    private static byte[] rackPixels(SpriteBatch batch, Texture[] images, GdxRackBatch rack) {
+        ScreenUtils.clear(Color.BLACK);
+        batch.begin();
+        for (int i = 0; i < 96; i++) {
+            Texture image = images[i % images.length];
+            float x = 35f + (i / 12) * 58f, y = 16f + (i % 12) * 7.25f;
+            float w = 27.3f + i % 9, h = 12.2f + i % 7, alpha = (i % 11 + 1) / 11f;
+            int rows = i % image.getHeight() + 1;
+            if (rack == null) {
+                batch.setColor(1f, 1f, 1f, alpha);
+                batch.draw(image, x, y, w, h, 0, 0, image.getWidth(), rows, false, false);
+            } else {
+                rack.draw(batch, image, x, y, w, h, rows * (1f / image.getHeight()), alpha);
+            }
+        }
+        if (rack != null) rack.end(batch);
+        batch.setColor(Color.WHITE);
+        batch.end();
+        return ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
+    }
+
     private static void verify(int samples) {
         var renderer = new GdxPerspectiveTable(samples);
         var batch = new SpriteBatch();
@@ -396,6 +448,7 @@ class GdxChipOcclusionGpuTest {
         Texture[] faces = {green, red, red, red};
         try {
             renderer.layout(W, H, H * .5f);
+            verifyRackBatch(batch);
             Texture print = texture(Color.GREEN, 16);
             try {
                 verifyLogoPlacement(renderer, batch, red, print);

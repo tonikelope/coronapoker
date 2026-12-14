@@ -1573,6 +1573,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private Texture[] flyingChips;
     private Texture[][] stackedChipFaces;
     private Texture[][] stackedChipEdges;
+    private GdxRackBatch rackBatch;
+    private boolean sharedRackBatch;
     private Texture pot;
     private StreamingGifTextureAnimation gameOverAnimation;
     private GdxTableDialog gameOverAnimationDialog;
@@ -3974,6 +3976,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
             }
             case 12 -> {
+                if (!sharedRackBatch) rackBatch = GdxRackBatch.create();
+            }
+            case 13 -> {
                 // Compile the deck and shadow programs during table loading,
                 // before the first animated shuffle starts its presentation.
                 if (liveShuffleAnimationEnabled()) {
@@ -4035,6 +4040,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
+    void shareRackBatch(GdxRackBatch shared) {
+        rackBatch = shared;
+        sharedRackBatch = true;
+    }
+
     void shareAllInFireShader(ShaderProgram shader) {
         allInFireShader = shader;
         sharedAllInFireShader = true;
@@ -4045,6 +4055,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void prepareIntroPipeline() {
         batch.begin();
         batch.draw(feltTexture.texture, 0f, 0f, 16f, 16f);
+        if (rackBatch != null) {
+            rackBatch.draw(batch, defaultCardBack, 0f, 0f, 16f, 16f, 1f, 1f);
+            rackBatch.draw(batch, introCardFaces[0], 0f, 0f, 16f, 16f, 1f, 1f);
+            rackBatch.end(batch);
+        }
         configureCardShader(introCardFaces[0], defaultCardBack, MathUtils.PI, true,
                 GdxShuffleGeometry.STANDARD_ASPECT);
         batch.draw(defaultCardBack, 0f, 0f, 16f, 16f);
@@ -14119,6 +14134,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     columnY, height, geometry, fittedVerticalGap, alpha,
                     impacts == null ? null : impacts[column]);
         }
+        if (rackBatch != null) rackBatch.end(batch);
     }
 
     static StackChipRackGeometry scaledStackChipRackGeometry(
@@ -14179,17 +14195,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         float faceHeight = diameter * STACK_CHIP_PERSPECTIVE_Y_RATIO;
         float thickness = MathUtils.clamp(visibleThickness, 0f,
                 stackChipPhysicalThickness(diameter));
-        batch.setColor(1f, 1f, 1f, alpha);
+        float left = centerX - diameter / 2f;
+        if (rackBatch == null) batch.setColor(1f, 1f, 1f, alpha);
         if (edge != null && thickness > 0f) {
-            int sourceHeight = stackChipEdgeSourceHeight(diameter,
-                    thickness);
-            batch.draw(edge, centerX - diameter / 2f,
-                    faceBottomY - thickness, diameter,
-                    faceHeight + thickness,
-                    0, 0, edge.getWidth(), sourceHeight, false, false);
+            int sourceHeight = stackChipEdgeSourceHeight(diameter, thickness);
+            if (rackBatch != null) {
+                rackBatch.draw(batch, edge, left, faceBottomY - thickness, diameter,
+                        faceHeight + thickness, sourceHeight * (1f / edge.getHeight()), alpha);
+            } else {
+                batch.draw(edge, left, faceBottomY - thickness, diameter, faceHeight + thickness,
+                        0, 0, edge.getWidth(), sourceHeight, false, false);
+            }
         }
-        batch.draw(face, centerX - diameter / 2f, faceBottomY,
-                diameter, faceHeight);
+        if (rackBatch != null) rackBatch.draw(batch, face, left, faceBottomY, diameter, faceHeight, 1f, alpha);
+        else batch.draw(face, left, faceBottomY, diameter, faceHeight);
     }
 
     static float stackChipPhysicalThickness(float diameter) {
@@ -34040,6 +34059,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(nestedModalBackdropBlur);
         if (!sharedAllInFireShader) disposeSafely(allInFireShader);
         disposeSafely(cinematicShader);
+        if (!sharedRackBatch) disposeSafely(rackBatch);
         disposeSafely(avatarShader);
         disposeSafely(alphaEdgeRenderer);
         disposeSafely(rabbitCostEdgeRenderer);
@@ -34182,6 +34202,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (rabbitPeel != null) rabbitPeel.dispose();
         if (avatarShader != null) avatarShader.dispose();
         if (cinematicShader != null) cinematicShader.dispose();
+        if (!sharedRackBatch && rackBatch != null) rackBatch.dispose();
         if (!sharedAllInFireShader && allInFireShader != null) {
             allInFireShader.dispose();
         }

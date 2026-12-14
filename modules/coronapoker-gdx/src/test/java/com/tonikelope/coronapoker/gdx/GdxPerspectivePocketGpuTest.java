@@ -534,15 +534,13 @@ final class GdxPerspectivePocketGpuTest {
             assertTrue((boolean) hitsButton.invoke(table, buttonX, buttonY));
             var buttonPoint = screenCenter(viewport, button);
             var motion = (GdxPlasticCard.PeekMotion) field(renderer, "peek");
-            float previous = Float.NaN;
             for (int attempt = 0; attempt < 3; attempt++) {
                 mouse.move(buttonPoint);
                 mouse.down = true;
                 assertTrue(table.inputProcessor().touchDown(buttonPoint.x, buttonPoint.y, 0, Input.Buttons.LEFT));
                 table.render();
                 assertTrue(motion.lift() > 0f);
-                if (attempt > 0) assertTrue(Math.abs(previous - motion.gripSkew()) > .43f);
-                previous = motion.gripSkew();
+                assertEquals(0f, motion.gripSkew(), "The button must lift from the centre");
                 mouse.down = false;
                 assertTrue(table.inputProcessor().touchUp(buttonPoint.x, buttonPoint.y, 0, Input.Buttons.LEFT));
                 renderer.updatePeek(false, .4f);
@@ -556,6 +554,7 @@ final class GdxPerspectivePocketGpuTest {
             mouse.peekKeyDown = true;
             for (int frame = 0; frame < 20 && renderer.peekAmount() == 0f; frame++) table.render();
             assertTrue(renderer.peekAmount() > 0f, "Tab still peeks with the button hidden");
+            assertEquals(0f, motion.gripSkew(), "The shortcut must lift from the centre");
             renderer.dragPeek(1f, 0f);
             table.showDialog(new GdxTableDialog(GdxTableDialog.Kind.INFO,
                     "Test dialog", GameDialogSink.Icon.NONE, 760, 0));

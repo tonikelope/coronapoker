@@ -13,6 +13,30 @@ import org.junit.jupiter.api.Test;
 final class GdxWinnerAuraCompositionContractTest {
 
     @Test
+    void sparksKeepAppearingWithoutRestartingTheWholeBurst() {
+        var sparks = CoronaPokerGdxTable.createWinnerGlowParticles();
+        for (var spark : sparks) {
+            assertTrue(spark.interval() > spark.duration());
+            assertEquals(0f, spark.brightness(0f));
+            assertEquals(0f, spark.brightness(1f));
+            assertTrue(spark.followUpAge(0f, 0) < 0f);
+        }
+        for (int seat = 0; seat < 10; seat++) {
+            for (int frame = 72; frame < 3600; frame++) {
+                float time = frame / 72f;
+                int visible = 0;
+                for (var spark : sparks) {
+                    float age = spark.followUpAge(time, seat);
+                    if (age > 0f && age < spark.duration()
+                            && spark.brightness(age / spark.duration()) > .15f) visible++;
+                }
+                assertTrue(visible >= sparks.length / 6 && visible < sparks.length / 2,
+                        "The continuous shower must neither go dark nor repeat the opening flash");
+            }
+        }
+    }
+
+    @Test
     void winnerPresentationKeepsItsFeatheredBacklightBelowSeatContent()
             throws IOException {
         String table = Files.readString(source());

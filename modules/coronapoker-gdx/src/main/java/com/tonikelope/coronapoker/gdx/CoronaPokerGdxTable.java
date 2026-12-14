@@ -14949,19 +14949,25 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return profiles;
     }
 
-    private static WinnerGlowParticle[] createWinnerGlowParticles() {
+    static WinnerGlowParticle[] createWinnerGlowParticles() {
         WinnerGlowParticle[] profiles =
                 new WinnerGlowParticle[WINNER_GLOW_PARTICLE_COUNT];
         for (int particle = 0; particle < profiles.length; particle++) {
-            // Stagger a smaller second wave. No respawning or random jumps on replay.
+            // Keep the opening burst. Independent intervals then sustain a softer shower.
             boolean late = particle % 3 == 1;
+            // Each group spans the full arc. Spacing launches within the group
+            // keeps sparks visible on both sides, even beside a bright card.
+            int groupSize = profiles.length / 3;
+            int group = particle / groupSize;
             float delay = (late ? .18f : 0f) + (particle * 23 % 31) * .004f;
             profiles[particle] = new WinnerGlowParticle(
                     (particle * 43 % 72) * (MathUtils.PI + .54f) / 71f - .27f,
                     delay, (.72f + (particle * 13 % 17) * .0175f) * (1f - delay),
                     (late ? 51f : 77f) + (particle * 53 % 97),
                     1.2f + (particle * 37 % 13) * .15f,
-                    particle % 4 == 0);
+                    particle % 4 == 0,
+                    (particle % groupSize) / (float) groupSize + group * .263f,
+                    1.32f + group * .184f);
         }
         return profiles;
     }
@@ -14970,8 +14976,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float primaryPhase, float secondaryPhase, float radiusOffset) {
     }
 
-    private record WinnerGlowParticle(float angle, float delay, float duration,
-            float travel, float radius, boolean cyan) {
+    record WinnerGlowParticle(float angle, float delay, float duration,
+            float travel, float radius, boolean cyan, float phase, float interval) {
+        float followUpAge(float time, int seat) {
+            // Start while the first sparks are fading. Offset tied winners
+            // independently, and wrap only after a spark has gone completely dark.
+            float first = .35f + ((phase + seat * .137f) % 1f) * interval;
+            return time < first ? -1f : (time - first) % interval;
+        }
+
         float brightness(float life) {
             float fade = 1f - Interpolation.smooth.apply(life);
             float flash = .70f + .30f * MathUtils.sin(life * 14f + travel);
@@ -21577,58 +21590,68 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void drawLiveWinnerParticles() {
-        boolean drawing = false;
+        Gdx.gl.glEnable(GL20.GL_BLEND);
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
+        shapes.begin(ShapeRenderer.ShapeType.Filled);
         for (Seat winner : liveWinnerEffectSeats) {
-            float progress = liveWinnerEffectProgress(winner);
-            if (progress >= 1f) continue; // Only the seat light persists after the burst.
-            if (!drawing) {
-                Gdx.gl.glEnable(GL20.GL_BLEND);
-                Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE);
-                shapes.begin(ShapeRenderer.ShapeType.Filled);
-                drawing = true;
-            }
+            float time = liveWinnerEffectTime(winner);
             float centerX = seatAvatarX(winner);
             float presence = seatPresenceAlpha(winner.index);
             for (WinnerGlowParticle spark : WINNER_GLOW_PARTICLES) {
-                float life = (progress - spark.delay()) / spark.duration();
-                if (life <= 0f || life >= 1f) continue;
-                // A short impulse loses horizontal speed to drag. Gravity
-                // keeps acting after that impulse, curving each spark down.
-                float angle = spark.angle() + .14f * MathUtils.sin(winner.index * 2.4f + spark.angle() * 5f);
-                float drag = life * (2f - life);
-                float distance = 48f + spark.travel() * drag;
-                float age = progress - spark.delay();
-                float x = centerX + MathUtils.cos(angle) * distance;
-                float dy = MathUtils.sin(angle) * distance - 122f * age * age;
-                float y = winner.y + dy;
-                float alpha = presence * spark.brightness(life)
-                        * MathUtils.clamp((dy + 45f) / 25f, 0f, 1f);
-                if (alpha <= .002f) continue;
-                Color color = spark.cyan() ? CYAN : POT_GOLD;
-                float r = spark.radius() * (1f - .5f * life);
-                shapes.setColor(color.r, color.g, color.b, alpha * .10f);
-                shapes.circle(x, y, r * 2.45f, 8);
-                shapes.setColor(color.r, color.g, color.b, alpha * .36f);
-                shapes.circle(x, y, r * 1.28f, 8);
-                shapes.setColor(.96f, .98f, .82f, alpha);
-                shapes.circle(x, y, r * .67f, 7);
-                if (spark.radius() > 2.65f) {
-                    float ray = r * 2.6f * alpha;
-                    shapes.setColor(color.r, color.g, color.b, alpha * .64f);
-                    shapes.rectLine(x - ray, y, x + ray, y, .9f);
-                    shapes.rectLine(x, y - ray, x, y + ray, .9f);
+                if (time < 1f) {
+                    drawWinnerSpark(winner, centerX, presence, spark, time - spark.delay(), 0f);
+                }
+                float age = spark.followUpAge(time, winner.index);
+                if (age >= 0f && age < spark.duration()) {
+                    // Hold the launch direction constant through each flight.
+                    float variation = MathUtils.sin((time - age) * 3.2f + spark.angle());
+                    drawWinnerSpark(winner, centerX, presence * .96f, spark, age, .21f * variation);
                 }
             }
         }
-        if (drawing) {
-            shapes.end();
-            Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+        shapes.end();
+        Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
+    }
+
+    private void drawWinnerSpark(Seat winner, float centerX, float presence,
+            WinnerGlowParticle spark, float age, float offset) {
+        float life = age / spark.duration();
+        if (life <= 0f || life >= 1f) return;
+        // A short impulse loses horizontal speed to drag. Gravity keeps
+        // acting after that impulse, curving each spark down.
+        float angle = spark.angle() + offset + .14f * MathUtils.sin(winner.index * 2.4f + spark.angle() * 5f);
+        float drag = life * (2f - life);
+        float distance = 48f + spark.travel() * drag;
+        float x = centerX + MathUtils.cos(angle) * distance;
+        float dy = MathUtils.sin(angle) * distance - 122f * age * age;
+        float y = winner.y + dy;
+        float alpha = presence * spark.brightness(life)
+                * MathUtils.clamp((dy + 45f) / 25f, 0f, 1f);
+        if (alpha <= .002f) return;
+        Color color = spark.cyan() ? CYAN : POT_GOLD;
+        float r = spark.radius() * (1f - .5f * life);
+        shapes.setColor(color.r, color.g, color.b, alpha * .10f);
+        shapes.circle(x, y, r * 2.45f, 8);
+        shapes.setColor(color.r, color.g, color.b, alpha * .36f);
+        shapes.circle(x, y, r * 1.28f, 8);
+        shapes.setColor(.96f, .98f, .82f, alpha);
+        shapes.circle(x, y, r * .67f, 7);
+        if (spark.radius() > 2.65f) {
+            float ray = r * 2.6f * alpha;
+            shapes.setColor(color.r, color.g, color.b, alpha * .64f);
+            shapes.rectLine(x - ray, y, x + ray, y, .9f);
+            shapes.rectLine(x, y - ray, x, y + ray, .9f);
         }
     }
 
     private float liveWinnerEffectProgress(Seat winner) {
+        return Math.min(1f, liveWinnerEffectTime(winner));
+    }
+
+    /** One time unit is the original 1.2 second burst. A restored winner is already lit. */
+    private float liveWinnerEffectTime(Seat winner) {
         long startedAt = liveWinnerEffectStarts[winner.index];
-        return startedAt == 0L ? 1f : Math.min(1f, renderElapsedSeconds(startedAt) / 1.2f);
+        return startedAt == 0L ? 1f + totalTime / 1.2f : renderElapsedSeconds(startedAt) / 1.2f;
     }
 
     private void updateLiveChipBatch() {

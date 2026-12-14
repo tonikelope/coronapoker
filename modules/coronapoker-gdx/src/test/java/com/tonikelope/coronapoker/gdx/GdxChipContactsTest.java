@@ -57,6 +57,30 @@ class GdxChipContactsTest {
         }
     }
 
+    @Test void aGlancingPassBetweenFramesSlidesAlongTheRimButAHeadOnHitCannotSwapSides() {
+        var from = new GdxTableChipFlight.Contact(1.4f * D, 0, 0, 0);
+        var to = new GdxTableChipFlight.Contact(-1.4f * D, 0, 0, 0);
+        for (float lateral : new float[]{0f, .6f * D}) {
+            var scene = new GdxChipContacts();
+            var track = new GdxChipContacts.Track();
+            for (int frame = 0; frame < 2; frame++) {
+                scene.begin(D, 1_000_000_000L + frame * 33_333_333L);
+                scene.standing(0, 0, 0, 0);
+                var pose = flat(frame == 0 ? from.x() : to.x(), lateral, 0);
+                pose.tumbling = true;
+                pose.axisX = 1;
+                scene.place(pose, track, .4f + .1f * frame, -1, from, to);
+                if (frame == 0) continue;
+                if (lateral == 0f) {
+                    assertTrue(pose.x >= D - .001f);
+                } else {
+                    assertEquals(to.x(), pose.x, .001f);
+                    assertEquals(D, pose.y, .01f);
+                }
+            }
+        }
+    }
+
     @Test void convergingLocalAndRemoteBurstsKeepTheirSolidVolumesSeparate() {
         for (int fps : new int[]{24, 60, 240}) {
             for (int seed = 0; seed < 4; seed++) verifyBurst(fps, seed);

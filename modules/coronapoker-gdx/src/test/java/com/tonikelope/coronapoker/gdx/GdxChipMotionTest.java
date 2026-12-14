@@ -2,6 +2,7 @@
 package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.math.Vector2;
+import com.badlogic.gdx.math.Vector3;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -41,7 +42,7 @@ class GdxChipMotionTest {
         var from = new GdxTableChipFlight.Contact(-6 * D, -3 * D, 0, .4f);
         var to = new GdxTableChipFlight.Contact(0, 0, H * 3, .7f);
         var arc = new GdxTableChipFlight.Arc();
-        arc.prepare(from, to, 800, 600, D, List.of(), 3, 5123, SECOND, .7f, false, List.of());
+        arc.prepare(from, to, 800, 600, D, List.of(), 3, 5123, SECOND, .7f, List.of());
         var pose = new GdxTableChipFlight.Pose();
         GdxTableChipFlight.sampleParabola(pose, from, to, 1f, D, List.of(), 0, 5123, arc);
         assertEquals(to.height(), pose.height);
@@ -70,13 +71,29 @@ class GdxChipMotionTest {
         assertEquals(0, rack.offsetY(4, D));
     }
 
+    @Test void aPreviousImpactCannotPullAnIncomingChipOffItsPlannedLanding() {
+        var from = new GdxTableChipFlight.Contact(-6 * D, -3 * D, 0, .4f);
+        var to = new GdxTableChipFlight.Contact(0, 0, H * 3, .7f);
+        var arc = new GdxTableChipFlight.Arc();
+        arc.prepare(from, to, 800, 600, D, List.of(), 3, 5123, SECOND, .7f, List.of());
+        for (float depth : new float[]{1f, .1f}) {
+            var rack = new GdxTableChipRack.Impact();
+            rack.kick(SECOND - 18_000_000L, 1234);
+            rack.advance(SECOND);
+            assertNotEquals(0f, rack.offsetX(3, D));
+            arc.land(rack, 3, SECOND, SECOND, depth);
+            assertEquals(arc.slideX() * D, rack.offsetX(3, D), .00001f);
+            assertEquals(arc.slideY() * D, rack.offsetY(3, D, depth), .00001f);
+        }
+    }
+
     @Test void reserveRimClearanceAndDoNotSlideTheFirstChipOnTheFelt() {
         var from = new GdxTableChipFlight.Contact(-7 * D, 0, H, 0);
         var arc = new GdxTableChipFlight.Arc();
         for (float height : new float[]{0f, H}) {
             var to = new GdxTableChipFlight.Contact(0, 0, height, 0);
             var neighbour = new GdxTableChipFlight.Pile(D * 1.15f, 0, H * 6, 2);
-            arc.prepare(from, to, 800, 600, D, List.of(neighbour), 1, 5123, SECOND, .7f, false, List.of());
+            arc.prepare(from, to, 800, 600, D, List.of(neighbour), 1, 5123, SECOND, .7f, List.of());
             assertTrue(arc.slideX() >= 0f && arc.slideX() < .02f);
             if (height == 0) assertEquals(0f, arc.slideX());
         }
@@ -88,7 +105,7 @@ class GdxChipMotionTest {
         var neighbour = new GdxTableChipFlight.Pile(0, -1.01f * D, H * 10, 2);
         var arc = new GdxTableChipFlight.Arc();
         var pose = new GdxTableChipFlight.Pose();
-        arc.prepare(from, to, 800, 600, D, List.of(neighbour), 1, 5, SECOND, .5f, false, List.of());
+        arc.prepare(from, to, 800, 600, D, List.of(neighbour), 1, 5, SECOND, .5f, List.of());
         GdxTableChipFlight.sampleParabola(pose, from, to, .5f, D, List.of(), 0f, 5, arc);
         assertTrue(pose.height < 2 * D);
     }
@@ -96,13 +113,94 @@ class GdxChipMotionTest {
     @Test void aRemoteThrowBendsInwardInsteadOfClippingTheTopEdge() {
         var from = new GdxTableChipFlight.Contact(0, 545, 0, 0);
         var to = new GdxTableChipFlight.Contact(9 * D, 545, 0, 0);
-        var arc = new GdxTableChipFlight.Arc((x, y, height) -> y + height);
-        arc.prepare(from, to, 800, 600, D, List.of(), 3, 5, SECOND, .5f, false, List.of());
+        var screen = new Vector3();
+        var arc = new GdxTableChipFlight.Arc((x, y, height) -> screen.set(x, y + height, 0));
+        arc.prepare(from, to, 800, 600, D, List.of(), 3, 5, SECOND, .5f, List.of());
         var pose = new GdxTableChipFlight.Pose();
         for (int i = 0; i <= 60; i++) {
             GdxTableChipFlight.sampleParabola(pose, from, to, i / 60f, D, List.of(), 0, 5, arc);
             assertTrue(pose.y + pose.height + .5f * D <= 600);
         }
+    }
+
+    @Test void anOpenThrowFlipsOnceAndFollowsAParabolaAtConstantForwardSpeed() {
+        var from = new GdxTableChipFlight.Contact(-4 * D, 3 * D, 6 * H, 0f);
+        var to = new GdxTableChipFlight.Contact(4 * D, -3 * D, 0f, .3f);
+        var pose = new GdxTableChipFlight.Pose();
+        var arc = new GdxTableChipFlight.Arc();
+        for (int chip = 0; chip < 16; chip++) {
+            long seed = GdxTableChipFlight.tossSeed(SECOND, chip, 2);
+            arc.prepare(from, to, 800, 600, D, List.of(), 3, seed, SECOND, .45f, List.of());
+            GdxTableChipFlight.sampleParabola(pose, from, to, .5f, D, List.of(), 0, seed, arc);
+            float rise = pose.height - .5f * from.height();
+            assertTrue(rise > D && rise < 2 * D);
+            float sign = Math.signum(pose.tumbleAngle);
+            float previousAngle = 0;
+            for (int frame = 1; frame < 120; frame++) {
+                float t = frame / 120f;
+                GdxTableChipFlight.sampleParabola(pose, from, to, t, D, List.of(), 0, seed, arc);
+                assertEquals(from.x() + (to.x() - from.x()) * t, pose.x, .0001f);
+                assertEquals(from.y() + (to.y() - from.y()) * t, pose.y, .0001f);
+                assertEquals((1 - t) * (from.height() + 4 * rise * t), pose.height, .0001f);
+                assertTrue(sign * pose.tumbleAngle > previousAngle);
+                previousAngle = sign * pose.tumbleAngle;
+            }
+            assertEquals(2 * Math.PI, previousAngle, .02);
+        }
+    }
+
+    @Test void crossingTheNextRowInEitherDirectionNeverNeedsAnOversizedLob() {
+        var near = new GdxTableChipFlight.Contact(0, 0, 0, 0);
+        var far = new GdxTableChipFlight.Contact(0, 8 * D, 0, 0);
+        var pile = new GdxTableChipFlight.Pile(0, 1.01f * D, 10 * H, 3);
+        var arc = new GdxTableChipFlight.Arc();
+        var pose = new GdxTableChipFlight.Pose();
+        for (boolean inbound : new boolean[]{true, false}) {
+            var from = inbound ? far : near;
+            var to = inbound ? near : far;
+            arc.prepare(from, to, 800, 600, D, List.of(pile), 4, 87, SECOND, .415f, List.of());
+            var scene = new GdxChipContacts();
+            var track = new GdxChipContacts.Track();
+            for (int i = 0; i <= 100; i++) {
+                scene.begin(D, SECOND + i * 4_150_000L);
+                for (int j = 0; j < 10; j++) scene.standing(j, pile.x(), pile.y(), j * H);
+                float t = i / 100f;
+                GdxTableChipFlight.sampleParabola(pose, from, to, t, D, List.of(pile), 0, 87, arc);
+                assertTrue(pose.height < 3 * D);
+                float x = pose.x, y = pose.y, height = pose.height;
+                scene.place(pose, track, t, 4, from, to);
+                assertEquals(x, pose.x, .001f);
+                assertEquals(y, pose.y, .001f);
+                assertEquals(height, pose.height, .001f);
+            }
+        }
+    }
+
+    @Test void descendingTowardsTheViewerDoesNotReverseOnScreen() {
+        var screen = new Vector3();
+        var arc = new GdxTableChipFlight.Arc((x, y, z) -> screen.set(x, y + 1.25f * z, 0));
+        var from = new GdxTableChipFlight.Contact(4 * D, 10 * D, H, 0);
+        var to = new GdxTableChipFlight.Contact(4 * D, 2 * D, 3 * H, 0);
+        var pose = new GdxTableChipFlight.Pose();
+        arc.prepare(from, to, 800, 600, D, List.of(), 1, 21, SECOND, .5f, List.of());
+        float last = Float.POSITIVE_INFINITY;
+        for (int i = 0; i <= 120; i++) {
+            GdxTableChipFlight.sampleParabola(pose, from, to, i / 120f, D, List.of(), 0, 21, arc);
+            float y = pose.y + 1.25f * pose.height;
+            assertTrue(y < last);
+            last = y;
+        }
+    }
+
+    @Test void fastThrowsGetMoreAirtimeWithoutSlowingAnOrdinaryBetOrStretchingAnAllIn() {
+        var ordinary = GdxTableChipFlight.Stream.plan(1, .92f);
+        assertEquals(.92f, ordinary.duration());
+        assertTrue(GdxTableChipFlight.Stream.plan(1, .34f).duration() > .34f);
+        var allIn = GdxTableChipFlight.Stream.plan(54, 2f);
+        assertEquals(1, allIn.burst());
+        assertTrue(allIn.duration() > .40f && allIn.duration() < .45f);
+        assertEquals(2f, allIn.launch(53) + allIn.duration(), .00001f);
+        for (int i = 1; i < 54; i++) assertTrue(allIn.launch(i) > allIn.launch(i - 1));
     }
 
     @Test void aHundredChipPayoutKeepsAdvancingAfterSolidContactsAtDifferentFrameRates() {
@@ -135,10 +233,13 @@ class GdxChipMotionTest {
                     tracks[i] = new GdxChipContacts.Track();
                     arcs[i] = new GdxTableChipFlight.Arc();
                     arcs[i].prepare(from, to, 800, 600, D, List.of(), pile, seed,
-                            (long) (stream.launch(i) * SECOND), stream.duration(), true, traffic);
+                            (long) (stream.launch(i) * SECOND), stream.duration(), traffic);
                 }
                 traffic.add(arcs[i]);
                 GdxTableChipFlight.sampleParabola(pose, from, to, t, D, List.of(), 0, seed, arcs[i]);
+                if (Math.abs(t - .5f) <= .06f) {
+                    assertTrue(Math.cos(pose.tumbleAngle) < 0, "A dense stream lost its end-over-end flip");
+                }
                 float length = Vector2.len(to.x(), to.y());
                 float expected = Vector2.dot(to.x(), to.y(), pose.x, pose.y) / length;
                 scene.place(pose, tracks[i], t, pile, from, to);

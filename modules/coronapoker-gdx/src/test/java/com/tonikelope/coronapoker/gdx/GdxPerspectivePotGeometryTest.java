@@ -287,8 +287,8 @@ class GdxPerspectivePotGeometryTest {
 
             GdxTableChipFlight.sampleParabola(pose, from, to, .25f, DIAMETER, obstacles, 0f, seed);
             float travelled = (pose.x - from.x()) / (to.x() - from.x());
-            // Build speed after lift-off without stopping before contact.
-            assertTrue(travelled > .15f && travelled < .25f);
+            // The horizontal component of a free throw stays constant until impact.
+            assertEquals(.25f, travelled, .00001f);
             assertEquals(travelled, (pose.y - from.y()) / (to.y() - from.y()), .00001f);
             float quarterLift = pose.height - (.75f * from.height() + .25f * to.height());
             assertTrue(Math.abs(pose.tumbleAngle) > .8f);
@@ -299,7 +299,7 @@ class GdxPerspectivePotGeometryTest {
             assertTrue(pose.height > 160f);
             GdxTableChipFlight.sampleParabola(pose, from, to, .999f, DIAMETER, obstacles, 0f, seed);
             float remaining = (to.x() - pose.x) / (to.x() - from.x());
-            assertTrue(remaining > .0001f && remaining < .001f);
+            assertEquals(.001f, remaining, .00001f);
             assertEquals(remaining, (to.y() - pose.y) / (to.y() - from.y()), .00001f);
             GdxTableChipFlight.sampleParabola(pose, from, to, 1f, DIAMETER, obstacles, 0f, seed);
             assertEquals(to.y(), pose.y);

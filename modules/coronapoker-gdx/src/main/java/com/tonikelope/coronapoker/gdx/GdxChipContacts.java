@@ -196,7 +196,12 @@ final class GdxChipContacts {
                         // incoming face. The sweep then takes priority over
                         // the normal along-track constraint.
                         boolean crossed = !overlap && delta.dot(entryNormal) <= -entryLimit;
-                        if (crossed) projectSweepPush();
+                        if (crossed) {
+                            projectSweepPush();
+                            if (pose.tumbling && push.len2() > radius * radius) {
+                                slidePastRim(d, discs.get(i));
+                            }
+                        }
                         if (!settled || pass > 0 || !crossed && !allowsPush(d.center)) {
                             findSpace(d, floor);
                             settled = true;
@@ -250,6 +255,32 @@ final class GdxChipContacts {
 
     private float forward(Vector3 point) {
         return point.x * forwardX + point.z * forwardZ;
+    }
+
+    // Resolve a glancing pass at the closest approach. Pulling a disc all
+    // the way back to its entry plane after the rims have already cleared
+    // can undo several diameters of travel in one frame. A head-on sweep
+    // still has to retain the incoming side.
+    private void slidePastRim(Disc a, Disc b) {
+        axis.set(delta).sub(oldDelta);
+        float speed2 = axis.len2();
+        if (speed2 <= skin * skin) return;
+        float t = Math.max(0f, Math.min(1f, -oldDelta.dot(axis) / speed2));
+        if (t >= 1f) return;
+        axis.scl(t).add(oldDelta);
+        float distance = axis.len();
+        if (distance < radius * .55f) return;
+        axis.scl(1f / distance);
+        float before = support(a.previousNormal, axis.x, axis.y, axis.z)
+                + support(b.previousNormal, axis.x, axis.y, axis.z);
+        float after = support(a.normal, axis.x, axis.y, axis.z)
+                + support(b.normal, axis.x, axis.y, axis.z);
+        float depth = Math.max(0f, before + t * (after - before) - distance + skin);
+        // Only carry the sideways component of this deflection into the next frame.
+        float along = forward(axis);
+        axis.x -= forwardX * along;
+        axis.z -= forwardZ * along;
+        push.set(axis).scl(depth);
     }
 
     private void projectSweepPush() {

@@ -354,12 +354,13 @@ final class GdxPerspectiveTable implements Disposable {
 
     private final GdxPlasticCard.UncoverShape uncoverShape = new GdxPlasticCard.UncoverShape();
     private final GdxPlasticCard.CommunityTurn communityTurn = new GdxPlasticCard.CommunityTurn();
-    private float uncoverStartPeek, uncoverFreeEdge;
+    private float uncoverStartPeek, uncoverFreeEdge, uncoverGripSkew;
     private boolean uncoveringPacket;
 
     void beginPocketUncover() {
         uncoverStartPeek = peek.lift();
         uncoverFreeEdge = peek.freeEdge();
+        uncoverGripSkew = peek.gripSkew();
     }
 
     void preparePocket(float aspect) {
@@ -920,7 +921,7 @@ final class GdxPerspectiveTable implements Disposable {
         float lift = publicFace || face == back ? 0f : peek.lift();
         if (!publicFace) cx += (pose.x() - GdxPocketOrder.Pose.resting(slot).x()) * cardWidth * cameraProgress;
         // The finger lifts the near edge while the back rests on the felt.
-        uncoverShape.set(lift, 0f, .5f, lift == 0f ? 0f : peek.freeEdge());
+        uncoverShape.set(lift, 0f, .5f, lift == 0f ? 0f : peek.freeEdge(), peek.gripSkew());
         angle = MathUtils.lerp(angle, publicFace ? -angle : pose.fan(), cameraProgress);
         float meshWidth = cardWidth * EDGE_MARGIN_SCALE;
         float meshHeight = cardHeight * EDGE_MARGIN_SCALE;
@@ -960,7 +961,7 @@ final class GdxPerspectiveTable implements Disposable {
                 MathUtils.lerp(coveredFan(slot), fan, spread) * fanScale, cameraProgress);
         float angle = Math.abs(bendingFan);
         float extent = .5f * (MathUtils.cosDeg(angle) + w / h * MathUtils.sinDeg(angle));
-        uncoverShape.set(lift, turn, extent, uncoverFreeEdge);
+        uncoverShape.set(lift, turn, extent, uncoverFreeEdge, uncoverGripSkew);
         try {
             fillPocket(cx, cz, w * EDGE_MARGIN_SCALE, h * EDGE_MARGIN_SCALE,
                     bendingFan, lift, true);

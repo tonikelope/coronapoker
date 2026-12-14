@@ -4,6 +4,7 @@ package com.tonikelope.coronapoker.gdx;
 import com.badlogic.gdx.math.Interpolation;
 import com.badlogic.gdx.math.MathUtils;
 import com.badlogic.gdx.math.Vector3;
+import java.util.SplittableRandom;
 
 /** Inextensible transverse arcs with a small corner lead for a plastic card. */
 final class GdxPlasticCard {
@@ -23,6 +24,8 @@ final class GdxPlasticCard {
         return angles[i] + (angles[i + 1] - angles[i]) * (cell - i);
     }
 
+    private static final float DEFAULT_SKEW = .68f;
+
     /** The thumb releases the edge before the body of the sheet has flattened. */
     static final class PeekMotion {
         // Damped angular frequency in rad/s. A fully lifted pair makes
@@ -33,35 +36,64 @@ final class GdxPlasticCard {
         private final Mode bend = new Mode();
         private final Mode unloaded = new Mode();
 
+        // Presentation only. Both sheets are in one grip, including a catch
+        // during their return. A drag can reach the felt without letting go.
+        private final SplittableRandom gestures;
+        private float gripSkew;
+
+        PeekMotion() { this(new SplittableRandom()); }
+
+        PeekMotion(SplittableRandom gestures) { this.gestures = gestures; }
+
+        private void takeGrip() {
+            if (gripSkew == 0f) gripSkew = .52f + .28f * gestures.nextFloat();
+        }
+
+        float gripSkew() { return gripSkew == 0f ? DEFAULT_SKEW : gripSkew; }
         float lift() { return bend.position; }
         float freeEdge() { return unloaded.position; }
 
         void cover() {
+            gripSkew = 0f;
+            rest();
+        }
+
+        private void rest() {
             bend.reset();
             unloaded.reset();
         }
 
         void update(boolean held, float delta) {
-            if (delta <= 0f || (!held && bend.position == 0f)) return;
+            if (!held && bend.position == 0f) {
+                gripSkew = 0f;
+                return;
+            }
+            if (delta <= 0f) return;
             // Do not skip past first contact when resuming after a long frame.
             if (!held && delta >= Math.PI / RELEASE_FREQUENCY) {
                 cover();
                 return;
             }
             float dt = held ? Math.min(delta, .05f) : delta;
-            if (held) bend.follow(1f, 12f, dt);
-            else bend.release(dt);
-            if (bend.position <= 0f) cover();
-            else unloaded.follow(held ? 0f : 1f, EDGE_RATE, dt);
+            if (held) {
+                takeGrip();
+                bend.follow(1f, 12f, dt);
+            } else {
+                bend.release(dt);
+            }
+            if (bend.position > 0f) unloaded.follow(held ? 0f : 1f, EDGE_RATE, dt);
+            else if (held) rest();
+            else cover();
         }
 
         void drag(float amount, float delta) {
             float previous = bend.position;
             bend.position = MathUtils.clamp(amount, 0f, 1f);
             if (bend.position == 0f) {
-                cover();
+                rest();
                 return;
             }
+            takeGrip();
             // Follow the pointer exactly. Carry a downward push into the
             // release, but never expose more of a card after a manual drag.
             bend.velocity = delta > 0f ? MathUtils.clamp((bend.position - previous) / delta, -4f, 0f) : 0f;
@@ -186,7 +218,7 @@ final class GdxPlasticCard {
         private final PeekShape peek = new PeekShape();
         private final double[] z = new double[STEPS + 1], y = new double[STEPS + 1];
         private final double[] angle = new double[STEPS + 1];
-        private float lastLift = Float.NaN, lastTurn = Float.NaN, lastFreeEdge;
+        private float lastLift = Float.NaN, lastTurn = Float.NaN, lastFreeEdge, lastSkew;
         private double floor;
         private float axisX, axisZ;
         private float minimumV, range, lastExtent = Float.NaN;
@@ -198,7 +230,13 @@ final class GdxPlasticCard {
         }
 
         void set(float lift, float turn, float extent, float freeEdge) {
-            if (lift == lastLift && turn == lastTurn && extent == lastExtent && freeEdge == lastFreeEdge) return;
+            set(lift, turn, extent, freeEdge, DEFAULT_SKEW);
+        }
+
+        void set(float lift, float turn, float extent, float freeEdge, float gripSkew) {
+            if (lift == lastLift && turn == lastTurn && extent == lastExtent
+                    && freeEdge == lastFreeEdge && gripSkew == lastSkew) return;
+            lastSkew = gripSkew;
             lastFreeEdge = freeEdge;
             lastExtent = extent;
             minimumV = .5f - extent;
@@ -211,7 +249,7 @@ final class GdxPlasticCard {
             // independently. The supported end and the final reading angle stay put.
             double phase = Math.min(1.0, turn / .90);
             double travel = gripTravel(phase);
-            double oblique = .68 * lift * (1.0 - lift) * (1.0 - lift) * (1.0 - travel) * (1.0 - freeEdge);
+            double oblique = (double) gripSkew * lift * (1.0 - lift) * (1.0 - lift) * (1.0 - travel) * (1.0 - freeEdge);
             axisX = (float) -Math.sin(oblique);
             axisZ = (float) Math.cos(oblique);
             // The hand turns both cards together. Their stored peek curvature

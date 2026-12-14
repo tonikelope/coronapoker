@@ -13078,13 +13078,30 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         batch.end();
     }
 
+    // The entrance curve crosses its resting position before the overshoot.
+    // Reuse geometry only once the entire stagger or retarget has finished.
+    private boolean seatsAtRest(int count) {
+        if (!liveSeatEntryAnimationEnabled()) return true;
+        if (count > 1 && remoteSeatEntryRawProgress(totalTime - remoteSeatEntryStartedAt, count - 2) < 1f) {
+            return false;
+        }
+        for (int i = 1; i < count; i++) {
+            Seat seat = seats[i];
+            if (Float.isNaN(seat.relayoutStartedAt)) continue;
+            float age = totalTime - seat.relayoutStartedAt;
+            if (seat.runtimeEntry ? remoteSeatEntryRawProgress(age, seat.runtimeEntryOrder) < 1f
+                    : age < SEAT_RELAYOUT_SECONDS) return false;
+        }
+        return true;
+    }
+
     private void updateSeatPositions(float width, float height) {
         // Same visual language as CoronaPoker's DynamicTablePanel: seats are
         // distributed around the felt, not arranged around a casino oval. Every
         // rival is one fixed unit: avatar left, private cards right, HUD below.
         float cardAspect = 1f / deckCardAspect(liveDeck);
         int visibleCount = livePlayerCount();
-        boolean stableLayout = !liveSeatEntryAnimationEnabled();
+        boolean stableLayout = seatsAtRest(visibleCount);
         if (stableLayout && cachedSeatLayoutValid
                 && Float.compare(cachedSeatLayoutWidth, width) == 0
                 && Float.compare(cachedSeatLayoutHeight, height) == 0
@@ -13460,7 +13477,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     seat.y - AVATAR_SIZE / 2f, AVATAR_SIZE, AVATAR_SIZE);
             batch.flush();
             batch.setShader(null);
-            batch.setColor(1f, 1f, 1f, visualPresence);
             batch.setColor(1f, 1f, 1f, visualPresence);
             if (seat.index != 0) {
                 drawSeatChipStack(seat, visualPresence);

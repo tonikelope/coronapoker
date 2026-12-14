@@ -198,6 +198,16 @@ final class GdxProductionStateAuthorityTest {
                 "relayoutFromX");
         relayoutFromX.setAccessible(true);
         assertEquals(1400f, relayoutFromX.getFloat(survivor));
+        var atRest = CoronaPokerGdxTable.class.getDeclaredMethod("seatsAtRest", int.class);
+        atRest.setAccessible(true);
+        var clock = tableField("totalTime");
+        float start = relayout.getFloat(survivor);
+        assertEquals(false, atRest.invoke(table, 2));
+        clock.setFloat(table, start + CoronaPokerGdxTable.SEAT_RELAYOUT_SECONDS - .01f);
+        assertEquals(false, atRest.invoke(table, 2));
+        clock.setFloat(table, start + CoronaPokerGdxTable.SEAT_RELAYOUT_SECONDS + .01f);
+        assertEquals(true, atRest.invoke(table, 2));
+        clock.setFloat(table, start);
         assertTrue(projection.snapshot().currentTurnNickname().isBlank());
         assertFalse(player(projection, "remote").timedOut());
         assertNull(projection.rebuyDecision("remote"));

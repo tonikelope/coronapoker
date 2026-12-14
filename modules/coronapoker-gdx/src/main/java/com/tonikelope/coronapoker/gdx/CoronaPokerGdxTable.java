@@ -866,164 +866,66 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "    gl_FragColor = pixel;\n"
             + "}\n";
 
-    /** Buoyant multi-plume fire used only for the persistent ALL-IN state. */
+    /** Each SpriteBatch quad carries a seat, plume and opacity in its vertex colour. */
     private static final String ALL_IN_FIRE_FRAGMENT_SHADER = """
             #ifdef GL_ES
-            precision mediump float;
+            precision highp float;
             #endif
             varying vec4 v_color;
             varying vec2 v_texCoords;
             uniform sampler2D u_texture;
             uniform float u_time;
-            uniform float u_seed;
-            uniform float u_alpha;
             uniform float u_bloom;
 
-            float hash(vec2 p) {
-                return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+            float hash(vec2 cell) {
+                vec3 p = fract(cell.xyx * vec3(0.1031, 0.1030, 0.0973));
+                p += dot(p, p.yzx + 33.33);
+                return fract((p.x + p.y) * p.z);
             }
 
             float noise(vec2 p) {
-                vec2 i = floor(p);
+                vec2 cell = floor(p);
                 vec2 f = fract(p);
                 f = f * f * (3.0 - 2.0 * f);
-                return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
-                        mix(hash(i + vec2(0.0, 1.0)),
-                                hash(i + vec2(1.0, 1.0)), f.x), f.y);
-            }
-
-            float fbm(vec2 p) {
-                float value = 0.0;
-                float amplitude = 0.5;
-                for (int octave = 0; octave < 4; octave++) {
-                    value += noise(p) * amplitude;
-                    p = p * 2.03 + vec2(17.7, 9.2);
-                    amplitude *= 0.5;
-                }
-                return value;
-            }
-
-            float plume(float x, float y, float centre, float width,
-                    float height, float phase) {
-                float relativeY = clamp(y / height, 0.0, 1.35);
-                float slowBend = sin(relativeY * 4.7 - u_time * 1.28 + phase)
-                        * (0.022 + relativeY * 0.112);
-                float turbulentBend = (fbm(vec2(relativeY * 3.1
-                        - u_time * 0.76, phase + u_seed)) - 0.5)
-                        * (0.042 + relativeY * 0.27);
-                float spine = centre + slowBend + turbulentBend;
-
-                // Real flames do not converge towards a geometric apex. The
-                // neck keeps a small, breathing radius and the noisy cap
-                // erodes it into changing rounded forks instead of a triangle.
-                float breathing = 0.82 + 0.25 * noise(vec2(relativeY * 4.4
-                        - u_time * 1.72, phase * 2.7));
-                float neck = 0.17 + 0.83
-                        * pow(max(0.0, 1.0 - relativeY), 0.64);
-                float scallop = 0.88 + 0.14 * sin(relativeY * 15.0
-                        - u_time * 2.05 + phase * 1.9);
-                float radius = width * neck * breathing * scallop;
-                float distanceFromCore = abs(x - spine);
-                float edgeNoise = fbm(vec2(x * 8.2 + phase,
-                        y * 9.7 - u_time * 2.55));
-                float edge = 1.0 - smoothstep(radius * (0.52
-                        + edgeNoise * 0.13), radius + 0.035,
-                        distanceFromCore);
-
-                float capNoise = fbm(vec2(x * 5.8 + phase,
-                        -u_time * 1.86 + phase));
-                float raggedCap = height + (capNoise - 0.5) * 0.23
-                        - 0.075 * pow(distanceFromCore
-                                / max(width, 0.01), 2.0);
-                float cap = 1.0 - smoothstep(raggedCap - 0.105,
-                        raggedCap + 0.035, y);
-
-                float upper = smoothstep(0.54, 0.96, relativeY);
-                float forkSide = sin((x - spine) * 15.0 + phase
-                        + edgeNoise * 4.0);
-                float fork = smoothstep(0.18, 0.82,
-                        noise(vec2(x * 9.3 + phase,
-                                y * 10.6 - u_time * 3.05))
-                                + forkSide * 0.12);
-                float breakup = mix(1.0, fork, upper * 0.78);
-                return edge * cap * breakup;
+                return mix(mix(hash(cell), hash(cell + vec2(1.0, 0.0)), f.x),
+                           mix(hash(cell + vec2(0.0, 1.0)), hash(cell + 1.0), f.x), f.y);
             }
 
             void main() {
-                vec2 uv = vec2(v_texCoords.x, 1.0 - v_texCoords.y);
-                float y = clamp(uv.y, 0.0, 1.0);
-                float x = (uv.x - 0.5) * 2.0;
-                float seedA = sin(u_seed * 1.71);
-                float seedB = sin(u_seed * 2.93 + 1.4);
-                float seedC = sin(u_seed * 4.17 + 3.1);
+                vec2 id = floor(v_color.rg * 255.0 + 0.5);
+                float seed = id.x * 17.31 + id.y * 41.29;
+                float t = u_time * (1.0 + id.y * 0.065);
+                float x = 2.0 * v_texCoords.x - 1.0;
+                float y = 1.0 - v_texCoords.y;
+                float edge = smoothstep(0.0, 0.18, y) * (1.0 - smoothstep(0.83, 1.0, y))
+                        * (1.0 - smoothstep(0.75, 1.0, abs(x)));
+                float opacity = texture2D(u_texture, v_texCoords).a * v_color.a * edge;
 
-                float leftHeight = 0.58 + 0.20 * (0.5 + 0.5
-                        * sin(u_time * 1.21 + u_seed * 2.1));
-                float centreHeight = 0.70 + 0.24 * (0.5 + 0.5
-                        * sin(u_time * 0.93 + u_seed * 3.7));
-                float rightHeight = 0.52 + 0.27 * (0.5 + 0.5
-                        * sin(u_time * 1.47 + u_seed * 1.3));
-                float left = plume(x, y, -0.43 + seedA * 0.07, 0.50,
-                        leftHeight, 1.2 + u_seed);
-                float centre = plume(x, y, seedB * 0.08, 0.56,
-                        centreHeight, 5.4 + u_seed * 0.7);
-                float right = plume(x, y, 0.42 + seedC * 0.06, 0.46,
-                        rightHeight, 9.1 + u_seed * 1.3);
-                float sideTongue = plume(x, y, -0.13 + seedC * 0.18,
-                        0.24, 0.88 + seedA * 0.07,
-                        13.7 + u_seed * 0.5);
-
-                float bedNoise = fbm(vec2(x * 3.1 + u_seed,
-                        y * 5.0 - u_time * 2.15));
-                float bed = (1.0 - smoothstep(0.68 + bedNoise * 0.17,
-                        1.03, abs(x)))
-                        * (1.0 - smoothstep(0.08, 0.32, y));
-                float flame = max(max(left, centre), max(right, sideTongue));
-                flame = max(flame, bed * (0.78 + bedNoise * 0.22));
-                flame *= smoothstep(0.0, 0.045, y);
-
-                float upwardNoise = fbm(vec2(x * 5.3 + u_seed * 0.8,
-                        y * 7.6 - u_time * 3.25));
-                float holes = smoothstep(0.73, 0.91, upwardNoise)
-                        * smoothstep(0.18, 0.82, y);
-                flame *= 1.0 - holes * (0.52 - u_bloom * 0.30);
-
-                float localFuel = max(max(left, centre), max(right,
-                        sideTongue));
-                float heat = clamp(localFuel * (1.16 - y * 0.70)
-                        + bed * 0.48, 0.0, 1.0);
-                vec3 colour = mix(vec3(0.34, 0.004, 0.001),
-                        vec3(0.98, 0.075, 0.002),
-                        smoothstep(0.04, 0.34, flame));
-                colour = mix(colour, vec3(1.0, 0.48, 0.008),
-                        smoothstep(0.24, 0.68, heat));
-                colour = mix(colour, vec3(1.0, 0.88, 0.31),
-                        smoothstep(0.62, 0.91, heat));
-                colour = mix(colour, vec3(1.0, 0.97, 0.76),
-                        smoothstep(0.88, 1.0, heat) * (1.0 - y));
-
-                float smokeNoise = fbm(vec2(x * 2.7 + u_seed * 1.9,
-                        y * 3.7 - u_time * 0.62));
-                float smoke = smoothstep(0.57, 0.83, smokeNoise)
-                        * smoothstep(0.57, 0.82, y)
-                        * (1.0 - smoothstep(0.94, 1.0, y))
-                        * (1.0 - smoothstep(0.08, 0.38, flame));
-                vec3 smokeColour = mix(vec3(0.075, 0.057, 0.048),
-                        vec3(0.19, 0.13, 0.09), smokeNoise);
-
-                float alpha = max(flame * (0.82 + upwardNoise * 0.18),
-                        smoke * 0.14 * (1.0 - u_bloom));
+                // Large eddies carry finer tongues up the column. The additive
+                // glow follows the same eddy without shading the flames twice.
+                vec2 flow = vec2(x * 1.65 + seed, y * 2.8 - t * 1.85);
+                float eddy = noise(flow) - 0.5;
+                float axis = x + eddy * (0.18 + y * 0.66);
                 if (u_bloom > 0.5) {
-                    colour = vec3(1.0, 0.17, 0.006);
-                    alpha = smoothstep(0.03, 0.55, flame) * 0.19;
-                } else {
-                    colour = mix(smokeColour, colour,
-                            smoothstep(0.0, 0.14, flame));
+                    vec2 offset = vec2(axis * 0.88, (y - 0.36) * 1.6);
+                    float heat = max(0.0, 1.0 - dot(offset, offset));
+                    gl_FragColor = vec4(1.0, 0.23, 0.012, opacity * 0.36 * heat * heat);
+                    return;
                 }
-                alpha *= texture2D(u_texture, v_texCoords).a
-                        * v_color.a * u_alpha;
-                if (alpha <= 0.006) discard;
-                gl_FragColor = vec4(colour, alpha);
+
+                float shear = noise(vec2(flow.x * 0.73, y * 5.1 - t * 2.45)) - 0.5;
+                vec2 warped = vec2(axis * 3.65 + seed + shear * y * 1.8, y * 4.2 - t * 3.55 + eddy);
+                float plume = noise(warped);
+                float curl = noise(warped * vec2(2.1, 1.8) + vec2(plume, -t));
+                float lace = noise(warped * 4.3 + curl);
+                float height = 0.31 + 0.43 * plume + 0.21 * curl + 0.11 * lace;
+                float fuel = height - y - axis * axis * (0.28 + 0.28 * y);
+                float flame = smoothstep(-0.09, 0.095, fuel);
+                vec3 colour = mix(vec3(0.84, 0.055, 0.003), vec3(1.0, 0.46, 0.018),
+                                  smoothstep(-0.05, 0.19, fuel));
+                colour = mix(colour, vec3(1.0, 0.88, 0.31), smoothstep(0.09, 0.36, fuel));
+                colour = mix(colour, vec3(1.0, 0.98, 0.82), smoothstep(0.34, 0.62, fuel));
+                gl_FragColor = vec4(colour, flame * opacity);
             }
             """;
 
@@ -1836,6 +1738,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final ArrayList<Seat> liveWinnerEffectSeats =
             new ArrayList<>(SEAT_COUNT);
     private final long[] liveWinnerEffectStarts = new long[SEAT_COUNT];
+    private float allInFireTime;
     private final float[] allInFirePresence = new float[SEAT_COUNT];
     private final float[] allInFireAvatarX = new float[SEAT_COUNT];
     private final Rectangle[][] allInFireBoundsCache =
@@ -4112,8 +4015,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                             bloom ? GL20.GL_ONE : GL20.GL_ONE_MINUS_SRC_ALPHA);
                     warmup.begin();
                     shader.setUniformf("u_time", 1f);
-                    shader.setUniformf("u_seed", 1.713f);
-                    shader.setUniformf("u_alpha", 0.96f);
+                    warmup.setColor(1f / 255f, 0f, 0f, .96f);
                     shader.setUniformf("u_bloom", bloom ? 1f : 0f);
                     warmup.draw(white, 0f, 0f, 32f, 32f);
                     warmup.end();
@@ -14884,6 +14786,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
      */
     private void drawAllInSeatFlames() {
         if (!liveAllInFireEnabled()) {
+            allInFireTime = 0f;
             return;
         }
         allInFireSeats.clear();
@@ -14903,12 +14806,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
             }
         }
-        // Avoid two SpriteBatch passes plus a ShapeRenderer pass on every
-        // frame when no seat owns an ALL-IN effect. The actual fire path keeps
-        // the same shader layers, bloom and embers.
         if (allInFireSeats.isEmpty()) {
+            allInFireTime = 0f;
             return;
         }
+        // Keep sub-frame precision even when the table has been open for hours.
+        allInFireTime += Math.min(Gdx.graphics.getDeltaTime(), .05f);
         Gdx.gl.glEnable(GL20.GL_BLEND);
         Gdx.gl.glBlendFunc(GL20.GL_SRC_ALPHA, GL20.GL_ONE_MINUS_SRC_ALPHA);
 
@@ -14923,6 +14826,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 batch.setBlendFunction(GL20.GL_SRC_ALPHA,
                         bloom ? GL20.GL_ONE : GL20.GL_ONE_MINUS_SRC_ALPHA);
                 batch.begin();
+                allInFireShader.setUniformf("u_time", allInFireTime);
+                allInFireShader.setUniformf("u_bloom", bloom ? 1f : 0f);
                 for (Seat seat : allInFireSeats) {
                     float presence = allInFirePresence[seat.index];
                     for (int layer = 0; layer < ALL_IN_FIRE_LAYER_COUNT;
@@ -14930,16 +14835,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         Rectangle fire =
                                 allInFireBoundsCache[seat.index][layer];
                         float expansion = bloom ? 12f : 0f;
-                        batch.flush();
-                        allInFireShader.setUniformf("u_time",
-                                totalTime * (1f + layer * 0.065f));
-                        allInFireShader.setUniformf("u_seed",
-                                seat.index * 1.713f + layer * 4.129f);
-                        allInFireShader.setUniformf("u_alpha",
-                                (layer == 0 ? 0.96f : 0.58f) * presence);
-                        allInFireShader.setUniformf("u_bloom",
-                                bloom ? 1f : 0f);
-                        batch.setColor(1f, 1f, 1f, 1f);
+                        // Per-vertex data keeps all players in one draw per blend mode.
+                        batch.setColor(seat.index / 255f, layer / 255f, 0f,
+                                (layer == 0 ? 0.96f : 0.81f) * presence);
                         batch.draw(solidWhiteTexture,
                                 fire.x - expansion / 2f,
                                 fire.y - expansion / 2f,
@@ -14952,6 +14850,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             batch.setBlendFunction(GL20.GL_SRC_ALPHA,
                     GL20.GL_ONE_MINUS_SRC_ALPHA);
             batch.setShader(null);
+            batch.setColor(Color.WHITE);
         }
 
         // Embers rise with buoyancy and lateral turbulence. Their staggered
@@ -14964,15 +14863,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             float avatarX = allInFireAvatarX[seat.index];
             for (int ember = 0; ember < ALL_IN_EMBER_COUNT; ember++) {
                 AllInEmber profile = ALL_IN_EMBERS[ember];
-                float life = (totalTime * profile.speed()
+                float life = (allInFireTime * profile.speed()
                         + profile.timeOffset()
                         + seat.index * 0.113f) % 1f;
                 float buoyantLife = (float) Math.pow(life, 0.78f);
                 float curl = MathUtils.sin(profile.primaryPhase()
-                        + buoyantLife * 7.4f + totalTime * 0.41f)
+                        + buoyantLife * 7.4f + allInFireTime * 0.41f)
                         * (4f + buoyantLife * 19f);
                 curl += MathUtils.sin(profile.secondaryPhase()
-                        - buoyantLife * 3.1f + totalTime * 0.23f)
+                        - buoyantLife * 3.1f + allInFireTime * 0.23f)
                         * buoyantLife * 8f;
                 float emberX = avatarX
                         + profile.origin()
@@ -14981,17 +14880,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 float hot = 1f - life;
                 float ignition = MathUtils.clamp(life * 11f, 0f, 1f);
                 float extinction = hot * hot * (3f - 2f * hot);
-                shapes.setColor(1f, 0.24f + hot * 0.60f,
-                        0.012f + hot * 0.11f,
-                        ignition * extinction * 0.72f * presence);
-                float radius = 0.55f
-                        + hot * (0.85f
-                                + profile.radiusOffset());
-                // A single faint wake reads as a rising spark without turning
-                // every ember into the same dotted line.
-                shapes.circle(emberX - curl * 0.025f,
-                        emberY - 3.4f, radius * 0.48f, 7);
-                shapes.circle(emberX, emberY, radius, 8);
+                float intensity = ignition * extinction * presence;
+                float radius = 0.5f + hot * (0.8f + profile.radiusOffset());
+                float trail = 2.2f + profile.speed() * 6f;
+                shapes.setColor(1f, 0.26f, 0.02f, intensity * .23f);
+                shapes.rectLine(emberX - curl * .06f, emberY - trail,
+                        emberX, emberY, radius * 1.25f);
+                shapes.setColor(1f, 0.40f + hot * 0.52f, 0.08f + hot * .28f, intensity);
+                shapes.circle(emberX, emberY, radius, 7);
             }
         }
         shapes.end();

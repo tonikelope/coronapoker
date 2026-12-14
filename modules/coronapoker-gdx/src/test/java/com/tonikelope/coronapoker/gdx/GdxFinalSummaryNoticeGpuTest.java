@@ -206,14 +206,16 @@ final class GdxFinalSummaryNoticeGpuTest {
                         TableSnapshot.Street.FINISHED), barrier);
                 var elapsed = CoronaPokerGdxTable.class.getDeclaredField("finalSummaryElapsed");
                 elapsed.setAccessible(true);
+                // A roll from 70 to 50 shows 55.93 at half a second. The
+                // fractional digits must share the same centre as the final 50.
+                elapsed.setFloat(table, .5f);
+                table.render();
+                int rollingWidth = assertCounterCentered(counterPixels());
                 elapsed.setFloat(table, 1.499f);
                 table.render();
                 byte[] reached = counterPixels();
-                int green = 0;
-                for (int i = 0; i < reached.length; i += 4) {
-                    if ((reached[i + 1] & 255) > 170 && (reached[i] & 255) < 80) green++;
-                }
-                assertTrue(green > 200, "The winning amount is visible just before the blink");
+                assertTrue(rollingWidth > assertCounterCentered(reached),
+                        "The test must cover both the fractional and whole amounts");
                 elapsed.setFloat(table, 10f);
                 table.render();
                 assertTrue(Arrays.equals(reached, counterPixels()),
@@ -238,6 +240,23 @@ final class GdxFinalSummaryNoticeGpuTest {
     private static LobbyParticipant participant(String name, Path avatar, boolean local, boolean bot) {
         return new LobbyParticipant(name, avatar, local, local, bot, true,
                 false, true, 0, 0);
+    }
+
+    private static int assertCounterCentered(byte[] pixels) {
+        int width = Gdx.graphics.getBackBufferWidth() / 2;
+        int left = width, right = -1, green = 0;
+        for (int i = 0; i < pixels.length; i += 4) {
+            if ((pixels[i + 1] & 255) > 170 && (pixels[i] & 255) < 80) {
+                int x = (i / 4) % width;
+                left = Math.min(left, x);
+                right = Math.max(right, x);
+                green++;
+            }
+        }
+        assertTrue(green > 200, "The winning amount must be visible");
+        assertEquals(width / 2f, (left + right + 1) / 2f, 3f,
+                "Center the visible number including its cents");
+        return right - left + 1;
     }
 
     private static byte[] counterPixels() {

@@ -114,9 +114,98 @@ final class GdxHoleCardOverlapGpuTest {
                 present(state, REMOTE, HIDDEN, HIDDEN);
                 verifyCommunityHighlight(table, state);
                 verifyShowdownFlames(table, state);
+                verifyConcealedDeal(table, state, draw);
+                for (boolean animateSwap : new boolean[]{true, false}) {
+                    prefs.properties().setProperty("animacion_swap", Boolean.toString(animateSwap));
+                    prefs.properties().setProperty("card_flip_duration", "620");
+                    prefs.properties().setProperty("reparto_velocidad", "100");
+                    settings.refreshRuntimePreferences();
+                    verifyDealHandoff(table, state, draw, perspective);
+                }
             } finally {
                 table.dispose();
             }
+        }
+    }
+
+    private static void verifyConcealedDeal(CoronaPokerGdxTable table, GdxTableViewState state,
+            Method draw) throws Exception {
+        var empty = new TableSnapshot(2L, LOCAL, TableSnapshot.Street.PREFLOP,
+                0d, "", false, List.of(player(LOCAL), player(REMOTE)), List.of());
+        table.acceptEvent(new TableVisualEvent.HandBoundary(state.lastSequence() + 1, 1L,
+                TableVisualEvent.HandBoundary.Phase.PREPARE, empty), new CompletableFuture<>());
+        var back = new TableSnapshot.CardSnapshot("", false, false);
+        long origin = System.nanoTime();
+        for (String name : List.of(LOCAL, REMOTE)) {
+            table.acceptEvent(new TableVisualEvent.DealHoleCard(state.lastSequence() + 1, name, 0, back),
+                    new CompletableFuture<>());
+            advanceDeal(table, origin, 0);
+            advanceDeal(table, origin, 250);
+            byte[] single = capture(table, draw);
+            table.acceptEvent(new TableVisualEvent.DealHoleCard(state.lastSequence() + 1, name, 1, back),
+                    new CompletableFuture<>());
+            advanceDeal(table, origin, 500);
+            advanceDeal(table, origin, 749);
+            assertArrayEquals(single, capture(table, draw), name + " already has a second back during its flight");
+            advanceDeal(table, origin, 750);
+            assertTrue(!java.util.Arrays.equals(single, capture(table, draw)), name + " never received the second back");
+            origin += 1_000_000_000L;
+        }
+    }
+
+    // Heads up, turns last 620 ms and the two local arrivals are only
+    // 500 ms apart. At the second arrival BOTH cards are still turning.
+    private static void verifyDealHandoff(CoronaPokerGdxTable table, GdxTableViewState state,
+            Method draw, boolean perspective) throws Exception {
+        var empty = new TableSnapshot(2L, LOCAL, TableSnapshot.Street.PREFLOP,
+                0d, "", false, List.of(player(LOCAL), player(REMOTE)), List.of());
+        table.acceptEvent(new TableVisualEvent.HandBoundary(state.lastSequence() + 1, 2L,
+                TableVisualEvent.HandBoundary.Phase.PREPARE, empty), new CompletableFuture<>());
+        byte[] blank = capture(table, draw);
+        var king = new TableSnapshot.CardSnapshot("K_D", true, false);
+        var ace = new TableSnapshot.CardSnapshot("A_C", true, false);
+        long origin = System.nanoTime() - 750_000_000L;
+        var first = new CompletableFuture<Void>();
+        table.acceptEvent(new TableVisualEvent.DealHoleCard(state.lastSequence() + 1, LOCAL, 0, king), first);
+        advanceDeal(table, origin, 0);
+        advanceDeal(table, origin, 250);
+        assertTrue(first.isDone());
+        byte[] single = capture(table, draw);
+        var second = new CompletableFuture<Void>();
+        table.acceptEvent(new TableVisualEvent.DealHoleCard(state.lastSequence() + 1, LOCAL, 1, ace), second);
+        advanceDeal(table, origin, 500);
+        advanceDeal(table, origin, 749);
+        assertTrue(!second.isDone());
+        advanceDeal(table, origin, 750);
+        assertTrue(second.isDone());
+        byte[] landed = capture(table, draw);
+        assertTrue(!java.util.Arrays.equals(blank, landed) && !java.util.Arrays.equals(single, landed));
+
+        var sorted = new CompletableFuture<Void>();
+        table.acceptEvent(new TableVisualEvent.SwapHoleCards(state.lastSequence() + 1, LOCAL, false), sorted);
+        assertTrue(sorted.isDone(), "Cosmetic sorting must not stall the dealer");
+        assertEquals(List.of(ace, king), state.presentedHoleCards(LOCAL));
+        assertArrayEquals(landed, capture(table, draw), "Logical sorting must not interrupt either turn");
+
+        advanceDeal(table, origin, 1369);
+        byte[] lastTurn = capture(table, draw);
+        advanceDeal(table, origin, 3000);
+        byte[] settled = capture(table, draw);
+        if (perspective) {
+            assertArrayEquals(landed, lastTurn, "The private pocket stays covered during the flat turn");
+            assertArrayEquals(landed, settled);
+        } else {
+            assertTrue(centerX(lastTurn, 0) < centerX(lastTurn, 1), "Keep both original faces until the last turn");
+            assertTrue(centerX(settled, 1) < centerX(settled, 0), "Finish on the canonical order");
+        }
+    }
+
+    private static void advanceDeal(CoronaPokerGdxTable table, long origin, int millis) throws Exception {
+        field("renderFrameNanos").setLong(table, origin + millis * 1_000_000L);
+        for (String name : List.of("updateLiveCardFlight", "updateLiveHoleSwap")) {
+            Method update = CoronaPokerGdxTable.class.getDeclaredMethod(name);
+            update.setAccessible(true);
+            update.invoke(table);
         }
     }
 

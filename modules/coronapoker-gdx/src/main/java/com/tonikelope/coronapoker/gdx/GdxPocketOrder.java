@@ -61,6 +61,9 @@ final class GdxPocketOrder {
     }
 
     int dealtSlot(String code, int fallbackSlot) {
+        // Both concealed straddle cards have an empty code. Their slots
+        // are the only identities available until the private reveal.
+        if (code == null || code.isBlank()) return fallbackSlot;
         return dealt[0].equals(code) ? 0 : dealt[1].equals(code) ? 1 : fallbackSlot;
     }
 

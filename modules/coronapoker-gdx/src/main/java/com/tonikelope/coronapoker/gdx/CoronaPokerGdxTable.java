@@ -5847,7 +5847,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             tableEndReceived = true;
             stopTableSounds();
         }
-        if (event instanceof TableVisualEvent.HotJoinState
+        if ((event instanceof TableVisualEvent.HotJoinState && !liveState.hasAppliedHotJoinState())
                 || event instanceof TableVisualEvent.CloseTable close
                 && (close.serverEnded()
                     || close.summary().reason() != TableSessionSummary.CloseReason.COMPLETED)) {
@@ -5908,6 +5908,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             CompletableFuture<Void> barrier) {}
 
     private void applyVisualEvent(TableVisualEvent event, CompletableFuture<Void> barrier) {
+        // A duplicate bootstrap only advances the sequence. Keep the same
+        // rule as the projection, including when a deal is in progress.
+        if (event instanceof TableVisualEvent.HotJoinState && liveState.hasAppliedHotJoinState()) {
+            liveState.apply(event);
+            barrier.complete(null);
+            return;
+        }
         // libGDX can drain posted table updates before it delivers a mouse
         // press. Do not arm a target the last frame has not shown yet.
         if (!(event instanceof TableVisualEvent.AudioCue)
@@ -6017,7 +6024,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
              * STARTING_DEALER phase here would leave the preparation modal
              * blocking an otherwise live table forever.
              */
-            clearCardPresentationForHotJoin();
+            clearLiveShuffle();
+            clearHandCardPresentation();
             liveState.apply(event);
             bindHandDealer(liveState.snapshot());
             liveInvestmentChips.clear();
@@ -6315,7 +6323,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             // telemetry/clock event with a higher sequence to overtake it; the
             // later landing was then rejected as stale and the card vanished.
             liveState.apply(event);
-            flight.stateApplied = true;
             syncSeatsFromLiveState();
             liveCardFlights.add(flight);
             if (animated && liveDealSoundEnabled()) {
@@ -6343,7 +6350,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             // the back is drawn by this flight while the canonical slot is
             // already protected from unrelated higher-sequence events.
             liveState.apply(event);
-            flight.stateApplied = true;
             liveCardFlights.add(flight);
             if (liveDealSoundEnabled()) {
                 play(dealSound, 0.34f,
@@ -6402,6 +6408,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     .orElseThrow(() -> new IllegalStateException(
                             "Cannot reveal cards for missing player "
                             + reveal.nickname()));
+            finishHoleDeal(reveal.nickname());
             if (reveal.nickname().equals(liveState.snapshot().localNickname())) {
                 pocketOrder.remember(List.of(reveal.left(), reveal.right()));
             }
@@ -6453,6 +6460,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 throw new IllegalStateException(
                         "A GDX hole-card fold is already active");
             }
+            finishHoleDeal(fold.nickname());
             // Swing disables both cards as soon as FOLD is accepted.  Consume
             // the ordered state immediately and let the barrier cover only the
             // short visual transition; otherwise the cards remain fully lit
@@ -6474,19 +6482,17 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (liveHoleSwap != null) {
                 throw new IllegalStateException("A GDX hole-card swap is already active");
             }
-            // A non-blocking local sort can be published as soon as the
-            // second local deal barrier releases, while the card is still
-            // finishing its flip. Install every preceding deal state in
-            // sequence order before consuming the swap. The active flights
-            // continue drawing those cards, so this does not make them pop
-            // into place; it only prevents the newer swap sequence from
-            // invalidating the still-pending DealHoleCard state.
-            applyPendingCardFlightStatesBefore(swap.sequence());
+            // Deal events already committed both slots in sequence order.
             TableSnapshot.PlayerSnapshot sortingPlayer = livePlayer(swap.nickname());
             if (sortingPlayer != null && sortingPlayer.nickname().equals(liveState.snapshot().localNickname())) {
                 pocketOrder.remember(sortingPlayer.holeCards());
             }
-            if (!liveSwapAnimationEnabled() || usesPerspectivePocket(sortingPlayer)) {
+            // The dealer may sort at touchdown, before either face has
+            // finished turning. Keep the dealt order available to the flat
+            // view until then, even for an instant sort or a camera change.
+            boolean animateSwap = liveSwapAnimationEnabled() && !usesPerspectivePocket(sortingPlayer);
+            float turning = localHoleVisualRemaining(swap.nickname());
+            if (!animateSwap && turning <= 0f) {
                 try {
                     liveState.apply(event);
                     syncSeatsFromLiveState();
@@ -6496,20 +6502,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
                 return;
             }
-            TableSnapshot.PlayerSnapshot player = liveState.snapshot().players()
-                    .stream()
-                    .filter(candidate -> candidate.nickname().equals(swap.nickname()))
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException(
-                            "Cannot animate cards for missing player "
-                            + swap.nickname()));
-            boolean waitForCompletion = swap.blocking();
-            float visualDelay = waitForCompletion ? 0f
-                    : Math.max(LOCAL_SWAP_DELAY,
-                            localHoleVisualRemaining(swap.nickname()) + 0.02f);
+            if (sortingPlayer == null) {
+                throw new IllegalStateException("Cannot animate cards for missing player " + swap.nickname());
+            }
+            boolean waitForCompletion = animateSwap && swap.blocking();
+            float visualDelay = !animateSwap || waitForCompletion ? turning
+                    : Math.max(LOCAL_SWAP_DELAY, turning + 0.02f);
             liveHoleSwap = new LiveHoleSwap(swap, System.nanoTime(),
-                    player.holeCards(), barrier, waitForCompletion,
-                    visualDelay, liveSwapDurationSeconds(),
+                    sortingPlayer.holeCards(), barrier, waitForCompletion,
+                    visualDelay, animateSwap ? liveSwapDurationSeconds() : 0f,
                     liveSwapAnimationArc());
             liveState.apply(event);
             syncSeatsFromLiveState();
@@ -6520,7 +6521,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             List<GdxHandCardCollection.BoardCard> outgoingBoard = List.of();
             if (event instanceof TableVisualEvent.HandBoundary boundary
                     && boundary.phase() != TableVisualEvent.HandBoundary.Phase.END) {
-                resetHandCardCollection();
+                clearHandCardPresentation();
                 communityDealByStreet = configuredCommunityDealByStreet();
                 bindHandDealer(boundary.snapshot());
                 restoreUnspentRunItTwicePotChips();
@@ -6532,8 +6533,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 liveInvestmentChips.clear();
                 liveShowdownInvestments.clear();
                 liveWinnerStarts.clear();
-                liveHoleDealCount = 0;
-                pocketOrder.reset();
                 liveShowdownHoverNickname = null;
                 allInActionSoundsPlayed.clear();
                 liveHandProbabilities.clear();
@@ -6673,9 +6672,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
-    private void clearCardPresentationForHotJoin() {
+    // Neither a new hand nor a replacement snapshot can reuse the previous
+    // pair's flight, sort, pick targets or bend, even if a slot has the same card.
+    private void clearHandCardPresentation() {
         resetHandCardCollection();
-        clearLiveShuffle();
+        pocketOrder.reset();
+        pocketPeekEnabled = false;
+        stopPocketPeekInput();
+        if (perspectiveTable != null) perspectiveTable.coverCards();
         for (LiveCardFlight flight : liveCardFlights) {
             if (!flight.barrier.isDone()) flight.barrier.complete(null);
         }
@@ -8549,8 +8553,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             // Slot 1 is painted above slot 0 in the fan, so hit-test it first.
             for (int slot = limit - 1; slot >= 0; slot--) {
                 TableSnapshot.CardSnapshot card = holeCards.get(slot);
-                if (!restingHoleCardOwnsPointer(card,
-                        transientPresentation)) continue;
+                if (!restingHoleCardOwnsPointer(card, transientPresentation)
+                        || hasActiveHoleFlight(player.nickname(), slot)) continue;
                 if (placementContains(liveHolePlacement(seat, slot), x, y)) {
                     return viewedCard(card, player.nickname(), slot);
                 }
@@ -16092,11 +16096,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         // Generate the same geometry in the same order on every frame.
         // Opacity only changes how the two completed meshes are composed.
         int upperSlot = faceUpPair && pocketOrder.pose(cards.get(0).code(), 0).slot() != 0 ? 1 : 0;
+        // A logical sort changes the list, not the two covered meshes. Keep
+        // their original draw order stable at the shared antialiased edge.
+        boolean reversedDeal = !publicHand && limit == 2 && pocketOrder.dealtSlot(cards.get(0).code(), 0) == 1;
         perspectiveTable.beginPocketPair();
         try {
             for (int layer = 0; layer < limit; layer++) {
                 int slot = limit == 1 ? 0 : faceUpPair ? (layer == 0 ? 1 - upperSlot : upperSlot)
                         : holeCardSlotForLayer(first.x, second.x, layer);
+                if (reversedDeal) slot = 1 - slot;
                 TableSnapshot.CardSnapshot pocket = cards.get(slot);
                 if (!isRestingHoleCardVisible(pocket)
                         || perspectivePocketStillDealing(nickname, pocketOrder.dealtSlot(pocket.code(), slot))) continue;
@@ -16152,10 +16160,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (seat == null || usesPerspectivePocket(player)) {
                     continue;
                 }
-                if (usesTransientHolePresentation(player)
+                boolean sorting = usesTransientHolePresentation(player)
                         && liveHoleSwap != null
                         && liveHoleSwap.cards.size() >= 2
-                        && liveHoleSwap.event.nickname().equals(player.nickname())) {
+                        && liveHoleSwap.event.nickname().equals(player.nickname());
+                // Before the crossing the regular deal pass still owns both
+                // slots. A landed card can be halfway through its plastic turn.
+                if (sorting && liveHoleSwap.progress > 0f) {
                     drawLiveHoleSwap(seat, cardBack);
                     continue;
                 }
@@ -16174,8 +16185,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     drawLiveHoleReveal(seat, cardBack);
                     continue;
                 }
-                List<TableSnapshot.CardSnapshot> holeCards
-                        = liveState.presentedHoleCards(player.nickname());
+                List<TableSnapshot.CardSnapshot> holeCards = sorting
+                        ? liveHoleSwap.cards : liveState.presentedHoleCards(player.nickname());
                 LiveCardPlacement first = liveHolePlacement(seat, 0);
                 LiveCardPlacement second = liveHolePlacement(seat, 1);
                 int visibleSlots = Math.min(2, holeCards.size());
@@ -16286,11 +16297,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void drawLiveHoleSwap(Seat seat, Texture cardBack) {
-        if (liveHoleSwap.cards.size() < 2) {
-            return;
-        }
-        float raw = liveHoleSwap.progress(renderElapsedSeconds(liveHoleSwap.startedAtNanos));
-        float motion = Interpolation.smoother.apply(raw);
+        float motion = Interpolation.smoother.apply(liveHoleSwap.progress);
         float arc = liveHoleSwap.arc
                 ? MathUtils.sin(motion * MathUtils.PI) : 0f;
         float towardX = tableCenterX - seat.x;
@@ -16320,15 +16327,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         for (int layer = 0; layer < 2; layer++) {
             int slot = holeCardSlotForLayer(firstPlacement.x,
                     secondPlacement.x, layer);
-            drawLiveHoleSwapCard(slot,
+            drawLiveRestingCard(liveHoleSwap.cards.get(slot),
                     slot == 0 ? firstPlacement : secondPlacement, cardBack);
-        }
-    }
-
-    private void drawLiveHoleSwapCard(int slot, LiveCardPlacement placement,
-            Texture cardBack) {
-        if (!hasActiveHoleFlight(liveHoleSwap.event.nickname(), slot)) {
-            drawLiveRestingCard(liveHoleSwap.cards.get(slot), placement, cardBack);
         }
     }
 
@@ -16763,7 +16763,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (!usesTransientHolePresentation(player)) {
             return false;
         }
-        return liveHoleSwap != null
+        return liveHoleSwap != null && !usesPerspectivePocket(player)
                 && liveHoleSwap.event.nickname().equals(nickname)
                 || liveHoleFold != null
                 && liveHoleFold.event.nickname().equals(nickname)
@@ -20345,11 +20345,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void updateLiveCardFlight() {
         for (LiveCardFlight flight : liveCardFlights) flight.clock.advance(renderFrameNanos);
-        // State consumption is deliberately forward/sequence ordered. Several
-        // overlapping cards can cross their apply threshold in the same frame
-        // (especially after a frame hitch); walking the list backwards used to
-        // apply the newest sequence first and reject the preceding cards as
-        // stale, leaving an apparently random back on the table.
+        // Every flight was committed on acceptance. Advance all clocks
+        // before any landing can release the dealer or start a sort.
         for (int index = 0; index < liveCardFlights.size(); index++) {
             LiveCardFlight active = liveCardFlights.get(index);
             if (!active.revealSoundPlayed && active.revealProgress() > 0f) {
@@ -20364,8 +20361,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
             }
         }
-        // Barrier release/removal can run backwards safely after all due state
-        // transitions have been applied in canonical order.
+        // Remove completed presentations without skipping overlapping turns.
         for (int index = liveCardFlights.size() - 1; index >= 0; index--) {
             LiveCardFlight active = liveCardFlights.get(index);
             if (!active.barrierReleased
@@ -20373,28 +20369,27 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 active.barrierReleased = true;
                 active.barrier.complete(null);
             }
-            if (active.stateApplied && active.barrierReleased
-                    && active.visualFinished()) {
+            if (active.barrierReleased && active.visualFinished()) {
                 liveCardFlights.remove(index);
             }
         }
     }
 
-    private void applyPendingCardFlightStatesBefore(long sequence) {
-        List<LiveCardFlight> pending = new ArrayList<>();
-        for (LiveCardFlight flight : liveCardFlights) {
-            if (!flight.stateApplied && flight.event.sequence() < sequence) {
-                pending.add(flight);
+    // A fast fold or an explicit reveal supersedes the earlier cosmetic
+    // turns of this seat only. Other deals keep their clocks and barriers.
+    private void finishHoleDeal(String nickname) {
+        for (int i = liveCardFlights.size() - 1; i >= 0; i--) {
+            LiveCardFlight flight = liveCardFlights.get(i);
+            if (flight.event instanceof TableVisualEvent.DealHoleCard deal
+                    && nickname.equals(deal.nickname())) {
+                liveCardFlights.remove(i);
+                flight.barrier.complete(null);
             }
         }
-        pending.sort((left, right) -> Long.compare(
-                left.event.sequence(), right.event.sequence()));
-        for (LiveCardFlight flight : pending) {
-            liveState.apply(flight.event);
-            flight.stateApplied = true;
-        }
-        if (!pending.isEmpty()) {
-            syncSeatsFromLiveState();
+        if (liveHoleSwap != null && nickname.equals(liveHoleSwap.event.nickname())) {
+            LiveHoleSwap swap = liveHoleSwap;
+            liveHoleSwap = null;
+            swap.barrier.complete(null);
         }
     }
 
@@ -20413,13 +20408,14 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void updateLiveHoleSwap() {
         LiveHoleSwap active = liveHoleSwap;
-        if (active == null || !active.finished(renderElapsedSeconds(active.startedAtNanos))) {
-            return;
-        }
-        if (active.waitForCompletion) {
-            active.barrier.complete(null);
+        if (active == null || localHoleVisualRemaining(active.event.nickname()) > 0f) return;
+        if (active.durationSeconds > 0f) {
+            active.progress = MathUtils.clamp((renderElapsedSeconds(active.startedAtNanos) - active.delaySeconds)
+                    / active.durationSeconds, 0f, 1f);
+            if (active.progress < 1f) return;
         }
         liveHoleSwap = null;
+        if (active.waitForCompletion) active.barrier.complete(null);
     }
 
     void updateLiveCommunityReveal(long nowNanos) {
@@ -34777,7 +34773,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final float flipSeconds;
         final boolean animated;
         final int flipDirection;
-        boolean stateApplied;
         boolean barrierReleased;
         boolean revealSoundPlayed;
 
@@ -34839,6 +34834,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final float delaySeconds;
         final float durationSeconds;
         final boolean arc;
+        float progress;
 
         LiveHoleSwap(TableVisualEvent.SwapHoleCards event, long startedAtNanos,
                 List<TableSnapshot.CardSnapshot> cards,
@@ -34852,17 +34848,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             this.delaySeconds = delaySeconds;
             this.durationSeconds = durationSeconds;
             this.arc = arc;
-        }
-
-        float progress(float elapsedSeconds) {
-            return MathUtils.clamp(
-                    (elapsedSeconds - delaySeconds)
-                    / durationSeconds,
-                    0f, 1f);
-        }
-
-        boolean finished(float elapsedSeconds) {
-            return elapsedSeconds >= delaySeconds + durationSeconds;
         }
     }
 

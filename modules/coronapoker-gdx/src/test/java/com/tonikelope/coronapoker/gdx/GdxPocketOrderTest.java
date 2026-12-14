@@ -87,6 +87,8 @@ final class GdxPocketOrderTest {
 
     @Test void concealedStraddleWaitsForAuthorizedIdentities() {
         var order=dealt("","");
+        assertEquals(0, order.dealtSlot("", 0));
+        assertEquals(1, order.dealtSlot("", 1));
         order.update(true,true,.02f);
         assertFalse(order.busy());
         order.remember(cards("K_C","4_P"));

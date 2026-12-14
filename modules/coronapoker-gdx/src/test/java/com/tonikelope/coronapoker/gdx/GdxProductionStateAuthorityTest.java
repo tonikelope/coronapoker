@@ -817,6 +817,76 @@ final class GdxProductionStateAuthorityTest {
     }
 
     @Test
+    void newHandAndRecoveryRetireOldDealsButDuplicateBootstrapKeepsTheNewOne(
+            @TempDir Path temporary) throws Exception {
+        var initial = new TableSnapshot(1L, "human", TableSnapshot.Street.PREFLOP, 0d, "", false,
+                List.of(player("human"), player("remote")), List.of());
+        var state = new GdxTableViewState(initial);
+        try (var prefs = new PreferencesService(temporary.resolve("deal.properties"))) {
+            prefs.properties().setProperty("sonido_efectos", "false");
+            prefs.properties().setProperty("gdx_table_view", "3d");
+            var table = new CoronaPokerGdxTable(120, state, command -> { }, () -> { },
+                    new GdxGameLogSink(), prefs);
+            var order = (GdxPocketOrder) tableField("pocketOrder").get(table);
+            var first = new CompletableFuture<Void>();
+            table.acceptEvent(new TableVisualEvent.DealHoleCard(1L, "human", 0, card("A_C", true)), first);
+            assertFalse(first.isDone());
+            table.acceptEvent(new TableVisualEvent.HandBoundary(2L, 2L,
+                    TableVisualEvent.HandBoundary.Phase.PREPARE, initial), new CompletableFuture<>());
+            assertTrue(first.isDone());
+            assertTrue(((List<?>) tableField("liveCardFlights").get(table)).isEmpty());
+
+            table.acceptEvent(new TableVisualEvent.DealHoleCard(3L, "human", 0, card("K_D", true)),
+                    new CompletableFuture<>());
+            table.acceptEvent(new TableVisualEvent.DealHoleCard(4L, "human", 1, card("2_C", true)),
+                    new CompletableFuture<>());
+            assertTrue(order.busy());
+            table.acceptEvent(new TableVisualEvent.HotJoinState(5L, initial), new CompletableFuture<>());
+            assertFalse(order.busy(), "A replacement snapshot must forget the old physical order");
+            var pending = new CompletableFuture<Void>();
+            table.acceptEvent(new TableVisualEvent.DealHoleCard(6L, "remote", 0, card("", false)), pending);
+            table.acceptEvent(new TableVisualEvent.HotJoinState(7L, initial), new CompletableFuture<>());
+            assertEquals(7L, state.lastSequence());
+            assertFalse(pending.isDone(), "A duplicate bootstrap must not interrupt a new flight");
+            assertEquals(1, state.presentedHoleCards("remote").size());
+            table.acceptEvent(new TableVisualEvent.HandBoundary(8L, 3L,
+                    TableVisualEvent.HandBoundary.Phase.SKIP_RECOVERED, initial), new CompletableFuture<>());
+            assertTrue(pending.isDone());
+        }
+    }
+
+    @Test
+    void aFastFoldOrRevealSupersedesOnlyTheAffectedPocket(@TempDir Path temporary) throws Exception {
+        var initial = new TableSnapshot(1L, "human", TableSnapshot.Street.PREFLOP, 0d, "", false,
+                List.of(player("human"), player("remote")), List.of());
+        try (var prefs = new PreferencesService(temporary.resolve("fast.properties"))) {
+            prefs.properties().setProperty("sonido_efectos", "false");
+            prefs.properties().setProperty("gdx_table_view", "2d");
+            prefs.properties().setProperty("card_flip_duration", "1500");
+            for (boolean fold : new boolean[]{true, false}) {
+                var state = new GdxTableViewState(initial);
+                var table = new CoronaPokerGdxTable(120, state, command -> { }, () -> { },
+                        new GdxGameLogSink(), prefs);
+                var first = card("2_D", true);
+                var second = card("A_C", true);
+                var remoteDeal = new CompletableFuture<Void>();
+                table.acceptEvent(new TableVisualEvent.DealHoleCard(1L, "human", 0, first), new CompletableFuture<>());
+                table.acceptEvent(new TableVisualEvent.DealHoleCard(2L, "human", 1, second), new CompletableFuture<>());
+                table.acceptEvent(new TableVisualEvent.SwapHoleCards(3L, "human", false), new CompletableFuture<>());
+                table.acceptEvent(new TableVisualEvent.DealHoleCard(4L, "remote", 0, card("", false)), remoteDeal);
+                assertNotNull(tableField("liveHoleSwap").get(table));
+                table.acceptEvent(fold ? new TableVisualEvent.FoldHoleCards(5L, "human")
+                        : new TableVisualEvent.RevealHoleCards(5L, "human", second, first, ""),
+                        new CompletableFuture<>());
+                assertNull(tableField("liveHoleSwap").get(table));
+                assertFalse(remoteDeal.isDone());
+                assertEquals(1, ((List<?>) tableField("liveCardFlights").get(table)).size());
+                assertEquals(fold, state.foldedThisHand("human"));
+            }
+        }
+    }
+
+    @Test
     void hotJoinCutoverKeepsOrdinaryCardAndChipAnimationsEnabled(
             @TempDir Path temporary) {
         assertHotJoinAnimatedEvent(temporary.resolve("turn"),

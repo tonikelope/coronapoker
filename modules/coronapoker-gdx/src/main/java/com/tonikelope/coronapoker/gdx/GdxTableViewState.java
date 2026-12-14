@@ -121,6 +121,10 @@ final class GdxTableViewState {
         return snapshot;
     }
 
+    boolean hasAppliedHotJoinState() {
+        return hotJoinStateApplied;
+    }
+
     long lastSequence() {
         return lastSequence;
     }

@@ -17,6 +17,22 @@ final class GdxFrontendAvatarSelectionTest {
     Path temporaryDirectory;
 
     @Test
+    void missingPortraitsDoNotRetryEveryDrawAndCanRecoverOnTheSamePath() {
+        var retry = new GdxAvatarRetry();
+        long start = Long.MAX_VALUE - 100;
+        assertTrue(retry.ready("gone", start));
+        retry.failed("gone", start);
+        for (int i = 0; i < 480; i++) {
+            assertFalse(retry.ready("gone", start + i * 4_000_000L));
+            assertTrue(retry.ready("available", start + i * 4_000_000L));
+        }
+        assertTrue(retry.ready("gone", start + GdxAvatarRetry.RETRY_NANOS));
+        retry.failed("gone", start + GdxAvatarRetry.RETRY_NANOS);
+        retry.clear();
+        assertTrue(retry.ready("gone", start + GdxAvatarRetry.RETRY_NANOS));
+    }
+
+    @Test
     void acceptsARealImageWithinTheWireLimit() throws Exception {
         Path avatar = temporaryDirectory.resolve("avatar.png");
         ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB),

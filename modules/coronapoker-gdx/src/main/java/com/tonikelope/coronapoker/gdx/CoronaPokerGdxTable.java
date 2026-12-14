@@ -1097,6 +1097,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private GdxTableChatFeed.Visible newestFeedLine;
     private float feedSlideStartedAt;
     private final Map<String, Texture> tableAvatarTextures = new HashMap<>();
+    private final GdxAvatarRetry tableAvatarRetry = new GdxAvatarRetry();
     private final Map<String, Texture> lastTableAvatars = new HashMap<>();
     private final Set<String> blockedSeatMediaNotices = new HashSet<>();
     private GdxEmojiAtlas emojiAtlas;
@@ -21152,18 +21153,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     break;
                 }
                 String path = participant.avatar().toString();
-                try {
-                    Texture avatar = tableAvatarTextures.computeIfAbsent(path, key -> {
-                        Texture loaded = new Texture(Gdx.files.absolute(key), true);
-                        loaded.setFilter(TextureFilter.MipMapLinearLinear,
-                                TextureFilter.Linear);
-                        return loaded;
-                    });
-                    lastTableAvatars.put(nickname, avatar);
-                } catch (RuntimeException invalidAvatar) {
-                    // The previous portrait can still be available after its
-                    // temporary file or roster entry has disappeared.
+                Texture avatar = tableAvatarTextures.get(path);
+                if (avatar == null && tableAvatarRetry.ready(path, System.nanoTime())) {
+                    try {
+                        avatar = new Texture(Gdx.files.absolute(path), true);
+                        avatar.setFilter(TextureFilter.MipMapLinearLinear, TextureFilter.Linear);
+                        tableAvatarTextures.put(path, avatar);
+                    } catch (RuntimeException invalidAvatar) {
+                        disposeSafely(avatar);
+                        tableAvatarRetry.failed(path, System.nanoTime());
+                        break;
+                    }
                 }
+                // Keep the previous portrait while its replacement is unavailable.
+                if (avatar != null) lastTableAvatars.put(nickname, avatar);
                 break;
             }
         }
@@ -34022,6 +34025,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             disposeSafely(avatarTexture);
         }
         tableAvatarTextures.clear();
+        tableAvatarRetry.clear();
         lastTableAvatars.clear();
     }
 

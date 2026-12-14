@@ -412,6 +412,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private TooltipHit dropdownOptionTooltip;
     private final GdxTooltipDelay tooltipDelay = new GdxTooltipDelay();
     private final Map<String, Texture> lobbyAvatarTextures = new HashMap<>();
+    private final GdxAvatarRetry lobbyAvatarRetry = new GdxAvatarRetry();
+    private final GdxAvatarRetry botAvatarRetry = new GdxAvatarRetry();
     private final Map<String, Texture> handGeneratorCardTextures =
             new HashMap<>();
     private final Map<String, Texture> customBotAvatarTextures =
@@ -6743,12 +6745,16 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         if (cached != null) {
             return cached;
         }
+        if (!lobbyAvatarRetry.ready(key, System.nanoTime())) {
+            return participant.bot() ? avatarBot : avatarDefault;
+        }
         try {
             Texture loaded = GdxTextureQuality.loadUi(
                     Gdx.files.absolute(key));
             lobbyAvatarTextures.put(key, loaded);
             return loaded;
         } catch (RuntimeException failure) {
+            lobbyAvatarRetry.failed(key, System.nanoTime());
             return participant.bot() ? avatarBot : avatarDefault;
         }
     }
@@ -8908,6 +8914,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     /** Clears every transient whose ownership ends with the lobby screen. */
     private void clearLobbyScreenState() {
+        lobbyAvatarRetry.clear();
         if (frontendLobbyNotice != null) dismissFrontendNotice();
         lobbyLocalAddress = GdxLocalServerAddresses.LOOPBACK_NAME;
         lobbyChatHistory.clear();
@@ -13491,12 +13498,14 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         String key = path.toAbsolutePath().normalize().toString();
         Texture cached = customBotAvatarTextures.get(key);
         if (cached != null) return cached;
+        if (!botAvatarRetry.ready(key, System.nanoTime())) return avatarBot;
         try {
             Texture texture = GdxTextureQuality.loadUi(
                     Gdx.files.absolute(key));
             customBotAvatarTextures.put(key, texture);
             return texture;
         } catch (RuntimeException invalid) {
+            botAvatarRetry.failed(key, System.nanoTime());
             return avatarBot;
         }
     }
@@ -13504,6 +13513,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void disposeCustomBotAvatarTextures() {
         customBotAvatarTextures.values().forEach(Texture::dispose);
         customBotAvatarTextures.clear();
+        botAvatarRetry.clear();
     }
 
     private void drawCustomBotManagerDialog() {

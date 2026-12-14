@@ -375,7 +375,20 @@ class GdxChipOcclusionGpuTest {
         Texture[] faces = {green, red, red, red};
         try {
             renderer.layout(W, H, H * .5f);
-            renderer.drawBackdrop(batch, red, false, 64f, W, H, 1f);
+            renderer.drawBackdrop(batch, red, green, false, 64f, W, H, 1f);
+            byte[] print = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
+            int tinted = 0;
+            for (int i = 0; i < print.length; i += 4) {
+                if ((print[i + 1] & 255) > 100 && (print[i] & 255) > 40) tinted++;
+            }
+            assertTrue(tinted > 500 && tinted < W * H / 20, "One translucent print on the table");
+            renderer.drawBackdrop(batch, red, red, false, 64f, W, H, 1f);
+            byte[] plain = ScreenUtils.getFrameBufferPixels(0, 0, W, H, false);
+            int changed = 0;
+            for (int i = 0; i < print.length; i += 4) {
+                if (print[i + 1] != plain[i + 1]) changed++;
+            }
+            assertEquals(tinted, changed, "Replacing the print refreshes only its footprint");
             verifyOverlappingShadows(renderer, faces);
             verifyStackPreview(renderer, green);
             verifyPreviewBrightnessFollowsHud(renderer, yellow);

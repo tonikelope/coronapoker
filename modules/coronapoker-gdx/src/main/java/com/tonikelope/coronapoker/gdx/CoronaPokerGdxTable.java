@@ -12510,7 +12510,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             preparePerspectivePocket();
             perspectiveTable.moveCamera(perspectiveBlend);
             perspectiveTable.setArtworkMode(requestedCardRenderingMode());
-            perspectiveTable.drawBackdrop(batch, feltTexture.texture, secretFeltTexture, feltTileSpan,
+            perspectiveTable.drawBackdrop(batch, feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
                     Math.max(1, Gdx.graphics.getBackBufferWidth()),
                     Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend);
         } else if (perspectiveTable != null) {
@@ -13106,12 +13106,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void drawTableBranding(float height) {
+        if (perspectiveBlend >= 1f) return; // Printed into the 3D surface.
         batch.begin();
-        batch.setColor(Color.WHITE);
+        batch.setColor(1f, 1f, 1f, 1f - perspectiveBlend);
         float logoWidth = 235f;
         float logoHeight = logoWidth * logo.getHeight() / logo.getWidth();
-        batch.draw(logo, 42f, height - 32f - logoHeight,
-                logoWidth, logoHeight);
+        batch.draw(logo, 42f, height - 32f - logoHeight, logoWidth, logoHeight);
+        batch.setColor(Color.WHITE);
         batch.end();
     }
 

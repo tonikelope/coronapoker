@@ -314,7 +314,6 @@ final class GdxPerspectiveTable implements Disposable {
     private float feltDepth;
     private float peek;
     private float peekVelocity;
-    private final GdxPlasticCard.PeekShape pocketShape = new GdxPlasticCard.PeekShape();
     private float artworkSampling;
     private float cameraProgress = Float.NaN;
 
@@ -863,9 +862,8 @@ final class GdxPerspectiveTable implements Disposable {
         float cz = center.z;
         float lift = publicFace || face == back ? 0f : peek;
         if (!publicFace) cx += (pose.x() - GdxPocketOrder.Pose.resting(slot).x()) * cardWidth * cameraProgress;
-        // A compact fan remains a fan while being lifted. Both sheets follow
-        // the same broad bend, retaining their full material size.
-        cz += cardHeight * 0.06f * lift;
+        // The finger lifts the near edge while the back rests on the felt.
+        uncoverShape.set(lift, 0f);
         angle = MathUtils.lerp(angle, publicFace ? -angle : pose.fan(), cameraProgress);
         float meshWidth = cardWidth * EDGE_MARGIN_SCALE;
         float meshHeight = cardHeight * EDGE_MARGIN_SCALE;
@@ -894,7 +892,7 @@ final class GdxPerspectiveTable implements Disposable {
         // rolled the compact pair far enough to show the faces.
         float spread = Interpolation.smooth.apply(turn * turn);
         Vector3 center = pocketAt(x, y, w, slot, spread);
-        float cx = center.x, cz = center.z + h * .06f * lift * (1f - turn);
+        float cx = center.x, cz = center.z;
         if (Float.isNaN(pocketAnchorZ)) pocketAnchorZ = cz;
         packetLayerHeight = pocketLayerHeight(slot, w);
         packetBend = true;
@@ -1686,7 +1684,6 @@ final class GdxPerspectiveTable implements Disposable {
         if (shadow) shadowGrid.clear();
         float cosine = MathUtils.cosDeg(fan);
         float sine = MathUtils.sinDeg(fan);
-        pocketShape.set(liftAngle);
         meshRows = liftAngle > 0.001f ? CARD_STRIPS : 1;
         meshColumns = liftAngle > 0.001f ? POCKET_COLUMNS : 1;
         cardWorldThickness = GdxPlasticCard.thickness(w / EDGE_MARGIN_SCALE);
@@ -1707,21 +1704,18 @@ final class GdxPerspectiveTable implements Disposable {
             float dz = (v - 0.5f) * h;
             float flatX = x + cosine * dx - sine * dz;
             float flatZ = z + sine * dx + cosine * dz;
+            light = uncoverShape.samplePacket(cardSample, pocketNormal, w, h,
+                    flatX, flatZ - pocketAnchorZ, packetLayerHeight);
             if (uncoveringPacket) {
-                light = uncoverShape.sample(cardSample, pocketNormal, w, h,
-                        flatX / w + 0.5f, (flatZ - pocketAnchorZ) / h + 0.5f);
                 // Turning a packet reverses which sheet is on top. Lift the
                 // support by one thickness when its normal points downwards.
                 cardSample.y += pocketLayerSpacing(cardWorldThickness) * Math.max(0f, -pocketNormal.y);
-            } else {
-                light = pocketShape.sample(cardSample, pocketNormal, w, h,
-                        flatX / w + 0.5f, (flatZ - pocketAnchorZ) / h + 0.5f);
             }
-            cardSample.mulAdd(pocketNormal, packetLayerHeight);
             wx = cardSample.x;
             wz = pocketAnchorZ + cardSample.z;
         } else {
-            light = pocketShape.sample(cardSample, w, h, u, v);
+            cardSample.set((u - .5f) * w, 0f, (v - .5f) * h);
+            light = 1f;
             wx = x + cosine * cardSample.x - sine * cardSample.z;
             wz = z + sine * cardSample.x + cosine * cardSample.z;
         }

@@ -272,6 +272,55 @@ final class GdxPlasticCardTest {
         assertEquals(56f, at.z, 0.001f);
     }
 
+    @Test void peekStartsAtTheThumbAndKeepsBothSheetsAtFullLength() {
+        var shape = new GdxPlasticCard.UncoverShape();
+        var point = new Vector3();
+        var previous = new Vector3();
+        var normal = new Vector3();
+        float spacing = GdxPerspectiveTable.pocketLayerHeight(1, 100f);
+        for (int step = 0; step <= 40; step++) {
+            shape.set(step / 40f, 0f);
+            for (float layer : new float[]{0f, spacing}) {
+                for (float x : new float[]{-60f, 0f, 60f}) {
+                    float length = 0f;
+                    for (int row = 0; row <= 400; row++) {
+                        float z = 140f * row / 400f - 70f;
+                        shape.samplePacket(point, normal, 100f, 140f, x, z, layer);
+                        if (row <= 75) assertEquals(0f, point.dst(x, layer, z), .001f);
+                        assertTrue(point.y >= -.001f);
+                        if (row > 0) length += point.dst(previous);
+                        previous.set(point);
+                    }
+                    assertEquals(140f, length, .02f, "The inside card must slide, not shrink");
+                }
+            }
+            shape.samplePacket(previous, normal, 100f, 140f, -50f, 60f, 0f);
+            shape.samplePacket(point, normal, 100f, 140f, 50f, 60f, 0f);
+            if (step == 16) assertTrue(previous.y - point.y > 4f && previous.y - point.y < 10f);
+            if (step == 40) assertEquals(previous.y, point.y, .001f);
+        }
+    }
+
+    @Test void bothLayersCarryTheirPrivateBendIntoTheFirstPublicFrame() {
+        var shape = new GdxPlasticCard.UncoverShape();
+        var point = new Vector3();
+        var held = new Vector3();
+        var normal = new Vector3();
+        for (float lift : new float[]{0f, .3f, .7f, 1f}) {
+            for (float layer : new float[]{0f, GdxPerspectiveTable.pocketLayerHeight(1, 100f)}) {
+                for (float x : new float[]{-60f, 60f}) {
+                    for (float z : new float[]{-65f, 0f, 65f}) {
+                        shape.set(lift, 0f);
+                        shape.samplePacket(held, normal, 100f, 140f, x, z, layer);
+                        shape.set(lift, .0001f, .52f);
+                        shape.samplePacket(point, normal, 100f, 140f, x, z, layer);
+                        assertEquals(0f, held.dst(point), .02f);
+                    }
+                }
+            }
+        }
+    }
+
     @Test void aPublicUncoverContinuesThePrivateBendAndFinishesFlat() {
         var shape = new GdxPlasticCard.UncoverShape();
         var peek = new GdxPlasticCard.PeekShape();

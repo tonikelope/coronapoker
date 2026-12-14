@@ -17,6 +17,12 @@ final class GdxPlasticCard {
         return width * (THICKNESS_MM / 63f);
     }
 
+    private static double angleAt(double[] angles, double position) {
+        double cell = Math.max(0.0, Math.min(1.0, position)) * (angles.length - 1);
+        int i = Math.min(angles.length - 2, (int) cell);
+        return angles[i] + (angles[i + 1] - angles[i]) * (cell - i);
+    }
+
     /**
      * Inextensible sheet with a broad cylindrical bend and gently ramped
      * curvature at the contact line and grip. The profile is integrated in
@@ -27,10 +33,7 @@ final class GdxPlasticCard {
         private static final int STEPS = 192;
         // Both sheets follow one developable surface. Their short edges lift
         // together while the far 20 percent remains supported.
-        private static final double DX = 0.0;
-        private static final double DZ = 1.0;
         private static final double LENGTH = 0.80;
-        private final double[] arc = new double[STEPS + 1];
         private final double[] forward = new double[STEPS + 1];
         private final double[] up = new double[STEPS + 1];
         private final double[] turn = new double[STEPS + 1];
@@ -44,10 +47,10 @@ final class GdxPlasticCard {
             double tip = Math.toRadians(155.0) * lift;
             // Initially the fingers curl just the near end. As the hand rises,
             // more of the sheet leaves the felt and takes up that curvature.
-            double contact = .28 * (1.0 - lift) * (1.0 - lift);
+            double contact = .46 * (1.0 - lift) * (1.0 - lift);
             double ramp = .12;
             double ds = LENGTH / STEPS;
-            arc[0] = forward[0] = up[0] = turn[0] = 0.0;
+            forward[0] = up[0] = turn[0] = 0.0;
             for (int i = 1; i <= STEPS; i++) {
                 double q = Math.max(0.0, (i / (double) STEPS - contact) / (1.0 - contact));
                 double integrated = q < ramp ? q * q / (2.0 * ramp)
@@ -55,11 +58,14 @@ final class GdxPlasticCard {
                         : q - ramp * .5;
                 double angle = tip * integrated / (1.0 - ramp);
                 double previous = turn[i - 1];
-                arc[i] = i * ds;
                 forward[i] = forward[i - 1] + ds * .5 * (Math.cos(previous) + Math.cos(angle));
                 up[i] = up[i - 1] + ds * .5 * (Math.sin(previous) + Math.sin(angle));
                 turn[i] = angle;
             }
+        }
+
+        private double angleAt(float v) {
+            return amount < .00001f ? 0.0 : GdxPlasticCard.angleAt(turn, (v - .20) / LENGTH);
         }
 
         float sample(Vector3 out, float width, float height, float u, float v) {
@@ -69,27 +75,21 @@ final class GdxPlasticCard {
         float sample(Vector3 out, Vector3 normal, float width, float height, float u, float v) {
             double x = (u - 0.5) * width;
             double z = (v - 0.5) * height;
-            double distance = (x * DX + z * DZ) / height + 0.30;
+            double distance = v - 0.20;
             if (amount < 0.00001f || distance <= 0.0) {
                 out.set((float) x, 0f, (float) z);
                 if (normal != null) normal.set(0f, 1f, 0f);
                 return 1f;
             }
-            int low = 0, high = STEPS;
-            while (high - low > 1) {
-                int middle = (low + high) >>> 1;
-                if (arc[middle] < distance) low = middle;
-                else high = middle;
-            }
-            double t = Math.min(1.0, (distance - arc[low]) / (arc[high] - arc[low]));
+            double cell = Math.min(STEPS, distance * (STEPS / LENGTH));
+            int low = Math.min(STEPS - 1, (int) cell), high = low + 1;
+            double t = cell - low;
             double angle = turn[low] + (turn[high] - turn[low]) * t;
             double extra = Math.max(0.0, distance - LENGTH);
             double along = forward[low] + (forward[high] - forward[low]) * t + extra * Math.cos(angle);
             double lift = up[low] + (up[high] - up[low]) * t + extra * Math.sin(angle);
-            out.set((float) (x + DX * (along - distance) * height), (float) (lift * height),
-                    (float) (z + DZ * (along - distance) * height));
-            if (normal != null) normal.set((float) (-DX * Math.sin(angle)),
-                    (float) Math.cos(angle), (float) (-DZ * Math.sin(angle)));
+            out.set((float) x, (float) (lift * height), (float) ((along - .30) * height));
+            if (normal != null) normal.set(0f, (float) Math.cos(angle), (float) -Math.sin(angle));
             return (float) (1.0 - 0.20 * Math.pow(Math.sin(angle), 2.0));
         }
     }
@@ -98,11 +98,11 @@ final class GdxPlasticCard {
     static final class UncoverShape {
         private static final int STEPS = 256;
         private final PeekShape peek = new PeekShape();
-        private final Vector3 point = new Vector3(), normal = new Vector3();
         private final double[] z = new double[STEPS + 1], y = new double[STEPS + 1];
         private final double[] angle = new double[STEPS + 1];
         private float lastLift = Float.NaN, lastTurn = Float.NaN;
         private double floor;
+        private float axisX, axisZ;
         private float minimumV, range, lastExtent = Float.NaN;
 
         void set(float lift, float turn) { set(lift, turn, .5f); }
@@ -115,11 +115,17 @@ final class GdxPlasticCard {
             lastLift = lift;
             lastTurn = turn;
             peek.set(lift);
+            // Thumb pressure starts off centre, then spreads along the edge.
+            // Rotate the bend axis of the entire packet, never the two cards
+            // independently. The supported end and the final reading angle stay put.
+            double phase = Math.min(1.0, turn / .90);
+            double travel = gripTravel(phase);
+            double oblique = .68 * lift * (1.0 - lift) * (1.0 - lift) * (1.0 - travel);
+            axisX = (float) -Math.sin(oblique);
+            axisZ = (float) Math.cos(oblique);
             // The hand turns both cards together. Their stored peek curvature
             // relaxes as the wrist turns, while the free edge flexes more than the supported edge.
             if (turn == 0f) return;
-            double phase = Math.min(1.0, turn / .90);
-            double travel = gripTravel(phase);
             // The free edge describes an ellipse: it travels farther per
             // degree near the felt than when upright. Ease the wrist there.
             double pitch = Math.PI * travel - .13 * Math.sin(2.0 * Math.PI * travel);
@@ -134,8 +140,7 @@ final class GdxPlasticCard {
             y[0] = 0.0;
             for (int i = 0; i <= STEPS; i++) {
                 double v = minimumV + range * i / STEPS;
-                peek.sample(point, normal, 1f, 1f, .5f, (float) v);
-                double heldAngle = Math.atan2(-normal.z, normal.y);
+                double heldAngle = peek.angleAt((float) v);
                 double along = Math.max(0.0, Math.min(1.0, v));
                 // Keep the average pitch while letting the free half bend more.
                 double flex = along * (.70 + .30 * along) - .45;
@@ -147,6 +152,27 @@ final class GdxPlasticCard {
                     floor = Math.min(floor, y[i]);
                 }
             }
+        }
+
+        /** Bend a fanned pair in one frame, with x and z relative to the grip centre. */
+        float samplePacket(Vector3 out, Vector3 normal, float width, float height,
+                float x, float z, float layer) {
+            float along = axisX * x + axisZ * z;
+            float v = along / height + .5f;
+            if (layer > 0f) {
+                // A parallel sheet at distance d loses d*theta of arc length
+                // inside a bend. Feed that much material past the contact line.
+                // Subtract the support pitch so a rigid turnover causes no slip.
+                double bend = lastTurn == 0f ? peek.angleAt(v)
+                        : angleAt(angle, (v - minimumV) / range) - angle[0];
+                v += (float) (layer * bend / height);
+            }
+            float light = sample(out, normal, width, height, .5f, v);
+            out.mulAdd(normal, layer);
+            float shift = out.z - along;
+            out.set(x + axisX * shift, out.y, z + axisZ * shift);
+            normal.set(axisX * normal.z, normal.y, axisZ * normal.z);
+            return light;
         }
 
         private static double gripTravel(double phase) {

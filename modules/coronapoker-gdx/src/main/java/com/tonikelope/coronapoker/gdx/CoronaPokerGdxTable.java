@@ -33051,9 +33051,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxCrispButtonText.resolveAmountWithinBox(glyph,
                         formatAmount(value), width - 130f, Float.POSITIVE_INFINITY,
                         nativeTextTiers(finalAmountFont), crispButtonText, amountZeroMode());
-                drawCentered(crispButtonText.font(), crispButtonText.text(),
-                        centerX, height - 475f + FINAL_SUMMARY_TEXT_SHIFT_Y,
-                        resultColor, reveal);
+                BitmapFont font = crispButtonText.font();
+                String amount = crispButtonText.text();
+                font.setColor(resultColor.r, resultColor.g, resultColor.b, reveal);
+                glyph.setText(font, amount);
+                if (animated && elapsed < FINAL_AMOUNT_ROLL_SECONDS + FINAL_AMOUNT_BLINK_STEP_SECONDS) {
+                    float settle = Math.max(0f, elapsed - FINAL_AMOUNT_ROLL_SECONDS)
+                            / FINAL_AMOUNT_BLINK_STEP_SECONDS;
+                    GdxCrispButtonText.alignRollingAmount(font, glyph, amount,
+                            Math.max(labels.range[0], labels.range[1]), width - 130f,
+                            1f - Interpolation.smoother.apply(Math.min(1f, settle)));
+                }
+                GdxPixelText.draw(font, batch, glyph, centerX - glyph.width / 2f,
+                        height - 475f + FINAL_SUMMARY_TEXT_SHIFT_Y, viewport);
+                font.setColor(Color.WHITE);
             }
         }
 

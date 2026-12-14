@@ -9,6 +9,7 @@ import com.badlogic.gdx.graphics.g2d.BitmapFont.Glyph;
 import com.badlogic.gdx.graphics.g2d.GlyphLayout;
 import com.badlogic.gdx.graphics.g2d.TextureRegion;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 final class GdxCrispButtonTextTest {
@@ -164,6 +165,34 @@ final class GdxCrispButtonTextTest {
             data.setGlyph(character, glyph);
         }
         return font;
+    }
+
+    @Test
+    void counterDigitsStayInTheirColumnsWhenTheWidthOrTheVisibleCentsChange() {
+        BitmapFont font = amountFont(10);
+        var one = font.getData().getGlyph('1');
+        one.width = 4;
+        one.xadvance = 6;
+        one.xoffset = 1;
+        GlyphLayout layout = new GlyphLayout();
+        for (String amount : List.of("9.99", "120.41", "121.8", "130", "143.58")) {
+            layout.setText(font, amount);
+            GdxCrispButtonText.alignRollingAmount(font, layout, amount, 143.58, 100f, 1f);
+            var run = layout.runs.first();
+            float pen = -layout.width / 2f;
+            int units = (amount.contains(".") ? amount.indexOf('.') : amount.length()) - 1;
+            for (int i = 0; i <= units; i++) pen += run.xAdvances.get(i);
+            var glyph = run.glyphs.get(units);
+            assertEquals(-5f, pen + glyph.xoffset + glyph.width / 2f, .001f);
+            assertEquals(amount.length(), run.glyphs.size);
+        }
+        assertEquals(6, one.xadvance);
+        layout.setText(font, "1.25");
+        float original = layout.width;
+        GdxCrispButtonText.alignRollingAmount(font, layout, "1.25", 10d, 100f, 0f);
+        assertEquals(original, layout.width);
+        GdxCrispButtonText.alignRollingAmount(font, layout, "1.25", 10d, 42f, 1f);
+        assertEquals(original, layout.width);
     }
 
     @Test

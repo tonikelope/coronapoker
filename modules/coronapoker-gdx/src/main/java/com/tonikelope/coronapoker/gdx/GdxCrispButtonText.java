@@ -237,6 +237,46 @@ final class GdxCrispButtonText {
         resolveFormattedAmountWithinBox(glyph, text, contentWidth, contentHeight, tiers, result, mode);
     }
 
+    /**
+     * Give the rolling balance stable columns without mutating the shared BitmapFont.
+     * Reserve missing cents as whitespace. The caller eases back to the original
+     * proportional advances once counting stops. Compact K/M/B labels may carry
+     * more than two decimals and keep their own fitted layout.
+     */
+    static void alignRollingAmount(BitmapFont font, GlyphLayout layout, String text,
+            double largest, float availableWidth, float weight) {
+        if (weight <= 0f || largest >= 1000d || layout.runs.size != 1) return;
+        var run = layout.runs.first();
+        if (run.glyphs.size != text.length() || text.isEmpty()) return;
+        var data = font.getData();
+        float digit = 0f;
+        for (char c = '0'; c <= '9'; c++) {
+            var g = data.getGlyph(c);
+            if (g == null) return;
+            digit = Math.max(digit, Math.max(g.width, g.xadvance) * data.scaleX);
+        }
+        var point = data.getGlyph('.');
+        if (point == null) return;
+        float separator = Math.max(point.width, point.xadvance) * data.scaleX;
+        int places = largest >= 100d ? 3 : largest >= 10d ? 2 : 1;
+        float width = (places + 2) * digit + separator;
+        if (width > availableWidth) return;
+        int dot = text.indexOf('.');
+        int whole = dot < 0 ? text.length() : dot;
+        float left = (places - whole) * digit;
+        float previous = 0f;
+        for (int i = 0; i < text.length(); i++) {
+            var g = run.glyphs.get(i);
+            float slot = i == dot ? separator : digit;
+            float pen = left + slot * .5f - (g.xoffset + g.width * .5f) * data.scaleX;
+            float advance = run.xAdvances.get(i);
+            run.xAdvances.set(i, advance + weight * (pen - previous - advance));
+            previous = pen;
+            left += slot;
+        }
+        layout.width += weight * (width - layout.width);
+    }
+
     static void resolveFormattedAmountWithinBox(GlyphLayout glyph, String text,
             float contentWidth, float contentHeight, FontTiers tiers,
             Result result, GdxChipAmountText.ZeroMode mode) {

@@ -1722,6 +1722,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             largeFontPreparation;
     private CompletableFuture<StreamingGifTextureAnimation.PreparedLooping>
             recoveryPreparation;
+    private CompletableFuture<GdxShuffleAudio.Tracks> shuffleAudioPreparation;
     private StreamingGifTextureAnimation.PreparedLooping preparedRecovery;
     private String preparedRecoveryLanguage = "";
     private final ExecutorService creationPreparationExecutor =
@@ -3857,6 +3858,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxRiffleShuffle.prepareTablePipeline(requestedCardRenderingMode());
             }
             prepareRecoveryAnimation();
+            // PCM decoding and arranging the three WAV tracks need no audio
+            // context. Keep only creation of the playable sounds on the GL thread.
+            FileHandle recording = gameAudioResource("misc/shuffle.wav");
+            shuffleAudioPreparation = CompletableFuture.supplyAsync(
+                    () -> GdxShuffleAudio.tracks(recording), creationPreparationExecutor);
         }
     }
 
@@ -3884,7 +3890,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
                 if (createNextCardFace()) {
                     if (perspectiveTable != null && presentationSettings != null) {
-                        perspectiveTable.prepareStandingChipPipeline(presentationSettings.actualMsaaSamples());
+                        GdxPerspectiveTable.prepareStandingChipPipeline(presentationSettings.actualMsaaSamples());
                     }
                     finishCreationPhase();
                 }
@@ -3926,6 +3932,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             creationCardIndex++;
             if (liveCardFaces.containsKey(deck + "/hq/" + filename)) continue;
             liveCardFace(code);
+            return false;
+        }
+        if (wantedDeckImages.contains(new GdxDeckImageLoader.Card(activeCardBackDeck(), CARD_BACK_FILE))) {
             return false;
         }
         // A failed decode gets the original synchronous path, one back per
@@ -4297,10 +4306,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private boolean createNextTableAudioResource() {
+        if (creationResourceIndex == 1 && !shuffleAudioPreparation.isDone()) return false;
         switch (creationResourceIndex++) {
             case 0 -> shuffleSound = gameSound("misc/shuffle.wav");
             case 1 -> {
-                var recording = GdxShuffleAudio.tracks(gameAudioResource("misc/shuffle.wav"));
+                var recording = shuffleAudioPreparation.join();
+                shuffleAudioPreparation = null;
                 shuffleSoundDurationSeconds = recording.originalDuration();
                 recording.files().forEach((motion, file) -> riffleTracks.put(motion, Gdx.audio.newSound(file)));
             }
@@ -4661,6 +4672,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (perspectiveTable != null && GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
                     prepareOpeningChipColumn(creationChipColumn++);
                     if (creationChipColumn < GdxChipDenominations.COLUMN_COUNT) return false;
+                }
+            }
+            case 14 -> {
+                if (openingChipSlots != null) {
+                    perspectiveTable.prepareStandingChipLayer();
                     openingChipSlots = null;
                 }
                 creationComplete = true;
@@ -4676,14 +4692,21 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void prepareOpeningChipColumn(int column) {
-        // Print one denomination and reserve its actual index buffers
-        // per frame. The opening camera still owns the live positions.
+        // Build one denomination per loading frame. Use the opening camera
+        // for the initial bounds. The normal cache checks still handle any
+        // change in stack, viewport or camera at handoff.
         printedTableChipFace(column, GdxChipDenominations.color(column));
         float diameter = GdxTableChipRack.diameter(communityCardWidth());
         for (int i = column; i < STACK_CHIP_ROTATION_VARIANTS; i += GdxChipDenominations.COLUMN_COUNT) {
             perspectiveTable.prepareStandingChip(diameter, stackChipRotationPhase(i));
         }
         if (column == 0) {
+            perspectiveTable.moveCamera(0f);
+            tableCenterX = viewport.getWorldWidth() * .5f;
+            tableCenterY = viewport.getWorldHeight() * .52f;
+            updateSeatPositions(viewport.getWorldWidth(), viewport.getWorldHeight());
+            layoutLocalChipRack(communityCardWidth());
+            perspectiveTable.beginStandingChipRack(0L);
             openingChipSlots = GdxTableChipSlots.local();
             var stack = fitLocalTableCapacity(stackChipLayout(seats[0]));
             for (int i = 0; i < plannedLocalChips.length; i++) {
@@ -4693,8 +4716,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             openingChipSlots.compactLocalRows();
         }
         for (int pile = 0; pile < openingChipSlots.piles(column); pile++) {
-            perspectiveTable.prepareLocalPile(openingChipSlots.slot(column, pile),
-                    openingChipSlots.height(column, pile, plannedLocalChips[column]));
+            int slot = openingChipSlots.slot(column, pile);
+            int count = openingChipSlots.height(column, pile, plannedLocalChips[column]);
+            if (count > 0) {
+                perspectiveTable.addStandingChipPile(false, slot, pile, column, seats[0].name.hashCode(),
+                        localPileX(slot), localPileY(slot), count, diameter, GdxTableChipRack.thickness(diameter),
+                        GdxTableChipRack.localDepthSway(viewport.getWorldHeight()), null, 0);
+            }
         }
     }
 
@@ -17534,6 +17562,16 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         shapes.setProjectionMatrix(camera.combined);
     }
 
+    private void layoutLocalChipRack(float cardWidth) {
+        tableChipDiameter = GdxTableChipRack.diameter(cardWidth);
+        localRackOffsetX = localChipBankOffset(cardWidth);
+        LiveCardPlacement first = liveHolePlacement(seats[0], 0);
+        LiveCardPlacement second = liveHolePlacement(seats[0], 1);
+        var handOnTable = perspectiveTable.layoutBoardAt((first.x + second.x) * .5f,
+                (perspectivePocketY(first) + perspectivePocketY(second)) * .5f);
+        localRackCenterY = handOnTable.y - cardWidth * .46f;
+    }
+
     private void prepareTableChipRacks(float cardWidth) {
         shufflePotRelief = 0f;
         float panelLeft = potCenterX - POT_PANEL_WIDTH * .5f;
@@ -17549,14 +17587,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             advanceChipPileImpacts(flatPotChipImpacts);
             return;
         }
-        tableChipDiameter = GdxTableChipRack.diameter(cardWidth);
-        localRackOffsetX = localChipBankOffset(cardWidth);
+        layoutLocalChipRack(cardWidth);
         Seat local = seats[0];
-        LiveCardPlacement first = liveHolePlacement(local, 0);
-        LiveCardPlacement second = liveHolePlacement(local, 1);
-        var handOnTable = perspectiveTable.layoutBoardAt((first.x + second.x) * .5f,
-                (perspectivePocketY(first) + perspectivePocketY(second)) * .5f);
-        localRackCenterY = handOnTable.y - cardWidth * .46f;
 
         boolean settled = tableChipLayoutSettled();
         boolean compactPot = settled && !hasRunItTwicePot();
@@ -17804,7 +17836,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return potCenterX + GdxTableChipSlots.offsetX(perspectivePotRack.slot(column, pileIndex),
                     tableChipDiameter, POT_PANEL_WIDTH * .5f, TABLE_POT_CHIP_GAP);
         }
-        int slot = perspectiveLocalRack.slot(column, pileIndex);
+        return localPileX(perspectiveLocalRack.slot(column, pileIndex));
+    }
+
+    private float localPileX(int slot) {
         return tableCenterX + GdxTableChipRack.localX(slot, tableChipDiameter, localRackOffsetX);
     }
 
@@ -17813,7 +17848,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return potCenterY + GdxTableChipSlots.offsetY(perspectivePotRack.slot(column, pileIndex),
                     tableChipDiameter, POT_PANEL_HEIGHT * .5f, TABLE_POT_CHIP_GAP);
         }
-        int slot = perspectiveLocalRack.slot(column, pileIndex);
+        return localPileY(perspectiveLocalRack.slot(column, pileIndex));
+    }
+
+    private float localPileY(int slot) {
         return localRackCenterY + GdxTableChipRack.localOffsetY(slot, tableChipDiameter, viewport.getWorldHeight());
     }
 
@@ -20557,6 +20595,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void refreshDeckWarmupTargets(String current) {
         wantedDeckImages.clear();
         if (loadingDeckArtwork()) {
+            // The active back may be a separate MOD or follow the selected
+            // deck. It is needed by the fold pass even before the first hand.
+            String selected = activeCardBackDeck();
+            if (!GdxGamePresentationSettings.OFFICIAL_DECKS.contains(selected)
+                    && !liveCardBacks.containsKey(selected)) {
+                wantedDeckImages.add(new GdxDeckImageLoader.Card(selected, CARD_BACK_FILE));
+            }
             // The six backs are required even when shuffling is disabled.
             // Decode them on the existing single-image worker before the faces.
             for (String deck : GdxGamePresentationSettings.OFFICIAL_DECKS) {
@@ -33976,7 +34021,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         dealerFlight = null;
         disposeSafely(riffle);
         riffle = null;
-        cancelRecoveryPreparation();
+        cancelTableMediaPreparation();
         releaseLargeFontPreparation();
         creationPreparationExecutor.shutdownNow();
         disposeSafely(creationFontGenerator);
@@ -34169,7 +34214,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         dealerFlight = null;
         disposeSafely(riffle);
         riffle = null;
-        cancelRecoveryPreparation();
+        cancelTableMediaPreparation();
         releaseLargeFontPreparation();
         creationPreparationExecutor.shutdownNow();
         CompletableFuture<Void> closingSummaryBarrier = finalSummaryBarrier;
@@ -34388,7 +34433,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (tableChat != null) tableChat.close();
     }
 
-    private void cancelRecoveryPreparation() {
+    private void cancelTableMediaPreparation() {
+        if (shuffleAudioPreparation != null) {
+            shuffleAudioPreparation.cancel(true);
+            shuffleAudioPreparation = null;
+        }
         CompletableFuture<StreamingGifTextureAnimation.PreparedLooping>
                 preparation = recoveryPreparation;
         recoveryPreparation = null;

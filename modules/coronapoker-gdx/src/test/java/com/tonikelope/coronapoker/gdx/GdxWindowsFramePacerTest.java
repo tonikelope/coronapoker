@@ -68,7 +68,7 @@ final class GdxWindowsFramePacerTest {
     @Test void lobbySwapLetsTheFirstTableDrawUseTheRemainingFrameTime() {
         pacer.schedule(120);
         time += 1_000_000;
-        pacer.deferWaitUntilDrawn();
+        pacer.deferWaitUntilDrawn(false, 120);
         queue.remove().run();
         assertTrue(waits.isEmpty());
         pacer.schedule(120);
@@ -81,9 +81,30 @@ final class GdxWindowsFramePacerTest {
         assertEquals(List.of(PERIOD - 5_000_000 - MARGIN, PERIOD - MARGIN), waits);
     }
 
+    @Test void vsyncStillLeavesTimeForTheFirstDrawWhenTheCapIsBelowRefresh() {
+        pacer.schedule(120);
+        time += 1_000_000;
+        pacer.deferWaitUntilDrawn(true, 240);
+        queue.remove().run();
+        assertTrue(waits.isEmpty());
+        pacer.schedule(120);
+        time += 6_000_000;
+        pacer.finishEarlyFrame();
+        assertEquals(PERIOD, time);
+        assertEquals(List.of(PERIOD - 7_000_000 - MARGIN), waits);
+    }
+
+    @Test void displayLimitedVsyncKeepsTheOrdinarySwapSchedule() {
+        pacer.schedule(120);
+        pacer.deferWaitUntilDrawn(true, 119);
+        queue.remove().run();
+        assertEquals(PERIOD, time);
+        assertEquals(List.of(PERIOD - MARGIN), waits);
+    }
+
     @Test void aSlowOpeningDoesNotWaitTwiceOrSpeedUpTheFollowingFrames() {
         pacer.schedule(120);
-        pacer.deferWaitUntilDrawn();
+        pacer.deferWaitUntilDrawn(false, 120);
         queue.remove().run();
         pacer.schedule(120);
         time += PERIOD * 2;

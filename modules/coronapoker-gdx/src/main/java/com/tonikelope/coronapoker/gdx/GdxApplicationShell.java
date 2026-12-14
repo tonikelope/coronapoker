@@ -211,6 +211,17 @@ final class GdxApplicationShell extends ApplicationAdapter {
                 new StatsRepository(database));
         menu.holdStartupAudio();
         menu.create();
+        // Creating a shared GLFW context is synchronous even when the draw
+        // runs on a worker. Start the selected pipelines before the intro
+        // clock. Table creation rechecks the context and settings on demand.
+        if (presentationSettings.actualMsaaSamples() >= 2 && GdxSharedGlPipelinePreparation.supported()) {
+            if (presentationSettings.shuffleAnimation()) {
+                GdxRiffleShuffle.prepareTablePipeline(presentationSettings.requestedCardRenderingMode());
+            }
+            if (GdxAppearanceOptions.perspectiveTable(preferences.properties())) {
+                GdxPerspectiveTable.prepareStandingChipPipeline(presentationSettings.actualMsaaSamples());
+            }
+        }
         rackBatch = GdxRackBatch.create();
         allInFireShader = CoronaPokerGdxTable.createAllInFireShader();
         long fireWarmup = beginAllInFireWarmup();
@@ -439,10 +450,8 @@ final class GdxApplicationShell extends ApplicationAdapter {
             current.render();
             updateFrameRateHand(current.frameRateHandNumber());
         }
-        if (framePacer != null && !appliedVsync && current == null && table != null) {
-            // The first table frame is heavier than an ordinary lobby draw.
-            // Start it after the last lobby swap and keep its presentation deadline.
-            framePacer.deferWaitUntilDrawn();
+        if (framePacer != null && current == null && table != null) {
+            framePacer.deferWaitUntilDrawn(appliedVsync, frameRateMonitorRefresh);
         } else if (framePacer != null) {
             framePacer.finishEarlyFrame();
         }

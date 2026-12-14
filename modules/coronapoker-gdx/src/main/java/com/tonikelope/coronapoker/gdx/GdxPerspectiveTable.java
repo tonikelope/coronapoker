@@ -617,18 +617,23 @@ final class GdxPerspectiveTable implements Disposable {
         standingChipGeometry.prepare(diameter, rotation);
     }
 
-    void prepareLocalPile(int slot, int chips) {
-        if (chips <= 0) return;
-        StandingChipPile pile = localPiles[slot];
-        if (pile == null) localPiles[slot] = pile = new StandingChipPile();
-        int size = GdxStandingChipMesh.MAX_INDEXED_CHIPS;
-        pile.resizeMeshes(1 + (chips - 1) / size);
-        for (int i = 0; i < pile.meshes.length; i++) {
-            pile.meshes[i] = GdxStandingChipMesh.reserve(pile.meshes[i], Math.min(size, chips - i * size), i == 0);
+    void prepareStandingChipLayer() {
+        if (visiblePileCount == 0) return;
+        beginStandingChipLayer();
+        try {
+            chipShell.prepareLayer();
+        } finally {
+            chipShell.endPair();
         }
     }
 
-    void prepareStandingChipPipeline(int samples) {
+    private void beginStandingChipLayer() {
+        cardBoundsMin.set(standingChipBounds.min);
+        cardBoundsMax.set(standingChipBounds.max);
+        beginCroppedCardLayer(chipShell);
+    }
+
+    static void prepareStandingChipPipeline(int samples) {
         GdxStandingChipPipelinePreparation.begin(samples, VERTEX, FRAGMENT);
     }
 
@@ -1176,10 +1181,8 @@ final class GdxPerspectiveTable implements Disposable {
 
     void drawStandingChipRack(Texture[] faces, float opacity, Color previewColor, float pulse) {
         if (visiblePileCount == 0) return;
-        cardBoundsMin.set(standingChipBounds.min);
-        cardBoundsMax.set(standingChipBounds.max);
         begin(STANDING_CHIP_MATERIAL, faces[0], faces[0], opacity);
-        beginCroppedCardLayer(chipShell);
+        beginStandingChipLayer();
         try {
             chipShell.renderLayer(() -> {
                 // Depth and blending are shared across the rack. Keep the

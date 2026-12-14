@@ -68,8 +68,10 @@ final class GdxWindowsFramePacer implements Runnable, AutoCloseable {
     }
 
     // Move one wait across the first table draw, never across its swap.
-    void deferWaitUntilDrawn() {
-        if (queued) deferWait = true;
+    void deferWaitUntilDrawn(boolean vsync, int refreshRate) {
+        // With a cap below refresh the software timer still owns the
+        // deadline, even when the display also synchronizes its swaps.
+        if (queued && (!vsync || fps < refreshRate)) deferWait = true;
     }
 
     void finishEarlyFrame() {

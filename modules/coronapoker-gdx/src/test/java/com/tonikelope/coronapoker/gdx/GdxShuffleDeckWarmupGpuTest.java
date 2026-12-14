@@ -11,6 +11,7 @@ import com.tonikelope.coronapoker.core.PreferencesService;
 import com.tonikelope.coronapoker.core.media.ModMediaCatalog;
 import com.tonikelope.coronapoker.table.TableSnapshot;
 import com.tonikelope.coronapoker.table.TableVisualEvent;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
@@ -28,6 +29,19 @@ class GdxShuffleDeckWarmupGpuTest {
     @Test
     void changedDeckIsReadyBeforeTheTiltedShuffleAndReusesItsUploadedFaces(@TempDir Path dir)
             throws Exception {
+        // A separate custom back must be available before the first table
+        // draw even with MSAA off (no fold pass to hide a synchronous load).
+        var custom = Files.createDirectories(dir.resolve("mod/decks/custom/hq"));
+        Files.writeString(dir.resolve("mod/mod.xml"), """
+                <mod><name>Test</name><version>1</version>
+                  <updateurl>https://example.test/mod-version.txt</updateurl>
+                  <updatepassword>secret</updatepassword>
+                </mod>
+                """);
+        try (var back = getClass().getResourceAsStream("/images/decks/goliat/hq/trasera.jpg")) {
+            Files.copy(java.util.Objects.requireNonNull(back), custom.resolve("trasera.jpg"));
+        }
+        Files.copy(custom.resolve("trasera.jpg"), custom.resolve("A_C.jpg"));
         var config = new Lwjgl3ApplicationConfiguration();
         config.setInitialVisible(false);
         config.setWindowedMode(640, 400);
@@ -38,7 +52,9 @@ class GdxShuffleDeckWarmupGpuTest {
         try (var prefs = new PreferencesService(dir.resolve("settings.properties"))) {
             prefs.start();
             prefs.properties().setProperty(GdxSettingsContract.TABLE_VIEW_KEY, "3d");
+            prefs.properties().setProperty("trasera", "custom");
             var settings = new GdxGamePresentationSettings(prefs, ModMediaCatalog.discover(dir));
+            assertEquals("custom", settings.cardBackDeck());
             var local = new TableSnapshot.PlayerSnapshot("local", 100, 0, 0, true,
                     false, false, false, 0, 0, 0, 0, false, false, TableSnapshot.Position.DEALER,
                     TableSnapshot.Decision.NONE, TableSnapshot.ActionKind.NONE, "", "", List.of(), 100, 0, false);
@@ -66,7 +82,11 @@ class GdxShuffleDeckWarmupGpuTest {
                         assertNotNull(primary);
                         assertTrue(primary.getTextureData().useMipMaps());
                         assertFalse(backs.containsKey("goliat"));
-                        assertEquals(GdxGamePresentationSettings.OFFICIAL_DECKS.size() - 1, backs.size());
+                        assertEquals(GdxGamePresentationSettings.OFFICIAL_DECKS.size(), backs.size());
+                        var selected = (Texture) backs.get("custom");
+                        assertNotNull(selected, "The MOD back should be decoded with the deck, before rendering");
+                        assertTrue(selected.getTextureData().useMipMaps());
+                        assertTrue(org.lwjgl.opengl.GL11C.glIsTexture(selected.getTextureObjectHandle()));
                         for (String deck : GdxGamePresentationSettings.OFFICIAL_DECKS) {
                             if ("goliat".equals(deck)) continue;
                             var texture = (Texture) backs.get(deck);

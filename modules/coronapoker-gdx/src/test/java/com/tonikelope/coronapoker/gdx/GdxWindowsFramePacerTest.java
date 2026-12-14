@@ -65,6 +65,35 @@ final class GdxWindowsFramePacerTest {
         assertEquals(PERIOD, time);
     }
 
+    @Test void lobbySwapLetsTheFirstTableDrawUseTheRemainingFrameTime() {
+        pacer.schedule(120);
+        time += 1_000_000;
+        pacer.deferWaitUntilDrawn();
+        queue.remove().run();
+        assertTrue(waits.isEmpty());
+        pacer.schedule(120);
+        time += 4_000_000;
+        pacer.finishEarlyFrame();
+        assertEquals(PERIOD, time);
+        pacer.finishEarlyFrame();
+        queue.remove().run();
+        assertEquals(PERIOD * 2, time);
+        assertEquals(List.of(PERIOD - 5_000_000 - MARGIN, PERIOD - MARGIN), waits);
+    }
+
+    @Test void aSlowOpeningDoesNotWaitTwiceOrSpeedUpTheFollowingFrames() {
+        pacer.schedule(120);
+        pacer.deferWaitUntilDrawn();
+        queue.remove().run();
+        pacer.schedule(120);
+        time += PERIOD * 2;
+        pacer.finishEarlyFrame();
+        assertTrue(waits.isEmpty());
+        queue.remove().run();
+        assertEquals(PERIOD * 3, time);
+        assertEquals(List.of(PERIOD - MARGIN), waits);
+    }
+
     @Test void lateSwapSkipsTheWaitAndAStallDoesNotCauseCatchUpFrames() {
         pacer.schedule(120);
         time += 33_938_100;

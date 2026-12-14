@@ -28,6 +28,8 @@ final class GdxWindowsFramePacer implements Runnable, AutoCloseable {
     private int fps;
     private long deadline;
     private boolean queued;
+    private boolean deferWait;
+    private boolean drawingEarly;
     private boolean closed;
 
     static GdxWindowsFramePacer tryCreate(IntConsumer restoreBackend) {
@@ -65,9 +67,29 @@ final class GdxWindowsFramePacer implements Runnable, AutoCloseable {
         return 1_000_000_000L / fps;
     }
 
+    // Move one wait across the first table draw, never across its swap.
+    void deferWaitUntilDrawn() {
+        if (queued) deferWait = true;
+    }
+
+    void finishEarlyFrame() {
+        if (!drawingEarly || closed) return;
+        drawingEarly = false;
+        awaitDeadline();
+    }
+
     @Override public void run() {
         if (closed || !queued) return;
         queued = false;
+        if (deferWait) {
+            deferWait = false;
+            drawingEarly = true;
+            return;
+        }
+        awaitDeadline();
+    }
+
+    private void awaitDeadline() {
         long now = timer.now();
         long remaining = deadline - now;
         if (remaining > SPIN_BUDGET) {

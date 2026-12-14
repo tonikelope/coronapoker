@@ -1609,7 +1609,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private Texture logo;
     private Texture startupPresentationSpadeTexture;
-    private Texture feltTexture;
+    private GdxPreparedFelt feltTexture;
     private final GdxImagePreview imagePreview = new GdxImagePreview();
     private String loadedFelt;
     private GdxPerspectiveTable perspectiveTable;
@@ -1758,6 +1758,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private float introDockTop;
     private float introDockWidth;
     private float preparationAnimationTime;
+    private long preparationStartedNanos;
+    private float preparationFramePeriod;
     private float shuffleSoundDurationSeconds;
     private long shuffleSoundId = -1L;
     private boolean intro = true;
@@ -1766,6 +1768,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private int creationResourceIndex;
     private int creationCardIndex;
     private int creationAvatarIndex;
+    private int creationChipColumn;
+    private GdxTableChipSlots openingChipSlots;
     private int creationPrimaryFontFinalizationStep;
     private boolean creationComplete;
     private FreeTypeFontGenerator creationFontGenerator;
@@ -3912,7 +3916,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     boolean createNextPhase() {
         if (creationComplete) return true;
-        if (creationPhase < 0) beginCreate();
+        if (creationPhase < 0) {
+            beginCreate();
+            return false;
+        }
         // Let the graphics core finish creating its render targets before
         // interleaving deck uploads with the remaining table resources.
         if (!startupIntroOnly && creationPhase > 0) {
@@ -4129,7 +4136,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     // These tiny draws are cleared without a swap, even if the intro is skipped.
     private void prepareIntroPipeline() {
         batch.begin();
-        batch.draw(feltTexture, 0f, 0f, 16f, 16f);
+        batch.draw(feltTexture.texture, 0f, 0f, 16f, 16f);
         configureCardShader(introCardFaces[0], defaultCardBack, MathUtils.PI, true,
                 GdxShuffleGeometry.STANDARD_ASPECT);
         batch.draw(defaultCardBack, 0f, 0f, 16f, 16f);
@@ -4487,8 +4494,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         switch (creationResourceIndex) {
             case 0 -> creationFontGenerator = new FreeTypeFontGenerator(
                     Gdx.files.internal("fonts/McLaren-Regular.ttf"));
-            case 1 -> finalTitleFont = font(creationFontGenerator, 66,
-                    FINAL_TITLE_FONT_BORDER);
+            case 1 -> {
+                if (!createNextLargeFont(66, FINAL_TITLE_FONT_BORDER, Color.WHITE,
+                        DEFAULT_FONT_BORDER, font -> finalTitleFont = font, tableFontCharacters)) return false;
+            }
             case 2 -> {
                 if (!createNextLargeFont(FINAL_HERO_FONT_SIZE,
                         FINAL_HERO_FONT_BORDER, Color.WHITE,
@@ -4509,8 +4518,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     return false;
                 }
             }
-            case 5 -> volumeOverlayFont = font(creationFontGenerator,
-                    GdxVolumeOverlayStyle.FONT_SIZE, GdxVolumeOverlayStyle.FONT_BORDER);
+            case 5 -> {
+                if (!createNextLargeFont(GdxVolumeOverlayStyle.FONT_SIZE, GdxVolumeOverlayStyle.FONT_BORDER,
+                        Color.WHITE, DEFAULT_FONT_BORDER, font -> volumeOverlayFont = font, tableFontCharacters)) return false;
+            }
             case 6 -> finalCardResultFont = font(creationFontGenerator, 20,
                     0f);
             case 7 -> finalDetailFont = font(creationFontGenerator, 38, 0f);
@@ -4528,19 +4539,16 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 16 -> gameLogBoldFont = font(creationFontGenerator, 20, 0f);
             case 17 -> gameLogSuitFont = font(creationFontGenerator, 28, 0f);
             case 18 -> disposeCreationFontGenerator();
-            case 19 -> creationFontGenerator = new FreeTypeFontGenerator(
-                    Gdx.files.internal(GAME_LOG_TEXT_FONT));
-            case 20 -> gameLogTextFont = font(creationFontGenerator, GAME_LOG_FONT_SIZE, 0f);
-            case 21 -> disposeCreationFontGenerator();
-            case 22 -> creationFontGenerator = new FreeTypeFontGenerator(
-                    Gdx.files.internal(GAME_LOG_EMPHASIS_FONT));
-            case 23 -> gameLogEmphasisFont = font(creationFontGenerator, GAME_LOG_FONT_SIZE, 0f);
-            case 24 -> disposeCreationFontGenerator();
-            case 25 -> creationFontGenerator = new FreeTypeFontGenerator(
-                    Gdx.files.internal(SETTINGS_DEBUG_FONT));
-            case 26 -> settingsDebugBoldFont = font(creationFontGenerator, GAME_LOG_FONT_SIZE, 0f);
-            case 27 -> disposeCreationFontGenerator();
-            case 28 -> {
+            case 19 -> {
+                if (!createNextTextFont(GAME_LOG_TEXT_FONT, font -> gameLogTextFont = font)) return false;
+            }
+            case 20 -> {
+                if (!createNextTextFont(GAME_LOG_EMPHASIS_FONT, font -> gameLogEmphasisFont = font)) return false;
+            }
+            case 21 -> {
+                if (!createNextTextFont(SETTINGS_DEBUG_FONT, font -> settingsDebugBoldFont = font)) return false;
+            }
+            case 22 -> {
                 rebuildNativeTextTiers();
                 return true;
             }
@@ -4561,9 +4569,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private boolean createNextLargeFont(int size, float border, Color color,
             Color borderColor, Consumer<BitmapFont> install, String characters) {
+        return createNextPreparedFont("fonts/McLaren-Regular.ttf", size, border, color, borderColor,
+                install, characters);
+    }
+
+    private boolean createNextTextFont(String file, Consumer<BitmapFont> install) {
+        return createNextPreparedFont(file, GAME_LOG_FONT_SIZE, 0f, Color.WHITE,
+                DEFAULT_FONT_BORDER, install, tableFontCharacters);
+    }
+
+    private boolean createNextPreparedFont(String file, int size, float border, Color color,
+            Color borderColor, Consumer<BitmapFont> install, String characters) {
         if (largeFontPreparation == null) {
             var profile = GdxAdaptiveFontQuality.current(BASE_WIDTH, BASE_HEIGHT);
-            FileHandle source = Gdx.files.internal("fonts/McLaren-Regular.ttf");
+            FileHandle source = Gdx.files.internal(file);
             largeFontPreparation = CompletableFuture.supplyAsync(() -> {
                 FreeTypeFontGenerator generator = new FreeTypeFontGenerator(source);
                 try {
@@ -4675,6 +4694,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         && GdxSharedGlPipelinePreparation.supported()) {
                     prepareFoldDraw();
                 }
+            }
+            case 13 -> {
+                if (perspectiveTable != null && GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
+                    prepareOpeningChipColumn(creationChipColumn++);
+                    if (creationChipColumn < GdxChipDenominations.COLUMN_COUNT) return false;
+                    openingChipSlots = null;
+                }
                 creationComplete = true;
                 return true;
             }
@@ -4685,6 +4711,29 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         creationResourceIndex++;
         return false;
+    }
+
+    private void prepareOpeningChipColumn(int column) {
+        // Print one denomination and reserve its actual index buffers
+        // per frame. The opening camera still owns the live positions.
+        printedTableChipFace(column, GdxChipDenominations.color(column));
+        float diameter = GdxTableChipRack.diameter(communityCardWidth());
+        for (int i = column; i < STACK_CHIP_ROTATION_VARIANTS; i += GdxChipDenominations.COLUMN_COUNT) {
+            perspectiveTable.prepareStandingChip(diameter, stackChipRotationPhase(i));
+        }
+        if (column == 0) {
+            openingChipSlots = GdxTableChipSlots.local();
+            var stack = fitLocalTableCapacity(stackChipLayout(seats[0]));
+            for (int i = 0; i < plannedLocalChips.length; i++) {
+                plannedLocalChips[i] = stack.columnHeight(i);
+            }
+            openingChipSlots.arrange(plannedLocalChips);
+            openingChipSlots.compactLocalRows();
+        }
+        for (int pile = 0; pile < openingChipSlots.piles(column); pile++) {
+            perspectiveTable.prepareLocalPile(openingChipSlots.slot(column, pile),
+                    openingChipSlots.height(column, pile, plannedLocalChips[column]));
+        }
     }
 
     void shareBackgroundMusic(Music music) {
@@ -4703,8 +4752,18 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         mediaFrontend = frontend;
     }
 
-    void continuePreparationAnimation(float elapsed) {
+    void continuePreparationAnimation(float elapsed, int fps) {
         preparationAnimationTime = elapsed;
+        preparationStartedNanos = System.nanoTime();
+        preparationFramePeriod = fps > 0 ? 1f / fps : 0f;
+    }
+
+    private float preparationClock() {
+        // The first table frame can start immediately after swapping the lobby.
+        // Advance the bar to its presentation time, then follow wall time.
+        if (preparationStartedNanos == 0L) return preparationAnimationTime;
+        float age = (System.nanoTime() - preparationStartedNanos) * 1e-9f;
+        return preparationAnimationTime + Math.max(preparationFramePeriod, age);
     }
 
     void activateBackgroundMusic() {
@@ -7661,7 +7720,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
         }
         if (preparationModal) {
-            preparationAnimationTime += delta;
+            if (preparationStartedNanos == 0L) preparationAnimationTime += delta;
             drawPreparationOverlay();
         }
         if (!nestedTableModal) drawUiLayer();
@@ -8629,8 +8688,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         // and the rendered 3D backdrop warm.
         if (feltTexture == null || wantsSecret != secretFeltTexture
                 || !wantsSecret && !Objects.equals(loadedFelt, felt)) {
-            Texture replacement = loadFeltTexture(felt);
-            Texture previous = feltTexture;
+            GdxPreparedFelt replacement = loadFeltTexture(felt);
+            GdxPreparedFelt previous = feltTexture;
             feltTexture = replacement;
             if (previous != null) previous.dispose();
         }
@@ -8641,29 +8700,30 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
-    private Texture loadFeltTexture(String felt) {
+    private GdxPreparedFelt loadFeltTexture(String felt) {
         if (presentationSettings != null && presentationSettings.secretFelt()) {
             try {
                 Texture secret = GdxSecretFelt.texture();
                 secretFeltTexture = true;
-                return secret;
+                return new GdxPreparedFelt(secret);
             } catch (Exception failure) {
                 LOGGER.log(Level.WARNING,
                         "Unable to decode the original secret felt", failure);
             }
         }
         secretFeltTexture = false;
-        Texture normal = GdxPreparedFelt.load(felt);
-        feltTileSpan = GdxPreparedFelt.tileSpan(normal);
+        GdxPreparedFelt normal = mediaFrontend == null ? null : mediaFrontend.retainFelt(felt);
+        if (normal == null) normal = GdxPreparedFelt.load(felt);
+        feltTileSpan = normal.tileSpan();
         loadedFelt = felt;
         return normal;
     }
 
     private void drawFelt(float width, float height) {
         if (secretFeltTexture) {
-            batch.draw(feltTexture, 0f, 0f, width, height);
+            batch.draw(feltTexture.texture, 0f, 0f, width, height);
         } else {
-            batch.draw(feltTexture, 0f, 0f, width, height,
+            batch.draw(feltTexture.texture, 0f, 0f, width, height,
                     0f, 0f, width / feltTileSpan, height / feltTileSpan);
         }
     }
@@ -12447,7 +12507,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             preparePerspectivePocket();
             perspectiveTable.moveCamera(perspectiveBlend);
             perspectiveTable.setArtworkMode(requestedCardRenderingMode());
-            perspectiveTable.drawBackdrop(batch, feltTexture, secretFeltTexture, feltTileSpan,
+            perspectiveTable.drawBackdrop(batch, feltTexture.texture, secretFeltTexture, feltTileSpan,
                     Math.max(1, Gdx.graphics.getBackBufferWidth()),
                     Math.max(1, Gdx.graphics.getBackBufferHeight()), perspectiveBlend);
         } else if (perspectiveTable != null) {
@@ -18079,7 +18139,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         shapes.begin(ShapeRenderer.ShapeType.Filled);
         Gdx.gl.glEnable(GL20.GL_BLEND);
         GdxUiDialogStyle.drawPreparationDialog(shapes, layout,
-                preparationAnimationTime);
+                preparationClock());
         shapes.end();
 
         batch.begin();
@@ -33837,6 +33897,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(startupPresentationSpadeTexture);
         disposeSafely(perspectiveTable);
         disposeSafely(feltTexture);
+        for (FrameBuffer layer : tableChipPrintLayers) disposeSafely(layer);
         disposeSafely(avatarDefault);
         disposeSafely(avatarBot);
         disposeSafely(solidWhiteTexture);

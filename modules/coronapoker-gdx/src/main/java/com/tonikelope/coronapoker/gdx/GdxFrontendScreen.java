@@ -477,7 +477,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private NewGameTableDraft table = new NewGameTableDraft();
     private SpriteBatch batch;
     private ShapeRenderer shapes;
-    private Texture feltTexture;
+    private GdxPreparedFelt feltTexture;
     private float feltTileSpan;
     private boolean secretFeltTexture;
     private String loadedFelt;
@@ -1053,13 +1053,20 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     void refreshFeltFromSettings() {
         if (feltTexture == null || (presentationSettings.felt().equals(loadedFelt)
                 && presentationSettings.secretFelt() == loadedSecretFelt)) return;
-        Texture replacement = loadFeltTexture();
-        Texture previous = feltTexture;
+        GdxPreparedFelt replacement = loadFeltTexture();
+        GdxPreparedFelt previous = feltTexture;
         feltTexture = replacement;
         previous.dispose();
     }
 
-    private Texture loadFeltTexture() {
+    GdxPreparedFelt retainFelt(String name) {
+        if (feltTexture == null || secretFeltTexture || !name.equals(loadedFelt)) return null;
+        // An external replacement can change on disk between games.
+        if (Gdx.files.internal("images/tapete_" + name + ".jpg").file().isFile()) return null;
+        return feltTexture.retain();
+    }
+
+    private GdxPreparedFelt loadFeltTexture() {
         String felt = presentationSettings.felt();
         boolean secretRequested = presentationSettings.secretFelt();
         if (secretRequested) {
@@ -1068,15 +1075,15 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 secretFeltTexture = true;
                 loadedFelt = felt;
                 loadedSecretFelt = true;
-                return secret;
+                return new GdxPreparedFelt(secret);
             } catch (Exception failure) {
                 LOGGER.log(Level.WARNING,
                         "Unable to decode the original secret felt", failure);
             }
         }
         secretFeltTexture = false;
-        Texture normal = GdxPreparedFelt.load(felt);
-        feltTileSpan = GdxPreparedFelt.tileSpan(normal);
+        GdxPreparedFelt normal = GdxPreparedFelt.load(felt);
+        feltTileSpan = normal.tileSpan();
         loadedFelt = felt;
         loadedSecretFelt = false;
         return normal;
@@ -1084,9 +1091,9 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void drawFelt(float width, float height) {
         if (secretFeltTexture) {
-            batch.draw(feltTexture, 0f, 0f, width, height);
+            batch.draw(feltTexture.texture, 0f, 0f, width, height);
         } else {
-            batch.draw(feltTexture, 0f, 0f, width, height,
+            batch.draw(feltTexture.texture, 0f, 0f, width, height,
                     0f, 0f, width / feltTileSpan, height / feltTileSpan);
         }
     }

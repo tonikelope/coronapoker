@@ -50,8 +50,7 @@ final class GdxStandingChipMesh {
         }
     }
 
-    void append(FloatArray into, float x, float z, float diameter, float bottom,
-            float thickness, float rotation, boolean shadow) {
+    private Template template(float diameter, float rotation) {
         int key = Float.floatToIntBits(rotation);
         Template template = templates.get(key);
         if (template == null) {
@@ -59,6 +58,16 @@ final class GdxStandingChipMesh {
             templates.put(key, template);
         }
         if (template.diameter != diameter) template.resize(diameter, rotation);
+        return template;
+    }
+
+    void prepare(float diameter, float rotation) {
+        template(diameter, rotation);
+    }
+
+    void append(FloatArray into, float x, float z, float diameter, float bottom,
+            float thickness, float rotation, boolean shadow) {
+        Template template = template(diameter, rotation);
         int at = into.size;
         int offset = shadow ? 0 : SHADOW_VERTICES * STRIDE;
         into.addAll(template.vertices.items, offset, template.vertices.size - offset);
@@ -99,7 +108,7 @@ final class GdxStandingChipMesh {
         return level * CHIP_INDICES + (base && level > 0 ? SHADOW_INDICES : 0);
     }
 
-    static Mesh upload(Mesh mesh, FloatArray geometry, int chips, boolean base) {
+    static Mesh reserve(Mesh mesh, int chips, boolean base) {
         if (mesh == null || mesh.getMaxIndices() < firstIndex(chips, base)) {
             if (mesh != null) mesh.dispose();
             int capacity = Math.min(MAX_INDEXED_CHIPS, MathUtils.nextPowerOfTwo(chips));
@@ -110,6 +119,11 @@ final class GdxStandingChipMesh {
                             new VertexAttribute(Usage.Normal, 3, "a_normal")));
             mesh.setIndices(indices(capacity, base));
         }
+        return mesh;
+    }
+
+    static Mesh upload(Mesh mesh, FloatArray geometry, int chips, boolean base) {
+        mesh = reserve(mesh, chips, base);
         mesh.setVertices(geometry.items, 0, geometry.size);
         return mesh;
     }

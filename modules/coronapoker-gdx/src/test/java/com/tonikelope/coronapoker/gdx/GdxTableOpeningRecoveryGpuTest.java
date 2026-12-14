@@ -177,7 +177,8 @@ class GdxTableOpeningRecoveryGpuTest {
         private final ExecutorService worker;
         private final AtomicReference<Throwable> failure;
         private long deadline;
-        private int scenario;
+        private int scenario = -1;
+        private int feltHandle;
         private Attempt attempt;
         private CompletableFuture<CompletionStage<Void>> publication;
         private CompletableFuture<Void> cancellation;
@@ -210,7 +211,21 @@ class GdxTableOpeningRecoveryGpuTest {
                     attempt = new Attempt();
                     return;
                 }
-                if (scenario < 3) {
+                if (scenario == -1) {
+                    Object pending = field(shell, "pendingTableOpen");
+                    if (!interrupted && pending != null) {
+                        assertNull(field(pending, "table"), "Log setup and construction shared a frame");
+                        attempt.session.close();
+                        interrupted = true;
+                    } else if (interrupted && attempt.opening.isDone() && pending == null) {
+                        assertTrue(attempt.opening.isCompletedExceptionally());
+                        assertEquals(0, attempt.started.get());
+                        assertNull(field(shell, "table"));
+                        interrupted = false;
+                        attempt = null;
+                        scenario = 0;
+                    }
+                } else if (scenario < 3) {
                     interruptOpening();
                 } else if (scenario == 3 && attempt.opening.isDone()) {
                     attempt.opening.join();
@@ -257,6 +272,9 @@ class GdxTableOpeningRecoveryGpuTest {
                 if (scene == null) return;
                 assertFalse(publication.join().toCompletableFuture().isDone(), "Publication was not queued yet");
                 assertFalse(attempt.rendererOpening.isDone(), "The renderer already opened");
+                var felt = (GdxPreparedFelt) field(field(shell, "menu"), "feltTexture");
+                assertSame(felt, field(scene, "feltTexture"), "Reuploaded the lobby felt");
+                feltHandle = felt.texture.getTextureObjectHandle();
                 textures = fontTextures(scene);
                 interrupted = true;
                 if (scenario == 0) {
@@ -285,6 +303,7 @@ class GdxTableOpeningRecoveryGpuTest {
             assertTrue(attempt.rendererOpening.isCompletedExceptionally(), "Native opening barrier is unresolved");
             assertSame(field(shell, "menu"), Gdx.input.getInputProcessor());
             if (scenario == 2 && textures.stream().anyMatch(GL11C::glIsTexture)) return;
+            assertTrue(GL11C.glIsTexture(feltHandle), "Cancelling a table freed the frontend felt");
             for (int handle : textures) assertFalse(GL11C.glIsTexture(handle), "Opening texture was not released");
             System.out.printf("OPENING_RECOVERY scenario=%d released=%d queued_failed=true%n", scenario, textures.size());
             scenario++;
@@ -316,6 +335,7 @@ class GdxTableOpeningRecoveryGpuTest {
             }
             try {
                 shell.dispose();
+                assertFalse(GL11C.glIsTexture(feltHandle), "Shutdown leaked the shared felt");
                 assertTrue(attempt.rendererOpening.isCancelled());
                 assertTrue(attempt.opening.isCompletedExceptionally());
                 assertEquals(0, attempt.started.get());

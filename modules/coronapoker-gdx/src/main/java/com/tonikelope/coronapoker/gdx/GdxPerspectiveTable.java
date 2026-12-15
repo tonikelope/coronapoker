@@ -574,7 +574,6 @@ final class GdxPerspectiveTable implements Disposable {
     private GdxTableShaderPreparation shaderPreparation;
 
     void beginShaderPreparation() {
-        // Waiting for the first decoded face can span multiple loading frames.
         if (shaderPreparation != null || shader != null) return;
         shaderPreparation = GdxTableShaderPreparation.begin(VERTEX, GdxFlyingChipBatch.VERTEX, FRAGMENT);
     }
@@ -583,17 +582,23 @@ final class GdxPerspectiveTable implements Disposable {
         standingChipGeometry.prepare(diameter, rotation);
     }
 
-    void prepareStandingChipLayer(Texture[] faces) {
-        if (visiblePileCount == 0 || backdrop == null) return;
-        // Exercise the real MSAA and resolve passes before the first swap.
-        // Reuse the opening background as scratch, never as the live table.
+    void prepareOpeningLayers(Texture[] faces, Runnable drawPocket) {
+        // Exercise the card and chip passes in the existing offscreen target.
+        // Invalidate its contents even if the opening stack is empty.
         saveBackdropTarget();
         backdropFelt = null;
         try {
             backdrop.begin();
-            drawStandingChipRack(faces, 1f, Color.WHITE, 0f);
-            backdrop.end();
+            try {
+                drawStandingChipRack(faces, 1f, Color.WHITE, 0f);
+                drawPocket.run();
+            } finally {
+                backdrop.end();
+            }
         } finally {
+            // The loading pass must leave no clickable cards behind.
+            for (GdxCardPickMesh pick : pocketPicks) pick.triangles.clear();
+            pocketAnchorZ = Float.NaN;
             restoreBackdropTarget();
         }
     }
@@ -609,9 +614,8 @@ final class GdxPerspectiveTable implements Disposable {
     }
 
     void prepareCardComposite() {
-        if (Gdx.graphics.getBufferFormat().samples >= 2 && GdxSharedGlPipelinePreparation.supported()) {
-            composites.batch(GdxCardShell.Resolve.CARD_SILHOUETTE);
-        }
+        // Pocket cards use this pass even when the window has no MSAA.
+        composites.batch(GdxCardShell.Resolve.CARD_SILHOUETTE);
     }
 
     boolean shaderPreparationComplete() {

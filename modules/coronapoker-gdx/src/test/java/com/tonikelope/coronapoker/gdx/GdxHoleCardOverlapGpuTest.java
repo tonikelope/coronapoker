@@ -31,6 +31,8 @@ import org.lwjgl.glfw.GLFW;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static com.tonikelope.coronapoker.gdx.GdxHoleCardOverlapGpuTest.Appearance.ACTIVE;
 import static com.tonikelope.coronapoker.gdx.GdxHoleCardOverlapGpuTest.Appearance.DIMMED;
@@ -77,6 +79,7 @@ final class GdxHoleCardOverlapGpuTest {
 
     private static void verifyView(Path dir, ModMediaCatalog media, boolean perspective) throws Exception {
         try (var prefs = new PreferencesService(dir.resolve(perspective ? "3d.properties" : "2d.properties"))) {
+            prefs.start();
             prefs.properties().setProperty("gdx_table_view", perspective ? "3d" : "2d");
             prefs.properties().setProperty("baraja", "overlap");
             prefs.properties().setProperty("musica", "false");
@@ -88,12 +91,26 @@ final class GdxHoleCardOverlapGpuTest {
                     new GdxGameLogSink(), prefs, null, settings);
             try {
                 table.create();
+                Object renderer = field("perspectiveTable").get(table);
+                assertNotNull(renderer, "Both starting views must prepare the renderer before handoff");
+                Object shader = resource(renderer, "shader");
+                Object backdrop = resource(renderer, "backdrop");
+                Object pocketLayer = resource(resource(renderer, "pocketShell"), "layer");
+                for (var pick : (GdxCardPickMesh[]) resource(renderer, "pocketPicks")) {
+                    assertEquals(0, pick.triangles.size, "Warmup must leave no clickable cards");
+                }
+                assertEquals(0f, field("perspectiveTravel").getFloat(table));
                 table.resize(WIDTH, HEIGHT);
                 if (perspective) field("perspectiveTravel").setFloat(table, 1f);
                 table.acceptEvent(new TableVisualEvent.PreparationStatus(2L,
                         TableVisualEvent.PreparationStatus.Phase.READY), new CompletableFuture<>());
                 table.render();
                 assertEquals(perspective, field("perspectiveActive").getBoolean(table));
+                verifyViewRoundTrip(table, perspective);
+                assertSame(renderer, field("perspectiveTable").get(table));
+                assertSame(shader, resource(renderer, "shader"));
+                assertSame(backdrop, resource(renderer, "backdrop"));
+                assertSame(pocketLayer, resource(resource(renderer, "pocketShell"), "layer"));
                 var draw = CoronaPokerGdxTable.class.getDeclaredMethod("drawHoleCards", boolean.class);
                 draw.setAccessible(true);
 
@@ -126,6 +143,30 @@ final class GdxHoleCardOverlapGpuTest {
                 table.dispose();
             }
         }
+    }
+
+    private static Object resource(Object owner, String name) throws ReflectiveOperationException {
+        Field field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        Object value = field.get(owner);
+        assertNotNull(value, name);
+        return value;
+    }
+
+    private static void verifyViewRoundTrip(CoronaPokerGdxTable table, boolean perspective)
+            throws ReflectiveOperationException {
+        Method toggle = CoronaPokerGdxTable.class.getDeclaredMethod("toggleTableView");
+        toggle.setAccessible(true);
+        Field travel = field("perspectiveTravel");
+        // Both draws share the same positive delta in this application frame.
+        toggle.invoke(table);
+        table.render();
+        float moved = travel.getFloat(table);
+        assertTrue(moved > 0f && moved < 1f, "The first frame must move the camera");
+        toggle.invoke(table);
+        table.render();
+        assertEquals(perspective ? 1f : 0f, travel.getFloat(table), 1e-6f);
+        assertEquals(perspective, field("perspectiveActive").getBoolean(table));
     }
 
     private static void verifyConcealedDeal(CoronaPokerGdxTable table, GdxTableViewState state,

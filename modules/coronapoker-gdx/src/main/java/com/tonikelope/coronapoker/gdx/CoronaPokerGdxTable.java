@@ -3852,12 +3852,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 2 -> advanceCreationStep(createNextTableChromeResource());
             case 3 -> advanceCreationStep(createNextCardAndChipResource());
             case 4 -> {
-                if (creationCardIndex == 0 && GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())
-                        && GdxTableShaderPreparation.supported()) {
-                    perspectiveRenderer().beginShaderPreparation();
-                }
                 if (createNextCardFace()) {
-                    if (perspectiveTable != null && presentationSettings != null) {
+                    if (presentationSettings != null) {
                         GdxPerspectiveTable.prepareStandingChipPipeline(presentationSettings.actualMsaaSamples());
                     }
                     finishCreationPhase();
@@ -4202,6 +4198,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             case 1 -> rabbitCardBack = cardTexture("images/bugs2.png");
             case 2 -> {
+                // Both views are selectable on the first live frame. Let the driver
+                // link the perspective programs while the chip textures upload.
+                if (GdxTableShaderPreparation.supported()) {
+                    perspectiveRenderer().beginShaderPreparation();
+                }
                 flyingChips = new Texture[4];
                 stackedChipFaces = new Texture[4]
                         [STACK_CHIP_ROTATION_VARIANTS];
@@ -4612,49 +4613,33 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                             GdxAppearanceOptions.shuffleMotion(settings), deckCardAspect(liveDeck));
                 }
             }
-            case 9 -> {
-                if (GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
-                    preparePerspectivePocket();
-                }
-            }
+            // Prepare both views regardless of the initial camera setting.
+            // These passes use offscreen targets and never advance the transition.
+            case 9 -> preparePerspectivePocket();
             case 10 -> {
-                if (perspectiveTable != null) {
-                    if (!perspectiveTable.shaderPreparationComplete()) return false;
-                    perspectiveTable.prepareShader();
-                }
+                if (!perspectiveTable.shaderPreparationComplete()) return false;
+                perspectiveTable.prepareShader();
             }
             case 11 -> {
-                if (perspectiveTable != null) {
-                    layoutPerspectiveTable(deckCardHeight(communityCardWidth()));
-                    perspectiveTable.prepareSurface();
-                    if (GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
-                        perspectiveTable.setArtworkMode(requestedCardRenderingMode());
-                        perspectiveTable.renderBackdrop(feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
-                                printedOnCloth(), Math.max(1, Gdx.graphics.getBackBufferWidth()),
-                                Math.max(1, Gdx.graphics.getBackBufferHeight()));
-                    }
-                }
+                layoutPerspectiveTable(deckCardHeight(communityCardWidth()));
+                perspectiveTable.prepareSurface();
+                perspectiveTable.setArtworkMode(requestedCardRenderingMode());
+                perspectiveTable.renderBackdrop(feltTexture.texture, logo, secretFeltTexture, feltTileSpan,
+                        printedOnCloth(), Math.max(1, Gdx.graphics.getBackBufferWidth()),
+                        Math.max(1, Gdx.graphics.getBackBufferHeight()));
             }
             case 12 -> {
-                if (perspectiveTable != null) perspectiveTable.prepareCardComposite();
-                if (perspectiveTable != null && Gdx.graphics.getBufferFormat().samples >= 2
-                        && GdxSharedGlPipelinePreparation.supported()) {
+                perspectiveTable.prepareCardComposite();
+                if (Gdx.graphics.getBufferFormat().samples >= 2 && GdxSharedGlPipelinePreparation.supported()) {
                     prepareFoldDraw();
                 }
             }
             case 13 -> {
-                if (perspectiveTable != null && GdxAppearanceOptions.perspectiveTable(tableSettingsProperties())) {
-                    if (!prepareOpeningChipColumn(creationChipColumn)) return false;
-                    if (++creationChipColumn < GdxChipDenominations.COLUMN_COUNT) return false;
-                }
+                if (!prepareOpeningChipRack()) return false;
             }
             case 14 -> {
-                if (openingChipSlots != null) {
-                    if (creationChipColumn == GdxChipDenominations.COLUMN_COUNT) {
-                        perspectiveTable.prepareStandingChipLayer(tableChipFaces);
-                    }
-                    openingChipSlots = null;
-                }
+                perspectiveTable.prepareOpeningLayers(tableChipFaces, this::prepareOpeningPocket);
+                openingChipSlots = null;
                 creationComplete = true;
                 return true;
             }
@@ -4693,26 +4678,47 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
-    private boolean prepareOpeningChipColumn(int column) {
-        // One colour can fill most of the rack. Yield between piles without
-        // charging empty slots or fast machines an extra frame per pile.
-        long start = System.nanoTime();
-        if (creationChipPile == 0) beginOpeningChipColumn(column);
-        int piles = openingChipSlots.piles(column);
-        float diameter = tableChipDiameter;
-        while (creationChipPile < piles) {
-            int pile = creationChipPile++;
-            int slot = openingChipSlots.slot(column, pile);
-            int count = openingChipSlots.height(column, pile, plannedLocalChips[column]);
-            if (count > 0) {
-                perspectiveTable.addStandingChipPile(false, slot, pile, column, seats[0].name.hashCode(),
-                        localPileX(slot), localPileY(slot), count, diameter, GdxTableChipRack.thickness(diameter),
-                        GdxTableChipRack.localDepthSway(viewport.getWorldHeight()), null, 0);
+    private void prepareOpeningPocket() {
+        // Use the real opening footprint at the flat end of the camera path.
+        // A pair of backs needs no hand, reveal state or gameplay events.
+        Texture back = defaultCardBack;
+        perspectiveTable.beginPocketPair();
+        try {
+            for (int slot = 0; slot < 2; slot++) {
+                LiveCardPlacement card = liveHolePlacement(seats[0], slot);
+                perspectiveTable.drawPocket(back, back, card.x, card.y, card.width, card.height,
+                        -card.rotation, false, 1f, slot);
             }
-            if (creationChipPile < piles && System.nanoTime() - start >= OPENING_CHIP_BUDGET_NANOS) return false;
+        } finally {
+            perspectiveTable.endPocketPair(false);
         }
-        creationChipPile = 0;
-        return true;
+    }
+
+    private boolean prepareOpeningChipRack() {
+        // Share one frame budget across columns. A small or empty column
+        // need not delay handoff, and a large stack can yield between piles.
+        long start = System.nanoTime();
+        while (creationChipColumn < GdxChipDenominations.COLUMN_COUNT) {
+            int column = creationChipColumn;
+            if (creationChipPile == 0) beginOpeningChipColumn(column);
+            int piles = openingChipSlots.piles(column);
+            while (creationChipPile < piles) {
+                int pile = creationChipPile++;
+                int slot = openingChipSlots.slot(column, pile);
+                int count = openingChipSlots.height(column, pile, plannedLocalChips[column]);
+                if (count > 0) {
+                    perspectiveTable.addStandingChipPile(false, slot, pile, column, seats[0].name.hashCode(),
+                            localPileX(slot), localPileY(slot), count, tableChipDiameter,
+                            GdxTableChipRack.thickness(tableChipDiameter),
+                            GdxTableChipRack.localDepthSway(viewport.getWorldHeight()), null, 0);
+                }
+                if (creationChipPile < piles && System.nanoTime() - start >= OPENING_CHIP_BUDGET_NANOS) return false;
+            }
+            creationChipPile = 0;
+            creationChipColumn++;
+            if (System.nanoTime() - start >= OPENING_CHIP_BUDGET_NANOS) break;
+        }
+        return creationChipColumn == GdxChipDenominations.COLUMN_COUNT;
     }
 
     void shareBackgroundMusic(Music music) {

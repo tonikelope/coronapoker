@@ -9,7 +9,7 @@ import org.lwjgl.system.MemoryStack;
 
 import static org.lwjgl.opengl.GL30C.*;
 
-/** Warms standing and flying chips and the first local deal during 3D table loading. */
+/** Warms chip, shadow and card passes for both initial table views. */
 final class GdxStandingChipPipelinePreparation {
     private static final int SIZE = 64;
     private static GLCapabilities warmedContext;
@@ -18,10 +18,12 @@ final class GdxStandingChipPipelinePreparation {
     private GdxStandingChipPipelinePreparation() {}
 
     static void begin(int requestedSamples, String vertexSource, String fragmentSource) {
-        if (requestedSamples < 2 || !GdxSharedGlPipelinePreparation.supported()) return;
+        if (!GdxSharedGlPipelinePreparation.supported()) return;
         GLCapabilities capabilities = GL.getCapabilities();
-        int samples = Math.min(requestedSamples, glGetInteger(GL_MAX_SAMPLES));
-        if (samples < 2 || capabilities == warmedContext && samples == warmedSamples) return;
+        // The window still needs the projected print and card composite with MSAA off.
+        int granted = Math.min(requestedSamples, glGetInteger(GL_MAX_SAMPLES));
+        int samples = granted < 2 ? 0 : granted;
+        if (capabilities == warmedContext && samples == warmedSamples) return;
         String vertex = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode, vertexSource);
         String fragment = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependFragmentCode, fragmentSource);
         String flying = GdxSharedGlPipelinePreparation.withPrefix(ShaderProgram.prependVertexCode,
@@ -207,7 +209,8 @@ final class GdxStandingChipPipelinePreparation {
 
     private static void attach(int id, int attachment, int format, int samples) {
         glBindRenderbuffer(GL_RENDERBUFFER, id);
-        glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, format, SIZE, SIZE);
+        if (samples == 0) glRenderbufferStorage(GL_RENDERBUFFER, format, SIZE, SIZE);
+        else glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples, format, SIZE, SIZE);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachment, GL_RENDERBUFFER, id);
     }
 

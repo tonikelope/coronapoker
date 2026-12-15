@@ -128,27 +128,30 @@ future releases upgrade the existing installation cleanly.
 
 ## Release integration
 
-`polishfinish` treats the Windows installer as a required release artifact,
-not as a replacement for the portable package. For every release:
+Prepare the portable builds and Windows installer from the same revision.
+Run the [component checks](../../docs/TESTING.md#component-checks-outside-the-scenario-schedule)
+first. Start the packaging step with fresh module build directories.
 
-1. Run `tools/build/build-platform-jars.ps1` to build and verify the five
-   platform JARs in `target/release-<version>/`. The Windows x64 build also
-   remains at `target/CoronaPoker_<version>.jar`. Prepare `chilean_mod.zip`
-   (carry forward the verified official asset when the MOD is unchanged).
-2. Run `tools/windows/build-release-installer.ps1` to download and verify the
-   current JDK 25 when the verified local `.toolchains` cache is absent or
-   stale, and build
-   `CoronaPoker_<version>_Windows_x64_Setup.exe` from that exact JAR.
-3. Verify the embedded JAR hash, Java 25 runtime, native icon and metadata,
-   updater layout, language resources, installer hash and signing status.
-4. Publish and remotely verify all platform JARs, the installer and the MOD
-   before deleting local build output.
-5. Archive useful audit evidence, then remove the entire root `target`,
-   module build outputs, downloaded JDK archives, extracted toolchains,
-   staging images and temporary previews. Final publication cleanup also
-   removes the local JARs and installers. For intermediate tests, keep
-   the current Windows JAR in `target` until final publication.
-6. Keep only the newest public GitHub release and the historical 24.10
-   release, after verifying the new release. Preserve historical Git tags.
+1. Run `.\tools\build\build-platform-jars.ps1` from the repository root.
+   It verifies the native payloads of all five JARs, writes them under
+   `target/release-<version>/` and records names, sizes and SHA-256 values
+   in `artifacts.json`. The Windows JAR also goes to `target/CoronaPoker_<version>.jar`.
+2. Obtain the exact `chilean_mod.zip` for this release. For an unchanged
+   MOD, compare its size and SHA-256 with the previous published asset.
+   Pass that file to `build-release-installer.ps1` as shown above. The
+   installer uses its digest to check optional MOD downloads.
+3. Check that the packaged `app/CoronaPoker.jar` matches the Windows JAR.
+   Verify the Java 25 runtime, launcher, icons, language selection,
+   per-user installation, updater paths and signing status.
+4. Generate `SHA256SUMS.txt` for the five JARs, the installer and the MOD.
+   Check the names, sizes and SHA-256 digests of all eight uploaded files
+   before publishing. Retain the manifest and verification reports.
+5. After verification, remove generated archives, trial JARs, module outputs
+   and installer staging from this build. Preserve `target/mod`, the
+   `.m2/repository` cache and the verified `.toolchains/windows-installer-jdk25`
+   cache. If a staging tree links to a shared cache, detach the link before
+   removing the tree.
+6. Once the new public release has been verified, retain it and the
+   historical 24.10 release. Preserve the existing Git tags.
 
 </div>

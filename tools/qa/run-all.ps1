@@ -50,9 +50,9 @@ Usage:
 Commands:
   build      Clean package only. Skip tests and leave the runnable JAR
   test       Default. Clean build + product module and architecture tests
-  extended   Run test, then the slow replayable non-bot QA lane
+  extended   Run test, then fast and slow qa-all regressions
   scenarios  Run only the unified GDX scenario catalogue
-  all        Run extended, then scenarios (complete release command)
+  all        Run extended, then the selected scenario schedule
   list       Print the executable GDX scenario catalogue
   help       Show this help
 
@@ -71,7 +71,7 @@ stress 50 sustained + 3 extreme. Network severity is identical in every mode.
 Options:
   -Scenario <name>       Run only one GDX scenario and its mapped tests
   -Seed <long>           Replay a scenario base seed
-  -IncludeBots           Add statistical bot QA to extended or all
+  -IncludeBots           Add qa-bots to extended or all (qa-bot-quality is separate)
   -WanSoakHands         Override sustained WAN hands per backend (2..1000)
   -WanExtremeHands      Override extreme WAN hands per backend (2..1000)
   -RandomConditionHands Initial hand budget for chance-gated scenarios
@@ -81,7 +81,8 @@ Options:
   -Help                  Show this help
 
 The command stops on the first failed stage and preserves its exit code.
-The runnable JAR is left in target\. Scenario evidence is stored below
+Build, test, extended and all publish the runnable JAR in target\.
+GPU, standalone updater and Node.js tests run separately. Scenario evidence is stored below
 target\certification\ and the overall run summary below target\qa\.
 
 Requires Windows PowerShell, JDK 17+ and Maven 3+. The tool detects and prints
@@ -396,7 +397,7 @@ if ($runsExtended) {
             "-Dmaven.repo.local=$($mavenRepo.Replace('\', '/'))",
             'test', '-Pqa-bots'
         )
-        Invoke-QaStage 'Statistical bot-quality QA' {
+        Invoke-QaStage 'Bot regressions and matchups (qa-bots)' {
             & $maven @botArgs
         }
     }

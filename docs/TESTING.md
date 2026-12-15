@@ -29,7 +29,7 @@ Run commands from the repository root.
 |---|---|---|
 | Build a runnable JAR without tests | `.\qa.cmd build` | Clean product package with tests skipped |
 | Run the normal code gate | `.\qa.cmd test` | Clean product build plus product and architecture tests |
-| Add every replayable non-bot QA test | `.\qa.cmd extended` | `test`, then the slow extended `qa-all` lane |
+| Run the broader regression suite | `.\qa.cmd extended` | `test`, then `qa-all` in `tools/qa` |
 | Check the critical gameplay subset | `.\qa.cmd scenarios quick` | Selected GDX scenarios once with short internal loads |
 | Run the complete gameplay catalogue once | `.\qa.cmd scenarios fast` | Every mapped GDX scenario method once with short internal loads |
 | Run the normal release gate | `.\qa.cmd all balanced` | Product tests, extended QA and every scenario once with deeper internal loads |
@@ -52,7 +52,7 @@ Useful focused commands:
 # Replay that selection from a recorded base seed.
 .\qa.cmd scenarios fast -Scenario spectator-rebuy-cycle -Seed 42
 
-# Add the separate statistical bot-quality lane.
+# Add bot regressions and statistical matchups with qa-bots.
 .\qa.cmd extended -IncludeBots
 
 # Show all public options without running anything.
@@ -60,6 +60,31 @@ Useful focused commands:
 ```
 
 ![CoronaPoker testing and certification flow](diagrams/testing-certification-flow.png)
+
+## Component checks outside the scenario schedule
+
+Run these commands from the repository root for a rendering release without
+gameplay scenarios. Stop if a command fails. The first step also installs this
+checkout's modules into the local Maven cache. Reuse that cache in step two.
+
+```powershell
+.\qa.cmd extended
+mvn -f modules/pom.xml -pl coronapoker-gdx -Pqa-gpu test
+mvn -f coronaupdater/pom.xml test
+node --test tools/qa/poker-video-player.test.mjs tools/qa/poker-stats-zoom.test.mjs
+```
+
+The last command needs Node.js with the built-in test runner. It checks the
+video player and statistics viewer. Keep the results for each command.
+The central `qa.cmd` summary covers only the stages started by that invocation.
+For release packages, verify the [platform JARs](../tools/build/build-platform-jars.ps1)
+and the [Windows installer](../packaging/windows/README.md#release-integration)
+against the same revision.
+
+For a Maven-only workflow, replace the first command with `mvn clean install`
+and then `mvn -f tools/qa/pom.xml -Pqa-all test`. A standalone product
+`package` or `verify` builds the JAR but leaves previously installed dependencies
+in place. Reinstall after changing shared code or switching branches.
 
 ## Requirements and generated state
 
@@ -73,8 +98,9 @@ Useful focused commands:
   JAR, test homes, reports and logs.
 
 The public runners search for `mvnw.cmd`, Maven on `PATH`, and then the standard
-Apache NetBeans Maven installation. They print the selected Maven and Java
-versions before starting work. Maven still honours its normal `settings.xml`
+Apache NetBeans Maven installation. The root `qa.cmd` launcher prints the Maven and Java
+versions before building or testing. Help and catalogue listings exit before
+Maven discovery. Maven still honours its normal `settings.xml`
 for mirrors, proxies and credentials.
 
 Tests do not depend on the user's game configuration, MOD, database or language.
@@ -86,7 +112,7 @@ Temporary game homes stay below ignored build output.
 checkout-local Maven cache, stops at the first failed stage, preserves the exit
 code and writes a central summary.
 
-| Action | Product build and tests | Extended non-bot QA | GDX scenarios | Runnable JAR |
+| Action | Product build and tests | Extended QA | GDX scenarios | Runnable JAR |
 |---|---:|---:|---:|---:|
 | `build` | Build only, tests skipped | No | No | Yes |
 | `test` | Yes | No | No | Yes |
@@ -132,7 +158,7 @@ remain visible for explicit review.
 
 ## The four validation layers
 
-| Layer | Proves | Public entry point |
+| Layer | Coverage | Public entry point |
 |---|---|---|
 | Product tests | Rules, networking, storage, security, GDX contracts and architecture | `.\qa.cmd test` |
 | Extended QA | Large replayable regressions kept outside the product reactor | `.\qa.cmd extended` |
@@ -141,7 +167,8 @@ remain visible for explicit review.
 
 The layers are complementary. Headless campaigns do not run a complete GDX
 table lifecycle. Scenario certification does not silently run product or
-extended tests. Use `all` when one command should compose those three stages.
+extended tests. Use `all` for product tests, extended QA and gameplay scenarios.
+Run headless campaigns, GPU tests, updater tests and Node.js checks separately.
 
 ## GDX scenario certification
 
@@ -159,6 +186,23 @@ The lower-level entry point exposes schedule overrides and continuation:
 
 ```powershell
 .\tools\qa\certify.cmd -Mode balanced
+```
+
+### Inspect the schedule without playing a hand
+
+| Selection | Scenario keys | Mapped methods per pass |
+|---|---:|---:|
+| Full catalogue | 48 | 148 |
+| Quick subset | 12 | 40 |
+
+Each line in the listing represents one mapped method. A key can span several
+methods or backends. Listing does not compile the reactor, start a table or
+multiply the results by the number of passes.
+
+```powershell
+.\qa.cmd list
+.\tools\qa\certify.cmd -Mode quick -ListOnly
+.\tools\qa\certify.cmd -Scenario wan-congestion -ListOnly
 ```
 
 ### Mode defaults
@@ -230,7 +274,10 @@ Examples:
 
 When no seed is supplied, the runner generates and prints a fresh base seed.
 Each scheduled method receives a deterministic derived seed. The report stores
-both values.
+both values. Keep the revision and the full command with the reports. For
+example, after a failure in stress pass three, use `-StartAtRepeat 3` and
+`-StartAtScenario` with the original base seed and schedule. A new targeted
+run starts at pass one.
 
 The seed controls cards, seating, bot choices, automated straddles, recovery
 seating and observable cinematic selection. Keys, proofs, nonces, IVs and other
@@ -238,8 +285,9 @@ security entropy remain cryptographically random and may differ on replay.
 They do not change the functional scenario path.
 
 On failure, first replay the same scenario key with the recorded base seed.
-Catalogue ordinals are stable, so the targeted run receives the same derived
-method seed as the complete run:
+Use the same revision, mode, pass number and overrides. Filtering by key
+preserves the full catalogue ordinal. In a repeated schedule each pass has
+its own ordinal range. The following example replays a first-pass failure.
 
 ```powershell
 .\qa.cmd scenarios fast -Scenario spectator-rebuy-cycle -Seed 42
@@ -321,10 +369,10 @@ Extended QA is opt-in. The recommended direct reactor commands are:
 # Product gate plus fast deterministic extended QA.
 mvn -f tools/reactor/pom.xml verify
 
-# Fast and slow replayable non-bot QA.
+# Fast and slow replayable QA excluding bot campaigns.
 mvn -f tools/reactor/pom.xml verify -P qa-all
 
-# Slow non-bot tests only.
+# Slow tests excluding the bot-campaign tag.
 mvn -f tools/reactor/pom.xml verify -P qa-heavy
 
 # Focused cryptographic or real-socket slow lanes.
@@ -342,14 +390,19 @@ mvn -f tools/reactor/pom.xml verify -P qa-headless-all
 | Profile | Selection |
 |---|---|
 | default or `qa-fast` | Deterministic tests not tagged `slow` |
-| `qa-heavy` | Slow non-bot tests |
+| `qa-heavy` | Slow tests excluding `bot-campaign` |
 | `qa-crypto` | Slow cryptographic tests only |
 | `qa-network` | Slow real-socket stall integration only |
 | `qa-protocol-sim` | Seeded protocol and lifecycle campaigns |
 | `qa-headless-all` | All non-visual integrity checks except bot quality and the environment-specific ACL smoke |
-| `qa-all` | Fast and slow replayable QA except bot quality |
+| `qa-all` | Fast and slow replayable QA excluding `bot-campaign` |
 | `qa-bots` | Bot and simulator regressions, statistical matchups, evaluator parity and bot game-flow smoke |
 | `qa-bot-quality` | Extended HARD campaign for all profiles and table sizes from 2 to 10 |
+
+`.\qa.cmd extended -IncludeBots` and `.\qa.cmd all -IncludeBots` add
+`qa-bots`. The longer `qa-bot-quality` campaign has its own profile and
+requires a separate invocation. See the [bot guide](BOTS.md) for the
+different statistical checks.
 
 The focused profiles overlap with the aggregate lanes. Do not run `qa-fast`
 immediately before `qa-all` unless the duplicated work is intentional.
@@ -454,10 +507,10 @@ their source and validating their payload, without changing expulsion authority.
 | Normal release | `.\qa.cmd all balanced` |
 | Release without gameplay scenarios | `.\qa.cmd extended`, affected component checks and release artifact verification |
 
-Automation proves rules, conservation, protocol agreement, persistence,
-recovery, command and event wiring, and socket or process lifecycle. It does not
-certify subjective rendering quality, exact pixels, physical audio devices,
-real Internet or NAT behaviour, or every operating-system display setup.
+Automated checks cover rules, conservation, protocol agreement, persistence,
+recovery, input and socket or process lifecycles. GPU tests compare selected
+pixels and geometry. Review visual quality, frame pacing, physical audio,
+real Internet connections and platform-specific display modes separately.
 
 ### Network lifecycle coverage
 
@@ -483,8 +536,10 @@ existing one cannot observe the failure or enforce its ordering.
 Every public runner returns zero only when all requested work passes.
 `qa.cmd` and the certifier stop on the first failed stage or scenario method.
 
-For Maven, trust test totals, `BUILD SUCCESS` or `BUILD FAILURE`, and the process
-exit code. Integration tests intentionally emit extensive informational logs.
+For Maven, compare test totals, the build result and the process exit code.
+Inspect `target/surefire-reports/TEST-*.xml` under each module for actual
+discovery. Check that the selected class or method ran, especially when using
+`-Dsurefire.failIfNoSpecifiedTests=false` across modules. Integration tests intentionally emit extensive informational logs.
 Negative tests can also emit warnings while successfully proving rejection.
 
 The certifier prints its mode, base seed, scheduled method count, complete-pass
@@ -511,9 +566,11 @@ classify a genuine isolated failure as environmental without evidence.
 - Root `target` contains the runnable JAR and central QA reports.
 - `tools/qa/target` contains extended QA output and isolated test homes.
 
-Use `mvn clean` for product output and
-`mvn -f tools/reactor/pom.xml clean` for extended QA output. Do not remove
-reports while a build, certification run or game process is using them.
+Archive reports before another clean build. The product clean phase also
+removes older and trial JARs matching `CoronaPoker-*.jar` or `CoronaPoker_*.jar`
+in the distribution directory. It preserves the current version's canonical
+JAR until the new archive is ready. Keep any trials you need outside that
+directory. Preserve `target/mod` and the Maven and installer tool caches.
 
 ## Poker-video integration checks
 
@@ -569,16 +626,33 @@ process-wide GLFW callbacks and native state. After running `qa.cmd test` or
 mvn -f modules/pom.xml -pl coronapoker-gdx -Pqa-gpu test
 ```
 
-The profile runs four GPU certification classes in hidden windows with audio
-disabled. Ordinary product tests and gameplay certification leave this profile
+The `qa-gpu` profile selects certification tests matching `**/*Gpu*Test.java`.
+Each class runs in its own JVM. Check the Surefire summary for the classes
+that ran. Ordinary product tests and gameplay certification leave this profile
 off.
 
 | GPU test | Coverage |
 |---|---|
-| `GdxCardSmaaGpuCertificationTest` | Card shader and antialiasing output |
-| `GdxCommunityTurn2DGpuTest` | Both directions of the 2D flip and the resting artwork and footprint |
-| `GdxChipOcclusionGpuTest` | Chip occlusion and depth ordering in the 3D renderer |
-| `GdxPerspectivePocketGpuTest` | Peek drag across both covered 3D cards, stable card backs during Rabbit Hunting and while hovering its hand label, and private peek before public reveal |
+| `GdxCardSmaaGpuCertificationTest` | Edge pixels, artwork filtering and tilted card alignment |
+| `GdxChipOcclusionGpuTest` | Depth ordering for chip stacks and chip flights |
+| `GdxCommunityTurn2DGpuTest` | Both flip directions and the final footprint of community cards |
+| `GdxFinalSummaryNoticeGpuTest` | Avatars and modal server notices at the end of a game |
+| `GdxFrontendSettingsGpuTest` | Settings input in the menu and lobby, and image viewer focus |
+| `GdxHoleCardOverlapGpuTest` | Overlap, dimming, first-frame camera motion and resource reuse from either view |
+| `GdxModalBackdropPixelGpuTest` | Physical coordinates for cached and nested backdrop blur |
+| `GdxPerspectivePocketGpuTest` | Private peek, covered cards and auto-call input |
+| `GdxRebuyAmountGpuTest` | Rebuy input and countdown presentation |
+| `GdxRetiredTableShutdownGpuTest` | Shutdown while a table is awaiting audio handoff |
+| `GdxScreenshotPreviewGpuTest` | Physical preview size and adjacent texture reuse |
+| `GdxScreenshotReadbackGpuTest` | Captured frame identity and changes in capture size |
+| `GdxShuffleDeckWarmupGpuTest` | Opening chip stacks, card backs and uploaded deck reuse |
+| `GdxShuffleDepthGpuTest` | Colour samples and depth writes during the full shuffle |
+| `GdxTableOpeningRecoveryGpuTest` | Scene disposal after a failed or cancelled table opening |
+
+For a camera change, start a fresh table in each view. Compare the first
+switch with later switches, with MSAA enabled and disabled. Measure the first
+frame, the longest frame interval and the full transition separately. Check
+loading time too. The resource reuse test makes no hardware timing assertions.
 
 `GdxCommunityStreetDealTest` checks the flop stack, the flight and flip
 timing, and the animation durations against the dealer barrier.

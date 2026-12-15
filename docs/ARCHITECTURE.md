@@ -57,6 +57,20 @@ the dealer, player controllers, network peers, transport, database adapters and
 the renderer-neutral table bridge. The GDX module contains no second poker
 engine.
 
+### Preparing the first view change
+
+`GdxApplicationShell` advances table creation in steps while the lobby remains
+visible. `CoronaPokerGdxTable` prepares both views, including the perspective
+programs, surface, chip stacks and card layers. On supported drivers, shader
+preparation overlaps chip texture uploads. The opening pass uses the existing
+offscreen background and two card backs. It clears the temporary pick geometry
+and invalidates the background before play.
+
+The saved view selects the initial camera position. Both views reuse the
+prepared renderer. Resizing, changing the deck or changing a stack can still
+require layout or buffer updates. The startup presentation has its own shorter
+creation path. See the [GPU checks](TESTING.md#table-rendering-and-audio-checks).
+
 ## Table boundary
 
 The table boundary lives under

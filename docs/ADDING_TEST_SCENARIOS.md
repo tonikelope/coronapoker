@@ -188,6 +188,17 @@ applies to the functional path, not byte-for-byte cryptographic identity.
 
 ## 8. Validate from narrow to broad
 
+Check the new mapping first. This resolves the key and its Java methods
+without starting a scenario. Use a real key in place of `your-scenario`.
+
+```powershell
+.\tools\qa\certify.cmd -Scenario your-scenario -ListOnly
+```
+
+Update the [schedule counts](TESTING.md#inspect-the-schedule-without-playing-a-hand)
+when the number of keys or methods changes. Check both the full and quick
+listings, as a new method on an existing quick key changes both totals.
+
 Run the focused method first. Clear the default GDX certification-tag
 exclusion and use the method seed from the scenario report when replaying
 outside the runner.
@@ -201,7 +212,10 @@ mvn -f modules/pom.xml -pl coronapoker-gdx -am test `
   '-Dcoronapoker.qa.scenarioSeed=42'
 ```
 
-Run the exact scenario key with a known base seed:
+When using the wrapper, pass the recorded `BaseSeed`. Direct JUnit replay
+uses the row's derived `Seed` in both properties above. Preserve the mode,
+depth overrides and repeat number for [repeated runs](TESTING.md#seeds-and-replay).
+To run the exact key with a known base seed, use
 
 ```powershell
 .\qa.cmd scenarios fast -Scenario your-scenario -Seed 42

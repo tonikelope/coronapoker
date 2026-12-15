@@ -234,6 +234,24 @@ class QaBaselineWiringTest {
     }
 
     @Test
+    void testingGuideListsTheGpuCertificationClasses() throws IOException {
+        Path root = locateRoot();
+        Path tests = root.resolve("modules/coronapoker-gdx/src/test/java");
+        Set<String> classes;
+        try (var sources = Files.walk(tests)) {
+            classes = sources.map(path -> path.getFileName().toString())
+                    .filter(name -> name.endsWith("Test.java") && name.contains("Gpu"))
+                    .map(name -> name.substring(0, name.length() - ".java".length()))
+                    .collect(Collectors.toSet());
+        }
+        String guide = Files.readString(root.resolve("docs/TESTING.md"));
+        var rows = Pattern.compile("(?m)^\\| `(\\w*Gpu\\w*Test)` \\|").matcher(guide);
+        var documented = rows.results().map(match -> match.group(1)).collect(Collectors.toSet());
+        assertFalse(classes.isEmpty());
+        assertEquals(classes, documented, "Update the GPU table in docs/TESTING.md");
+    }
+
+    @Test
     void publicTestingManualScenarioGuideAndDiagramStayDiscoverable()
             throws IOException {
         Path root = locateRoot();

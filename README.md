@@ -56,28 +56,27 @@ Select a snapshot to open it at full resolution.
 
 ## 🔐 Security & cryptography
 
-CoronaPoker is built around one security goal: **detect or prevent cheating, spying and tampering even when the host is not trusted**.
+CoronaPoker lets players check the deal, the betting history and the final payout on their own machines. One player hosts the table. The other players connect directly to that host, with no central game server or third-party hand log.
 
 ### Zero-trust deck protocol
-Every card is shuffled and locked collectively by **every human member of the hand's cryptographic ring** through a commutative Mental Poker (SRA) protocol, with a zero-knowledge **verifiable shuffle** that every ring member re-checks independently, so a malicious host cannot silently peek, duplicate or relocate a card in a completed deal. Before delivering each card, the dealer verifies its complete DLEQ chain against the committed deck and the expected contributors. Each player opens their own pocket cards locally. Other peers can check the cards that player reveals at showdown. Community cards unlock per street. **No single participant, not even the host, can learn another player's hole cards or the board before its legitimate reveal**. *(Built from scratch over Ristretto255, with DLEQ-chained dealing and a Bayer-Groth shuffle.)*
 
-Pending Zero Trust operations show a wait notice after three seconds. During an animated shuffle, the notice also waits for the second pass to start.
+The human participants in each hand jointly shuffle and lock the deck. Each participant verifies the shuffle and the keys used for that hand. Players open their own hole cards locally, and the table unlocks the community cards one street at a time.
 
-### Per-nick cryptographic identity & signed actions
-Every human player carries a persistent **Ed25519 keypair** stored locally with restricted ACLs (POSIX 0600 / Windows owner-only ACL). Betting actions, community and showdown reveals, straddle decisions, Rabbit requests, seat-draw commitments and closing receipts use distinct signed domains. A **hash chain** ratchets over each hand (`H_{t+1} = SHA-256(record || sig)`), committing every peer to the exact action history, and its closing state folds in the hand's **settlement** (who put in how much and who was paid how much). Before durable close, every peer enforces exact-cent conservation (`paid + closing carry = contributed + opening carry`) and exchanges signed receipts with the currently expected human ring members. Controlled departures are excluded because they cannot sign a future close. A conservation error, divergent or missing expected receipt, or invalid-signature flag stops SQLite close and hand advancement, preserving the open state for recovery. TOFU records the first key seen for a nick. A later different key is accepted as `CHANGED`, replaces the stored key, increments the session count and clears the out-of-band verification flag. This transition never blocks admission and is always recorded. To avoid notification noise, GDX shows an additional in-window warning only when the old identity had been explicitly verified out of band. An unverified key change remains in the game/debug logs without a popup. Compare the identity identicon/fingerprint out of band whenever key continuity matters.
+The protocol uses **Mental Poker over Ristretto255**, a **shuffle argument based on Bayer-Groth** and **DLEQ proofs**. These proofs let a participant check that each unlock used the key committed for that hand. The dealer checks the chain of contributions against the agreed deck before delivering a card.
 
-### End-to-end encrypted channels
-Post-handshake application traffic between a client and the host is encrypted with **AES-256-CBC + HMAC-SHA256** over keys negotiated via **ECDH key exchange**. A network observer sees opaque authenticated frames rather than game state, chat or actions. The recovery payload reader installs a strict **`ObjectInputFilter` whitelist** (HashMap / String / numeric boxes only, 10 MB cap, 20-deep) so a malicious host cannot supply arbitrary Java deserialization types.
+### Signed actions and settlement
 
-### Context-aware security response
-Structural SRA failures, forged community reveals and unsafe early-cascade requests trigger immediate lockdown or MISDEAL. An invalid signed betting `ACTION` is neutralised as a deterministic synthetic fold, recorded in the hand flags and causes receipt consensus to reject the durable close. Each response is logged with its precise reason.
+Players sign betting decisions with a persistent **Ed25519 identity** for their nickname. Each machine checks the action history, accounts for every cent and compares signed receipts before closing the hand. A missing required receipt or a disagreement blocks settlement and preserves the hand for recovery.
 
-### Fully decentralised
-Peer-hosted, with no external central game server, accounts or third-party hand log. Clients connect to the table host, which relays table traffic between the machines in the game.
+### Encrypted connections and identity checks
 
-> Full cryptographic spec (cascade flow, key schedule, HandStateChain seed, receipt format, recovery fossil layout) lives in **[`docs/SECURITY.md`](docs/SECURITY.md)**.
->
-> Read the [paper on CoronaPoker](https://doi.org/10.5281/zenodo.24279299).
+Connections between players and the host use **ECDH**, **AES-256-CBC** and **HMAC-SHA256**. Players can compare identity fingerprints over a separate channel to confirm who is at the table. CoronaPoker records key changes and warns players when a previously verified identity changes.
+
+### Security alerts
+
+When a check fails, the game records the reason and responds according to the stage of play. A failed deck check can stop the deal. An invalid action signature triggers a protective fold and blocks the hand from closing. If verification takes longer than three seconds, the game shows a waiting notice. During an animated shuffle, it waits until the second pass to show the notice.
+
+See the [security guide](docs/SECURITY.md) for the threat model, diagrams, proof assumptions and recovery rules. The [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299) describes the protocol and its mathematical analysis.
 
 ---
 
@@ -277,6 +276,7 @@ can safely overlay the supported presentation assets:
 - **Frame pacing on 64-bit Windows.** A high-resolution timer keeps the selected frame-rate limit steady. VSync remains independently configurable.
 - **Smoother native text** across the menu, HUD, chat and dialogs, with consistent font sizing and spacing. Long tooltips and dialog text use balanced line breaks and limit the extra space between words. Clickable controls show a hand cursor.
 - **Consistent settings controls** in the main menu, waiting room and live table: categorical choices use scrollable drop-down lists, while minus/plus steppers are reserved for quantities. Live-table restrictions keep the same layout and clearly show whether an option is locked for everyone or host-only. Changes in Settings, including window mode, sound and shortcut assignments, take effect when you select Save. Restore Defaults stages changes for the selected subsection. Discard drops pending edits. Saving a change that requires a restart offers Restart Now or Restart Later from the main menu.
+- **Switch between 2D and 3D during play.** Both views prepare their rendering resources while the table loads, so the first camera move can start immediately in either direction.
 - **Fine lines on tilted cards** are smoothed in Maximum Quality on both 2D and 3D tables. Eight pairs of samples follow the card artwork in any deck, including custom decks, while upright 2D cards keep their original sharpness.
 - **Table light switch.** In both table views, the light fades from full brightness to the configured level and back. Set the lights-off brightness in one-percentage-point steps. The light and quick-chat switches use compact versions of the animated settings control.
 - **Flexible card reveals.** Community cards and player hands bend and settle like plastic in both table views. In 3D, the flop turns as a packet before spreading. When you peek, the two cards bend together with their far ends on the felt. On release, the near edge relaxes first and the cards settle flat.
@@ -358,7 +358,7 @@ languages use the general effects.
   from the game core, assets and GDX frontend
 - **Alberta** poker hand evaluator for true equity computation
 - **SQLite** (via `sqlite-jdbc`) for local hand history
-- Pure-Java **SRA / Ristretto255** implementation (RFC 9496) with DLEQ-proof verifiable dealing and a zero-knowledge **Bayer-Groth verifiable shuffle**, no native crypto dependencies
+- Pure Java **SRA over Ristretto255** (RFC 9496), with chained DLEQ checks for dealing and a shuffle argument based on Bayer-Groth
 
 ---
 
@@ -406,7 +406,7 @@ duplicated product classes.
 - `coronaupdater.jar` is bundled in the game and remains available at the same
   URL for older clients that download the updater separately.
 
-The cryptographic subsystem, covering verifiable **SRA / Ristretto255** dealing with DLEQ proofs, the zero-knowledge **Bayer-Groth** shuffle, per-nick **Ed25519** identity, the per-hand `H_t` ratchet and the receipt consensus, has three diagrams (component architecture, per-hand protocol sequence and denial-of-service resistance) embedded in **[`docs/SECURITY.md`](docs/SECURITY.md)**.
+The [security guide](docs/SECURITY.md) diagrams the cryptographic components, the verification sequence for each hand and the response to network abuse. The [identity specification](docs/ec-identity-spec.md) defines signed records, the hand hash chain and receipts.
 
 The **bot AI**, covering its architecture, hand-evaluation maths, style model and per-turn decision pipeline, is documented in depth, with its own two diagrams (a component architecture and a decision-flow chart), in **[`docs/BOTS.md`](docs/BOTS.md)**.
 
@@ -418,16 +418,9 @@ profiles and unified scenario catalogue are documented in
 
 ## Build and certify from source
 
-Requirements: JDK 17 or newer for both building and running, and Apache Maven
-3.x. Maven compiles against the Java 17 API baseline. The checked-in `qa.cmd`
-also requires Windows PowerShell. It detects and prints the Maven/JDK selected
-for the run and does not install either dependency. A first build requires
-access to the configured Maven repositories unless its dependency cache is
-already populated. Exact environment discovery and network assumptions are
-documented in [Testing and certification](docs/TESTING.md).
-
-For an ordinary build from a clean clone, use the product reactor. It builds
-the core, assets and GDX application and then packages one executable:
+Use **JDK 17 or newer for both building and running** and Apache Maven 3.x.
+Maven targets the Java 17 API and caches dependencies in the checkout under
+`.m2/repository`. To build a fresh copy, run
 
 ```bash
 git clone https://github.com/tonikelope/coronapoker.git
@@ -435,20 +428,24 @@ cd coronapoker
 mvn clean package
 ```
 
-The only product-artifact directory is the repository-root `target/`. The build
-generates this runnable JAR:
+This runs product and architecture tests and builds a runnable JAR for the
+current platform. Read the version from the root [pom.xml](pom.xml). Replace
+`<version>` in `target/CoronaPoker_<version>.jar` with that value. To launch
+the exact build directly from PowerShell, use
 
-```text
-target/CoronaPoker_<version>.jar
+```powershell
+$version = ([xml](Get-Content -Raw .\pom.xml)).project.version
+java -jar ".\target\CoronaPoker_$version.jar"
 ```
+
+On Linux and macOS, use the same filename under `target/` with `java -jar`.
+The module directories contain intermediate build files.
 
 The application is shaded into a module-local staging JAR and published to
 `target/` only after that archive is complete. This prevents a running table
 from reading a partially rewritten JAR.
 Each JAR selects the JCEF payload and LWJGL/libGDX native families for its own platform:
-Windows x64, Linux x64/ARM64, or macOS Intel/Apple Silicon. A matching JDK 17
-or newer is still required on the target
-machine. On macOS the launcher transparently restarts itself on Cocoa's first
+Windows x64, Linux x64/ARM64, or macOS Intel/Apple Silicon. Portable builds require Java 17 or newer on the target machine. On macOS the launcher transparently restarts itself on Cocoa's first
 thread, so the normal `java -jar` command remains valid. In exclusive
 fullscreen GLFW owns display-sleep inhibition. In windowed and borderless
 modes, Windows uses its execution-state API, macOS uses an IOKit power
@@ -485,104 +482,41 @@ layout and optional Authenticode signing.
 The native launcher intentionally skips the legacy JVM splash for a more
 direct startup. The portable JAR keeps its existing splash screen.
 
-### The simple local workflow
+### Local build and test commands
 
-After changing a `.java` file, use the repository-root QA command. It chooses
-the Maven executable, uses the checkout-local dependency cache and stops at the
-first failed layer:
+On Windows, run `.\qa.cmd` from the repository root. The launcher uses
+Windows PowerShell and reports the Maven and JDK versions it found. It
+defaults to `test`. Choose one command for the coverage you need.
 
-```powershell
-# Rebuild and leave the runnable JAR in target/, without tests.
-.\qa.cmd build
+| Goal | Command | What runs |
+|---|---|---|
+| Build a playable JAR quickly | `.\qa.cmd build` | Clean package with tests skipped |
+| Check a code change | `.\qa.cmd test` | Clean install, including product and architecture tests |
+| Check broader regressions | `.\qa.cmd extended` | Everything in `test` followed by the `qa-all` suite |
+| Inspect the scenario catalogue | `.\qa.cmd list` | Scenario keys and JUnit methods, with no test execution |
+| Check a gameplay change | `.\qa.cmd scenarios quick` | A short selection of gameplay scenarios |
+| Run each mapped method once | `.\qa.cmd scenarios fast` | The full catalogue at short hand depths |
+| Combine code and gameplay checks | `.\qa.cmd all balanced` | The `extended` stages and one full scenario pass at balanced depth |
 
-# Increment the product version everywhere, then build the new JAR.
-.\qa.cmd build -IncrementVersion
+Use `.\qa.cmd build -IncrementVersion` only when preparing a new version.
+It edits the version markers in the checkout before building. The increment
+remains visible if compilation fails. See [versioned builds](docs/TESTING.md#versioned-local-builds).
 
-# Rebuild and run the product module and architecture tests.
-.\qa.cmd test
-
-# Add the slow replayable non-bot regression lane.
-.\qa.cmd extended
-
-# Run only every GDX scenario once when gameplay wiring needs certification.
-.\qa.cmd scenarios fast
-
-# Complete release gate: product tests + extended QA + deeper scenarios once.
-.\qa.cmd all balanced
-```
-
-Running `.\qa.cmd` without arguments is the same as `test`. Scenarios never
-start accidentally. Use `scenarios stress` or `all stress` for major protocol,
-recovery or concurrency work. `quick` selects a critical subset. `fast`,
-`balanced` and `stress` use the same complete catalogue and differ in internal
-depth or repetitions.
-Run `.\qa.cmd -Help` for focused scenario, seed replay and bot-quality options.
-The detailed interpretation guide is in
-[Testing and certification](docs/TESTING.md).
-
-Use the lifecycle according to intent:
-
-| Goal | Command |
-|---|---|
-| Rebuild runnable JAR without tests | `.\qa.cmd build` |
-| Increment the version and rebuild the runnable JAR | `.\qa.cmd build -IncrementVersion` |
-| Rebuild and run product and architecture tests | `.\qa.cmd test` |
-| Add the slow replayable non-bot regression lane | `.\qa.cmd extended` |
-| List scenario keys and their mapped tests without running them | `.\qa.cmd list` |
-| Run the complete scenario catalogue once | `.\qa.cmd scenarios fast` |
-| Complete release gate | `.\qa.cmd all balanced` |
-| Check native rendering and pointer behaviour after `qa.cmd test` | `mvn -f modules/pom.xml -pl coronapoker-gdx -Pqa-gpu test` |
-| Compile and run the product module tests | `mvn verify` |
-| Produce a clean GDX distribution | `mvn clean package` |
-| Build without tests for packaging diagnosis only | `mvn clean package -DskipTests` |
-| Run the extended deterministic QA lane | `mvn -f tools/reactor/pom.xml verify` |
-| Run a seeded headless protocol campaign | `.\tools\qa\headless-sim.cmd` |
-| Certify the complete GDX scenario catalogue | `.\tools\qa\certify.cmd -Mode balanced` |
-
-Use a clean product reactor for a local distribution build. The release
-process uses `tools/build/build-platform-jars.ps1` for the five platform JARs
-and the [Windows installer workflow](packaging/windows/README.md#release-integration).
-
-`-IncrementVersion` is deliberately opt-in and valid only with `build`. Before
-Maven starts, it reads the current two-component product version, increments
-its final component through `.99` and then rolls over to the next `.0` (for
-example, `25.99` becomes `26.0`, never `25.100`). It updates every canonical
-Maven, runtime metadata and Java version marker, verifies that they agree, and
-prints the source version, the destination version and the number of changed
-files. If the subsequent build fails, the increment remains visible in the
-working tree so it can be reviewed or corrected explicitly. The script never
-hides a partial release attempt.
-
-GDX gameplay certification has one catalogue and one result. `fast` and
-`balanced` execute the complete catalogue once. `balanced` increases the
-internal hand depth, while `stress` adds five complete passes and the deepest
-internal loads. `quick` is the explicit short subset for iteration. See
-[Testing and certification](docs/TESTING.md) for the exact costs and report
-format. Sustained WAN depth is separate: `balanced` uses 5 sustained and
-2 extreme hands per backend, while `stress` keeps 50 and 3 in each of its
-five passes. `-WanSoakHands` and `-WanExtremeHands` override those depths
-without changing RTT, jitter, bandwidth or the ordinary topology soak.
-
-Launch CoronaPoker:
-
-```bash
-java -jar target/CoronaPoker_<version>.jar
-```
-
-The game packages the root `coronaupdater.jar` as a resource. Keep it at
-that path for existing installations through version 28.29.
+The game includes the root `coronaupdater.jar` as a resource. Its repository
+path also serves installations through version 28.29.
 
 ## 🧪 Testing & certification
 
-The `test` command runs code and architecture tests. Extended QA, headless
-campaigns, GDX gameplay certification and GPU checks cover different parts of
-the product. For a release that omits gameplay scenarios, use `qa.cmd extended`
-with the affected component checks and artifact verification.
+Use [Testing and certification](docs/TESTING.md) to choose a test suite,
+replay a failure or find the reports. The [scenario guide](docs/ADDING_TEST_SCENARIOS.md)
+explains how to extend the catalogue. Both `scenarios` and `all` default to
+`balanced` when the mode is omitted. Use `.\qa.cmd -Help` for the available options.
 
-**[Testing and certification](docs/TESTING.md)** is the canonical guide for
-test groups, expected cost, dependencies, command order, scenario modes and
-release gates. Contributors extending the catalogue should use
-**[Adding test scenarios](docs/ADDING_TEST_SCENARIOS.md)**.
+For rendering changes, run the [GPU checks](docs/TESTING.md#table-rendering-and-audio-checks)
+after `test` or `extended`. The GPU profile, standalone updater tests, browser
+component tests and platform packaging are separate from `all`. The
+[component checklist](docs/TESTING.md#component-checks-outside-the-scenario-schedule)
+gives the commands for a release without gameplay scenarios.
 
 ---
 

@@ -424,6 +424,31 @@ class GdxScenarioContractTest {
     }
 
     @Test
+    void testingGuideCountsTheExecutableSchedule() throws IOException {
+        Path root = repositoryRoot();
+        String guide = Files.readString(root.resolve("docs/TESTING.md"));
+        String runner = Files.readString(root.resolve("tools/qa/run-certification.ps1"));
+        int start = runner.indexOf("$quickScenarios = @(");
+        assertTrue(start >= 0);
+        var names = java.util.regex.Pattern.compile("'([^']+)'")
+                .matcher(runner.substring(start, runner.indexOf(')', start)));
+        Set<String> quick = new HashSet<>();
+        while (names.find()) assertTrue(quick.add(names.group(1)), names.group(1));
+        var catalogue = GdxScenarioContract.CERTIFICATION_SCENARIOS;
+        assertFalse(quick.isEmpty());
+        assertTrue(catalogue.keySet().containsAll(quick));
+        checkScheduleRow(guide, "Full catalogue", catalogue.keySet());
+        checkScheduleRow(guide, "Quick subset", quick);
+    }
+
+    private static void checkScheduleRow(String guide, String label, Set<String> keys) {
+        int methods = keys.stream().map(GdxScenarioContract.CERTIFICATION_SCENARIOS::get)
+                .mapToInt(Set::size).sum();
+        String row = "| " + label + " | " + keys.size() + " | " + methods + " |";
+        assertTrue(guide.contains(row), "Update docs/TESTING.md with " + row);
+    }
+
+    @Test
     void wanPresetsKeepTransitionsAndReserveLongCampaignsForStress() throws IOException {
         String runner = Files.readString(repositoryRoot().resolve("tools/qa/run-certification.ps1"), StandardCharsets.UTF_8);
         var modes = java.util.regex.Pattern.compile("(?m)^\\s*(quick|fast|balanced|stress)\\s*=\\s*@\\{([^}]+)}").matcher(runner);

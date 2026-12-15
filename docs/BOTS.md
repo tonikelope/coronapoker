@@ -405,7 +405,7 @@ The behaviours that make the bot hard to read, all gated so they stay +EV:
 Bot quality is a *measured* property. The offline harness lives in
 [`tools/qa`](../tools/qa), is built with the current product sources through
 the opt-in QA reactor, and is documented in
-[`tools/qa/.../bot/harness/README.md`](../tools/qa/src/test/java/com/tonikelope/coronapoker/bot/harness/README.md).
+[the bot simulation guide](../tools/qa/src/test/java/com/tonikelope/coronapoker/bot/harness/README.md).
 
 - **Matchup simulations** pit one difficulty/archetype against five others over
   thousands of hands and report **bb/100** with a *t*-statistic, plus VPIP/PFR and
@@ -420,14 +420,15 @@ the opt-in QA reactor, and is documented in
 - **Determinism, recovery fidelity and full-table invariants** have their own
   smoke tests.
 
-The QA module runs in **tagged lanes** (JUnit 5 `@Tag`, selected by a Maven
-profile in `tools/qa/pom.xml`): `qa-fast` runs deterministic tests,
-`qa-heavy` runs the non-bot slow lanes, and `qa-all` combines the fast and
-slow non-bot lanes.
-Bot decision, pot, evaluator and simulator regressions run in `qa-fast`,
-`qa-all`, `qa-headless-all` and `qa-bots`. The statistical campaigns run
-in the opt-in bot lane. Run the extended table-size and profile gates with
-`qa-bot-quality`.
+The [QA module](../tools/qa/pom.xml) selects tests by JUnit tag.
+`qa-fast` runs deterministic regressions. `qa-heavy` selects slow tests and
+excludes bot campaigns. `qa-all` combines fast and slow checks with the same
+campaign exclusion. Bot decision, pot, evaluator and simulator regressions
+run in `qa-fast`, `qa-all`, `qa-headless-all` and `qa-bots`.
+
+Use `qa-bots` for bot regressions and statistical matchups. This is the
+profile added by `qa.cmd extended -IncludeBots`. For the extended HARD
+table-size and profile campaigns, run `qa-bot-quality` separately.
 
 ```sh
 mvn -f tools/reactor/pom.xml verify -P qa-bots
@@ -453,7 +454,7 @@ The other QA profiles and their intended use are defined in
 [Testing and certification](TESTING.md).
 
 Scale the iteration volume with `-Dqa.sessions=N -Dqa.hands=N`. The default
-validation volume is **10,000 hands per matchup** (200 sessions × 50 hands).
+matchup volume in the standard harness is **10,000 hands** (200 sessions × 50 hands).
 
 > Hard-won rule: a finding that is *technically* a bug is not necessarily worth
 > "fixing". The loose, fixed-strength preflop calls that make EASY/MEDIUM feel

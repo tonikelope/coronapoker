@@ -64,7 +64,7 @@ Implications, all expected and correct:
 
 - Two players sharing one machine: two nicks, two distinct keypair files. `known_identities` has one row per nick.
 - One player using two machines: the same nick yields a different keypair on each machine, so peers with an existing pin record `CHANGED`, replace the stored key and clear `verified_oob`. They do not reject the second machine automatically.
-- An impostor claiming an already-pinned nick can pass the cryptographic JOIN self-signature with its own key and is admitted as `CHANGED`. Only an OOB comparison can establish that the new key is really the expected one. First contact remains ordinary TOFU and therefore still needs password/OOB verification when that risk matters.
+- A valid `JOIN` self-signature establishes possession of the presented key. A different key for an existing nick records `CHANGED` after admission and clears the previous verification. Compare the new fingerprint with the player through a separate channel. See [identity checks and notifications](SECURITY.md#43-tofu--identicon-verification).
 
 ### 2.3 Fingerprint format
 

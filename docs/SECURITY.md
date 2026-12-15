@@ -34,7 +34,11 @@ The availability side of the same threat model, covered in detail in §8. The th
 
 ## 1. Threat model
 
-The table describes checks the implementation enforces. Their guarantees depend on the authentication, local integrity and proof assumptions in the [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299), especially §§3 and 7.
+**At the table.** Each participant checks the installed deck, the contributions needed to open cards and the signed record of play. A player can verify the outcome on their own machine. The host still coordinates the game and can interrupt it. The [response rules](#8-reacting-to-a-cryptographic--security-failure) distinguish a rejected message, a void hand and a blocked settlement.
+
+**Before playing.** Share a table password through a trusted channel. Compare the identity fingerprint with the player over a separate channel when you first meet or when their key changes. A player who moves to another computer can legitimately have a new key. The game records that change and clears the previous verification (§4.3).
+
+The table lists the checks that apply to each situation. Their guarantees depend on the authentication, local integrity and proof assumptions in the [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299), especially §§3 and 7.
 
 | Adversary | Defended? | How |
 |---|---|---|
@@ -48,12 +52,12 @@ The table describes checks the implementation enforces. Their guarantees depend 
 | Hostile host or peer reporting a false pot payout | Yes | Every peer recomputes and conserves the settlement independently and binds it into `H_final`. A divergent receipt automatically prevents durable close, reset and advancement (§5.4, §6) |
 | Hostile host fabricating a paid Rabbit request for another player | Yes | Every `RABBIT_REQ` carries the requester's Ed25519 signature over the hand id, nick and nonce. That proof is preserved inside `RABBIT_AUTH` and reverified by every peer before any fee is applied |
 | Network MITM on the ECDH handshake | Yes (with password) | HMAC-SHA512 binding of the shared secret to a table password. Session-key identicon for OOB compare (waiting room, right-click the participant list) |
-| Replay or tampering of game commands on the wire | Yes | **Tampering**: AES-256-CBC with per-command IV + HMAC-SHA256 over `IV \|\| ciphertext` (encrypt-then-MAC). **Replay**: not the channel MAC (`decryptString` keeps no IV/nonce cache, so a verbatim re-injected frame passes HMAC), but the `H_t` / `PREV_H` hand-state chain (an out-of-turn `ACTION` replay diverges the chain, §5.2) and `command_id` CONF de-duplication |
+| Modified or repeated game commands | Channel and application checks | The channel authenticates the IV and ciphertext with HMAC-SHA256. An identical frame still has a valid MAC. The hand-state chain checks action order (§5.2), and CONF handling deduplicates command IDs. |
 | Java deserialization gadgets via RECOVERDATA | Yes | Strict `ObjectInputFilter` whitelist (HashMap / String / numeric boxes only, 10 MB cap, depth 20) |
 | Off-curve / weak-point attacks on the SRA cascade | Yes | Ristretto255 canonical-encoding validation on every received point (prime-order group ⇒ no small-order / non-canonical ambiguities), atomic security lockdown on failure |
 | Card substitution at showdown | Yes | Pocket key reveals signed under a domain-separated context. Mismatch aborts the hand |
 | Cross-recipient board fork (host announces different community cards to different peers) | Yes | Host signs community-card announcements. Signature absorbed into every recipient's `H_t` |
-| Authenticated peer flooding to exhaust host resources | Yes | Hard frame/codec/queue bounds contain memory and parsing work. A passive per-peer monitor detects sustained excess without discarding valid traffic. The host is warned and alone decides whether to expel that peer and block its IP for the rest of the lobby (§8.4) |
+| Authenticated peer sending excessive traffic | Resource limits and host controls | Frame size, codec and queue limits bound processing. A monitor warns the host of sustained excess. The host can remove the peer and block its IP for the rest of the lobby (§8.4). |
 | Authenticated peer answering PING but withholding a security-critical message the table needs, to freeze it | Yes | The enumerated host-side security-critical waits have generous, pause-aware progress deadlines. On expiry the peer is AUTO-EXPELLED (or the hand MISDEALS) through a deterministic transition (§8.4) |
 | Authenticated peer submitting a deal-construction or unlock response in another peer's name | Yes | The table dispatcher binds the claimed nickname to the authenticated sender before queuing the response (§8.4) |
 | Local trojan / Ring-0 attacker on the victim's machine | No | Identity keys live in `~/.coronapoker/identity_<player_id>.ed25519` with restricted ACLs. A sufficiently privileged local attacker reads them |
@@ -82,10 +86,10 @@ Each peer holds two ephemeral scalars per hand: a **pocket** scalar `k_pocket` a
 
 1. **Pocket lock pass.** Player 1 multiplies every card by their `k_pocket`, permutes the deck with a deterministic AES-256-CTR shuffle (see §2.4), and forwards. Player 2 does the same on top of player 1's output. By the time the deck returns to the dealer, every card has been locked once per ring member with their `k_pocket`, in a permutation nobody fully knows. This is the **pre-rotation** deck.
 2. **Community rotation pass.** A separate pass walks the community-card slots and *rotates* each peer's lock: every peer strips its own `k_pocket` from the slot and re-locks it under its `k_community`. Pocket cards keep the full `k_pocket` chain untouched. Community cards end up locked **only** under each peer's `k_community` (the pocket locks are gone). After this rotation, the pocket region remains under the full `k_pocket` chain and the community region is under `k_community`. This is the `MEGAPACKET`, the deck committed in `H_0` (§2.6, §5.2). The rotation is **single-use per cascade** (anti-replay): a second rotation request without a fresh cascade is refused, since serving it would turn the rotation into a covert pocket-unlock oracle (§2.5, §8). The `DECK_ROTATION_REQ` handler and rotation scalars live in [`Crupier.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/Crupier.java).
-3. **Pocket dealing (verifiable).** Each pocket card travels to its owner with all *other* peers' `k_pocket` already inverted, only the owner's own `k_pocket` remains, which the owner inverts locally. **Every de-lock step carries a Chaum-Pedersen DLEQ proof chained from the committed `MEGAPACKET` point** ([`DealChain.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/DealChain.java), [`VerifiableUnlock.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/VerifiableUnlock.java)), so a peer refuses to act as a blinded-decryption oracle, since the host cannot feed in a blinded `r * P` to de-lock (§2.5).
-4. **Community reveal per street (verifiable).** The community deal runs over the **same proof-chained de-lock** anchored to the `MEGAPACKET`, plus a genesis-check (GATE 6): if stripping our lock would reveal a card, it is extraction and is refused. The street gate only opens once the local betting machine has reached that street (anti early-cascade, §8). The host collects the unlocks, exposes the card to the table and absorbs a host-signed announcement into every peer's `H_t` (see §5).
+3. **Pocket dealing.** Each contributor removes its lock using a DLEQ proof linked to the committed `MEGAPACKET` position. The recipient opens the remaining private lock locally. Section 2.5 describes how the chain ties each step to the agreed deck.
+4. **Community reveal per street.** Each peer checks the unlock chain and the street permitted by its own betting state. GATE 6 adds a check on the result of a community unlock (§2.5). The host collects the contributions and signs the community announcement. Each peer incorporates it into `H_t` (§5).
 
-Pockets never receive community-key unlocks. Community cards never receive pocket-key unlocks. The two locks live in disjoint scalar spaces.
+The protocol assigns separate keys to pocket cards and community cards. Each unlock uses the commitment for its region of the deck.
 
 ### 2.3 Showdown reveal
 
@@ -104,30 +108,28 @@ The host rejects an invalid remote key reply and closes its authenticated source
 
 The permutation each peer applies is generated with **AES-256-CTR** seeded by a per-hand key, then converted to a Fisher-Yates shuffle using **rejection sampling** to eliminate modulo bias ([`DeterministicShuffle.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/DeterministicShuffle.java), `shuffleDeck`, with the unbiased index draw in `DeterministicStream.getUnbiasedInt`). The seed is fresh per hand, so reordering carries no information across hands.
 
-### 2.5 Verifiable dealing: closing the blinded-decryption oracle
+<a id="25-verifiable-dealing-closing-the-blinded-decryption-oracle"></a>
 
-An SRA cascade has a subtle, devastating weakness if de-locks are unauthenticated: the host can use any peer as a **blinded-decryption oracle**.
+### 2.5 Verifiable dealing and DLEQ proofs
 
-**The attack.** The host holds a peer's single-locked pocket point `P = k * G_card` (broadcast as `POCKET_CARDS`). It picks a random blinding scalar `r`, sends the peer `r * P` (relabelled as another slot, fresh tag) and asks it to "unlock". The peer applies `k^-1`, producing `r * G_card`, which is **not** a genesis card (it is blinded), so a genesis-only check passes and the peer returns it. The host multiplies by `r^-1` and recovers `G_card`, the hole card. Multiplicative blinding slips straight past a genesis-only check.
+Each hand has separate pocket and community locks. For a lock scalar `k` the participant publishes `K = k * B`. The commitments travel in the `MEGAPACKET` and enter `H_0` (§5.2).
 
-**The fix: chained de-locking with DLEQ proofs.** Each peer commits, per hand, to `K = k * B` for both its pocket and community scalars. These commitments travel in the `MEGAPACKET` and are **bound into `H_0`** (§5.2). When a peer strips its lock it publishes, alongside the result, a Chaum-Pedersen **DLEQ proof** that it used exactly its committed `k` ([`Dleq.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/Dleq.java), [`VerifiableUnlock.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/VerifiableUnlock.java)). De-locks form a **chain** that must start at the committed `MEGAPACKET` point and where every link carries a valid proof under a committed key ([`DealChain.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/DealChain.java)).
+To remove a lock, a participant supplies a new point and a Chaum-Pedersen proof of equality of discrete logarithms (DLEQ). The verifier checks that the same scalar relates `B` to `K` and the point **after** the unlock to the point **before** it. This lets a peer verify a contribution without learning the scalar. See [`Dleq.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/Dleq.java) and [`VerifiableUnlock.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/VerifiableUnlock.java).
+
+The starting point matters. Checking the form of a result alone would leave its origin unverified. [`DealChain.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/crypto/DealChain.java) anchors the chain to the locally installed deck position and checks every link against a committed key.
 
 On receipt, the host checks the reply structure, requested slots, existing chain prefixes, and the expected contributor. Before delivering each card, the host verifies the complete chain from the committed deck point. This includes checking every DLEQ proof against its announced key and requiring exactly the expected contributors in the installed hand ring. A peer also verifies the prefix when it extends a chain.
 
 For one per-hand lock scalar, `VerifiableUnlock.KeyContext` derives `k`, `k^-1` and `K = k * B` once and reuses those immutable values across that key's card unlocks. A chain verification decodes and checks each residual once and uses the decoded point for its adjacent proofs. Every verification starts at its committed anchor, and each extension uses a fresh DLEQ nonce.
 
-A de-lock chain anchors an unlock to one point in the installed `MEGAPACKET`. Each link proves that the signer used its committed key. The independent shuffle-proof gate authenticates the installed deck before any client extends the chain.
+The chain accepts each contributor at most once and requires canonical, nonidentity points. Before delivering a residue, the host checks that the chain removes every lock in the hand ring except the recipient's. This also applies to the blind straddler's deferred pocket and to community cards after recovery.
 
-The chain accepts each contributor at most once and requires canonical, nonidentity points. Before delivering a residue, the host verifies that the chain removes every lock in the installed hand ring except the recipient's. This check also applies to the blind straddle's deferred pocket and to community cards after recovery.
+The `REQ_SRA_UNLOCK_CHAIN` and `RESP_SRA_UNLOCK_CHAIN` messages carry the chain. Local rules also constrain which contributions a peer will make.
 
-Two further guards close the back doors found while hardening this:
+- **Pocket positions.** A peer looks up the requested position in its own `MEGAPACKET` and refuses to strip the lock from either of its own pocket positions.
+- **Community cards.** The street check limits the positions eligible for release. As an additional safeguard, GATE 6 rejects a community contribution that would return a recognizable genesis card where another lock should still remain.
 
-- **Self-strip guard (pockets).** A peer reads `megapacket[offsetBase]` *locally by index* and never de-locks a point inside its own pocket slot `[mySlot * 2, mySlot * 2 + 1]`, so a host that decouples the labelled `peerIdx` from the stripped point cannot make a peer reveal its own cards.
-- **GATE 6 (community).** When a peer strips its *own* community lock, the result must still be wrapped in the other peers' locks, so it should look like noise, never a real card. If instead the residual already resolves to a genuine (genesis) card, then every *other* lock was already gone and the host is using this peer as the **final** unlock to expose a board card before its street is due → refused. (The DLEQ binding of the fix above makes multiplicative blinding impossible, so a forged value cannot be dressed up to slip past this genesis-check.)
-
-All dealing flows through a single proof-chained REQ/RESP channel (`REQ_SRA_UNLOCK_CHAIN` / `RESP_SRA_UNLOCK_CHAIN`): no peer ever serves an unlock outside the proof chain, so a point that does not provably descend from the committed deck simply cannot be de-locked.
-
-The de-lock checks constrain each unlock to an installed deck point. The following checks cover how those points were constructed.
+The following checks cover how those points were constructed.
 
 ### 2.6 Verifiable shuffle and key binding
 
@@ -141,9 +143,15 @@ Each peer independently verifies the bundle for its installed deck. The bundle c
 - **Require-the-proof gate.** Every unlock request is gated on `VERIFIED` for the exact installed `MEGAPACKET`. The wait is bounded and a timeout, failed verification, bundle mismatch or omission rejects the request. The initial recovery fossil records the verified deck together with all initial private-card residues. A blind straddler’s deferred residue is saved after the signed decision and unlock. Recovery restores `VERIFIED` from the matching local fossil with both versioned markers written after successful verification. The marker is persisted state, not a MAC or signature, and assumes local SQLite integrity. An older or incomplete fossil cannot bypass the gate.
 - **Proof construction.** Remote shuffle proof generation runs asynchronously: each peer returns its locked/shuffled deck and commitments (`DECK_CASCADE_RESP`) and sends the Bayer-Groth step proof separately in `DECK_CASCADE_PROOF`, matched by `hash(deckOut)`. The host collects those proofs within a bounded window (`collectAsyncCascadeProofs` in [`Crupier.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/Crupier.java)), assembles `DUALLOCK_BUNDLE`, and all peers verify it through the bounded `ShuffleVerificationQueue`. Proof collection and host verification finish before the first pocket unlock request. Client verification runs independently of the socket reader, so it can complete while an unlock request is waiting.
 
-In builds that exempted ordinary pocket unlocking from the shuffle-proof gate, a client could extend a chain anchored to its installed `MEGAPACKET` before verifying the deck. This was an ordering issue. The checks described here establish specific algebraic relations and when the implementation enforces them. End-to-end exploitability of the earlier ordering requires separate evidence. These binding checks cover equality of the transformation witnesses and the expected public keys. Soundness of the shuffle argument as a whole and privacy of the full transcript are separate obligations.
+**What these checks establish.** An unlock proof relates two points and a committed key. The shuffle and rotation checks bind their transformations to the hand, the participant and the expected step. The deck verification gate determines when peers may contribute. On recovery the local verification record must also match. These checks serve different purposes.
 
-In the shuffle, the prover sees the public challenge vector before committing to its permuted weights. A complete soundness reduction for that order and the composition of the subarguments remains open. The paper establishes a limit on ordinary standalone zero knowledge when the input points are fixed externally. The in-place rotation and the reconstruction invariant have their own results. See §§7.1 to 7.4 of the [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299).
+#### Scope of the shuffle analysis
+
+The [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299) treats the in-place rotation and the reconstruction invariant separately in sections 7.1 to 7.4. In the shuffle argument, the prover sees the public challenge vector before committing to the permuted weights. A full soundness reduction for that ordering and the composition of the subarguments remains open. The paper also identifies a limit on ordinary standalone zero knowledge for externally fixed input points. Privacy across a complete game transcript is a separate question.
+
+**Practical interpretation.** Those results define the scope of the proof. They do not by themselves demonstrate that a player can read a hidden card, choose its position or alter a completed payout. Each of those claims would require evidence about the corresponding game path and its checks. The [reproduction materials](paper-artifacts/README.md) document which implementation behaviours were tested.
+
+#### Matching a response to a participant
 
 Transport attribution is a separate check. The host checks that the responding connection is authenticated as the nickname declared by each remote cascade, rotation, unlock or showdown reply before delivering it to the dealer (§8.4). The asynchronous cascade collector then checks the expected contributor for the output hash and verifies the proof in that contribution's hand and step context. Recipients independently verify the bundle's cryptographic relations against the expected commitments.
 
@@ -220,7 +228,11 @@ The internal spec [`ec-identity-spec.md`](ec-identity-spec.md) covers each conte
 
 ### 4.3 TOFU & identicon verification
 
-The first time a pubkey is observed for a nick, [`SqlIdentityTrustStore.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/core/SqlIdentityTrustStore.java) records it. On a later connection, a byte-identical key returns `MATCH`. A different key returns `CHANGED`, replaces the stored pubkey, increments `sessions_count` and resets `verified_oob` to `0`. `CHANGED` is accepted and does not close the channel or remove the participant. Storage failures are logged and produce a best-effort result based on the initial lookup. The host-side `JOIN` still requires the six-field payload and a valid self-signature, but the TOFU result is recorded after admission. Client intro and roster paths likewise treat identity and TOFU problems as non-blocking diagnostics after their separate roster checks. The `$` character is reserved for bot nicknames: the GDX new-game flow strips it from human names, and [`NetworkLobbyGateway.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/core/network/NetworkLobbyGateway.java) rejects a remote `JOIN` containing it with `NICKUNAUTHORIZED`. Host-generated bot names carry it. `CoronaBot$<number>` is the current convention. The identity identicon uses `SHA-256(pubkey)` for OOB comparison. Clicking verify upgrades the current entry from TOFU to user-verified. A later `CHANGED` transition clears that flag.
+[`SqlIdentityTrustStore.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/core/SqlIdentityTrustStore.java) records the first public key seen for each nickname. A matching key returns `MATCH`. A replacement returns `CHANGED`, updates the stored key, increments `sessions_count` and clears `verified_oob`. Storage failures are logged and the result then depends on the initial lookup.
+
+A changed key does not block admission. The host checks the six-field `JOIN` payload and self-signature before recording the trust result. Client introductions and roster updates also handle key continuity separately from roster validation. The game logs key changes. GDX shows an additional in-window warning when the previous key was explicitly verified. Compare the new fingerprint through a separate channel before marking it verified again. The identity identicon uses `SHA-256(pubkey)`.
+
+The `$` character distinguishes bot nicknames. The GDX new-game flow removes it from human names, and [`NetworkLobbyGateway.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/core/network/NetworkLobbyGateway.java) rejects remote joins containing it with `NICKUNAUTHORIZED`. Host-generated bots use `CoronaBot$<number>`.
 
 ---
 
@@ -525,20 +537,28 @@ The three layers, the six-tier reaction ladder and the withheld-message AUTO-EXP
 
 ---
 
-## 9. What this does NOT defend
+<a id="9-what-this-does-not-defend"></a>
 
-For honesty's sake:
+## 9. Practical limits and player choices
+
+### Identity and control of the device
+
+- **First contact and key changes.** A valid join signature identifies the owner of the presented key. A trusted fingerprint comparison connects that key to the person you intended to invite. A table password authenticates access to the shared session. Everyone who knows it shares that credential.
+- **Access to the computer.** A person who can read a player's private identity file can sign as that player. Protect the operating-system account and any copies of the key. A participant who shares their screen can also disclose private cards.
 
 - **Timing side channels in the SRA engine.** The pure-Java Ristretto255 engine uses primitive 5×51 field arithmetic and fixed-width scalar decomposition on common protocol paths, with `BigInteger` at boundaries and for uncommon operations. Its scalar multiplications still use secret-dependent branches and table lookups. Lock scalars are ephemeral and reused across operations within a hand. Network and scheduling noise complicate remote measurement, but the implementation makes no constant-time guarantee and the protocol tests do not measure side-channel resistance. The threat model focuses on a modified remote peer. Local process and CPU observation are outside its scope.
-- **Local trojan on a peer's machine.** Anyone with read access to `~/.coronapoker/identity_*.ed25519` becomes that peer cryptographically.
-- **Coercion / shoulder-surfing.** A peer who shows their screen to someone behind them is leaking pockets out-of-band.
-- **N-1 collusion.** Pure consensus systems cannot detect colluders that present one internally consistent view. A divergent or missing receipt does automatically prevent durable close, but colluders can still deny service or agree on the same dishonest view without a trusted external authority.
-- **First-contact MITM without password.** TOFU has no anchor on first contact. The identicon dialog exists precisely to give you an OOB comparison option. Always pin a password for first-time games with new peers.
-- **The optional Google Translate TTS** for fast-chat readout makes outbound requests to `translate.google.com`. Disable TTS if you want a fully air-gappable session.
+
+### Agreement and availability
+
+- **Collusion.** Signed receipts expose disagreements about a hand. They cannot establish whether players shared cards or coordinated their decisions outside the game. A group presenting one consistent account may agree on it even when acting together. Missing or divergent required receipts block durable close.
 - **Unlimited thinking with the think-time limit disabled.** When the table turns the think-time limit off, the game allows a player to think for as long as they want, on purpose. The host cannot then tell a slow human apart from a peer withholding its action, so it imposes no betting deadline in that mode. A player who stalls the table this way is removed with a **manual kick**, not automatically.
 - **A hostile host making a client's table unpleasant.** Hard frame sizes, strict codecs, bounded queues and synchronous per-connection processing contain malformed or unbounded binary work. Valid high-rate traffic can continue within those structural limits. A hostile host can refuse to deal, stall the game or deliberately consume bandwidth. Clients can leave the table.
 - **Repeated disconnects or pauses.** A real reconnect grants the peer a fresh socket. Several protocol deadlines cap the time that repeated reconnects can defer progress. The host can resume a paused game or remove a player whose timeout is blocking the table.
-- **Reading an auto-mucked loser's cards at showdown.** At a contested showdown every contender reveals its pocket key so that **every** peer can independently recompute the winner (the whole point of zero trust: nobody takes the host's word for who won). The optional "auto-muck" behaviour of the *I Want To See The Hand* rule (`IWTSTH`, **off by default**) then hides the beaten hands **on screen**, but it is a display convenience, not a cryptographic seal: the keys are already on the wire, so a modified client can recompute a mucked loser's cards. This is post-hand information only, with no in-hand or money advantage, and it is inherent to a reveal-all mental-poker showdown. Truly sealing a mucked hand would require an **ordered, player-chosen muck** (each player reveals or concedes in turn, and a conceded hand is never verified), which is a showdown-protocol change deliberately not taken for a default-off, post-hand leak, since it would put the settlement's independent-verification property at risk.
+
+### What other participants and services can see
+
+- **Contested showdown.** Contenders release their pocket keys so each peer can check the winner independently. When the optional *I Want To See The Hand* rule is enabled, auto-muck can hide a losing hand on screen. A modified client can reconstruct those cards from the showdown data. This happens after betting has ended and reveals no additional cards during that hand's betting rounds. Players should treat hands that reach a contested showdown as available to the other participants.
+- **Optional speech.** Google Translate text-to-speech sends text for fast-chat readout to `translate.google.com`. Turn off this feature to avoid those requests.
 
 ---
 

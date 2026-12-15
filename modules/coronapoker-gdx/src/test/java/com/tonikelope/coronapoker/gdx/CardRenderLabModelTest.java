@@ -76,7 +76,9 @@ final class CardRenderLabModelTest {
         assertTrue(shader.contains("uniform float u_artworkLodBias"));
         assertTrue(shader.contains("return texture2D(artwork, uv, u_artworkLodBias);"));
         assertTrue(shader.contains("u_extraArtworkSampling > 0.5 ? -0.75 : u_artworkLodBias;"));
-        assertEquals(20, occurrences(shader, ", lodBias)"));
+        assertTrue(shader.contains("return sampleCardBox(artwork, uv, uvDx, uvDy, lodBias);"));
+        assertEquals(16, occurrences(shader.substring(shader.indexOf("vec4 sampleCardBox("),
+                shader.indexOf("vec4 strokeCorrection(")), ", lodBias)"));
     }
 
     @Test

@@ -109,7 +109,7 @@ final class GdxCardSmaaGpuCertificationTest {
                     + " weighted pixels, " + changed
                     + " final framebuffer pixels changed");
             verifyCardTextureModes(card);
-            verifyPrintedFrame(batch, projection);
+            verifyThinStrokes(batch, projection);
             return changed;
         } finally {
             renderer.dispose();
@@ -217,53 +217,81 @@ final class GdxCardSmaaGpuCertificationTest {
         }
     }
 
-    private static void verifyPrintedFrame(SpriteBatch batch, Matrix4 projection) {
-        var file = Gdx.files.internal("images/decks/goliat/hq/7_D.jpg");
-        Texture face = new Texture(file, true);
+    private static void verifyThinStrokes(SpriteBatch batch, Matrix4 projection) {
+        // The middle of the two of diamonds has isolated blue rules. A red
+        // line at an unrelated UV on a generated texture must work as well.
+        Texture face = new Texture(Gdx.files.internal("images/decks/goliat/hq/2_D.jpg"), true);
         try {
-            assertTrue(GdxPrintedCardFrame.supports(face));
-            assertTrue(GdxPrintedCardFrame.supports(Gdx.files.internal("images/decks/goliat4/hq/10_C.jpg"), 923, 1242));
-            assertTrue(GdxPrintedCardFrame.supports(Gdx.files.internal("images/decks/interstate60-goliat/hq/A_P.jpg"), 923, 1242));
-            assertFalse(GdxPrintedCardFrame.supports(Gdx.files.absolute(file.path()), 923, 1242));
-            assertFalse(GdxPrintedCardFrame.supports(Gdx.files.internal("images/decks/goliat/hq/trasera.jpg"), 923, 1242));
-            assertFalse(GdxPrintedCardFrame.supports(Gdx.files.internal("images/decks/coronapoker/hq/7_D.jpg"), 923, 1242));
-            assertFalse(GdxPrintedCardFrame.supports(file, 874, 1176));
-            GdxCardSampling.bind(face, 0, GdxCardSmaaRenderer.RENDERING_SMOOTH_AF);
-            for (float angle : new float[]{0f, 8.5f, -8.5f}) {
-                byte[] raw = renderProductCard(batch, face, projection, 1f, angle, true, true, 0f);
-                byte[] smooth = renderProductCard(batch, face, projection, 1f, angle, true, true, 1f);
-                if (angle == 0f) {
-                    assertArrayEquals(raw, smooth);
-                    continue;
-                }
-                double cos = Math.cos(Math.toRadians(angle)), sin = Math.sin(Math.toRadians(angle));
-                int changes = 0;
-                for (int i = 0; i < raw.length; i += 4) {
-                    if (java.util.Arrays.equals(raw, i, i + 4, smooth, i, i + 4)) continue;
-                    changes++;
-                    double x = i / 4 % WIDTH + 0.5 - WIDTH / 2.0;
-                    double y = i / 4 / WIDTH + 0.5 - HEIGHT / 2.0;
-                    double dx = Math.abs(cos * x + sin * y) - 213.8 * 140.0 / 923.0;
-                    double dy = Math.abs(cos * y - sin * x) - 360.5 * 140.0 / 923.0;
-                    assertTrue(Math.abs(Math.max(dx, dy)) < 1.4, "Changed artwork outside the printed frame");
-                    assertEquals(raw[i + 3], smooth[i + 3]);
-                    int blue = unsigned(raw[i + 2]) - unsigned(raw[i + 1]);
-                    assertTrue(unsigned(smooth[i + 2]) - unsigned(smooth[i + 1]) >= blue - 1);
-                }
-                assertTrue(changes > 100, "The frame correction did not reach the tilted face");
-            }
+            verifyStroke(batch, projection, face, 213.8f / 923f);
         } finally {
             face.dispose();
         }
+        Pixmap page = new Pixmap(700, 840, Pixmap.Format.RGBA8888);
+        try {
+            page.setColor(Color.WHITE);
+            page.fill();
+            page.setColor(Color.RED);
+            page.fillRectangle(463, 0, 5, page.getHeight());
+            Texture custom = new Texture(page, true);
+            try {
+                verifyStroke(batch, projection, custom, 115.5f / 700f);
+            } finally {
+                custom.dispose();
+            }
+        } finally {
+            page.dispose();
+        }
+    }
+
+    private static void verifyStroke(SpriteBatch batch, Matrix4 projection, Texture face, float line) {
+        GdxCardSampling.bind(face, 0, GdxCardSmaaRenderer.RENDERING_SMOOTH_AF);
+        for (boolean projected : new boolean[]{false, true}) {
+            for (float angle : new float[]{0f, 8.5f, -8.5f}) {
+                byte[] box = renderProductCard(batch, face, projection, 1f, angle, true, true, false, projected);
+                byte[] filtered = renderProductCard(batch, face, projection, 1f, angle, true, true, true, projected);
+                if (angle == 0f && !projected) {
+                    assertArrayEquals(box, filtered, "Upright table artwork must retain its original samples");
+                    continue;
+                }
+                for (int i = 3; i < box.length; i += 4) {
+                    assertEquals(box[i], filtered[i], "The ink filter must preserve the silhouette");
+                }
+                if (angle == 0f) continue;
+                double before = strokeVariation(box, angle, line);
+                double after = strokeVariation(filtered, angle, line);
+                assertTrue(after < before, () -> "Uneven ink at " + angle + " degrees, projected="
+                        + projected + ", deviation " + before + " -> " + after);
+            }
+        }
+    }
+
+    /** Measure the darkest sample in successive rows across a single thin stroke. */
+    private static double strokeVariation(byte[] pixels, float angle, float line) {
+        double cos = Math.cos(Math.toRadians(angle)), sin = Math.sin(Math.toRadians(angle));
+        double sum = 0, squares = 0;
+        int rows = 72;
+        for (int y = (HEIGHT - rows) / 2; y < (HEIGHT + rows) / 2; y++) {
+            double dy = y + 0.5 - HEIGHT * 0.5;
+            int x = (int) (WIDTH * 0.5 + (line * 140.0 - dy * sin) / cos);
+            int peak = 0;
+            for (int i = x - 4; i <= x + 4; i++) {
+                peak = Math.max(peak, 255 - unsigned(pixels[(y * WIDTH + i) * 4 + 1]));
+            }
+            assertTrue(peak > 60, "The filter must not erase the stroke");
+            sum += peak;
+            squares += peak * peak;
+        }
+        return Math.sqrt(Math.max(0, squares / rows - sum * sum / (rows * rows)));
     }
 
     private static byte[] renderProductCard(SpriteBatch batch, Texture card,
             Matrix4 projection, float artworkSmooth, float angle, boolean tableSilhouette) {
-        return renderProductCard(batch, card, projection, artworkSmooth, angle, tableSilhouette, false, 0f);
+        return renderProductCard(batch, card, projection, artworkSmooth, angle, tableSilhouette, false, false, false);
     }
 
     private static byte[] renderProductCard(SpriteBatch batch, Texture card, Matrix4 projection,
-            float artworkSmooth, float angle, boolean tableSilhouette, boolean faceUp, float frameScale) {
+            float artworkSmooth, float angle, boolean tableSilhouette, boolean faceUp,
+            boolean tableFilter, boolean projected) {
         clearBackBuffer();
         ShaderProgram shader = new ShaderProgram(
                 CoronaPokerGdxTable.CARD_VERTEX_SHADER,
@@ -282,8 +310,10 @@ final class GdxCardSmaaGpuCertificationTest {
             shader.setUniformf("u_flipAngle", faceUp ? (float) Math.PI : 0f);
             float aspect = faceUp ? (float) card.getHeight() / card.getWidth() : 80f / 70f;
             shader.setUniformf("u_cardAspect", aspect);
-            shader.setUniformf("u_printedFrameScale", frameScale);
-            shader.setUniformf("u_extraArtworkSampling", faceUp ? 1f : 0f);
+            // Hold the mip bias constant when switching between the two kernels.
+            shader.setUniformf("u_artworkLodBias", faceUp ? -0.75f : 0f);
+            shader.setUniformf("u_projectedArtwork", projected ? aspect : 0f);
+            shader.setUniformf("u_extraArtworkSampling", tableFilter ? 1f : 0f);
             shader.setUniformf("u_tableArtworkLodOffset", faceUp ? GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET : 0f);
             shader.setUniformf("u_canvasScale",
                     CoronaPokerGdxTable.cardShaderCanvasScale());

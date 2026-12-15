@@ -197,9 +197,7 @@ final class GdxCardSmaaRendererContractTest {
     void smoothModePrefiltersSharedCardArtworkBeforeRasterization()
             throws IOException {
         String table = Files.readString(source("CoronaPokerGdxTable.java"));
-        String artwork = method(table,
-                "static final String CARD_ARTWORK_SAMPLING_GLSL",
-                "static final String CARD_FRAGMENT_SHADER");
+        String artwork = CoronaPokerGdxTable.CARD_ARTWORK_SAMPLING_GLSL;
         String regular = method(table,
                 "private void configureCardShader(Texture front, Texture cardBack,",
                 "private void setCardShowdownOverlay(boolean highlighted)");
@@ -216,8 +214,16 @@ final class GdxCardSmaaRendererContractTest {
         assertTrue(artwork.contains("vec2 uvDy = dFdy(uv)"));
         assertEquals(16, occurrences(artwork,
                 "resolved += texture2D(artwork"));
-        assertEquals(20, occurrences(artwork, ", lodBias)"));
+        assertEquals(16, occurrences(method(artwork, "vec4 sampleCardBox(", "vec4 strokeCorrection("),
+                ", lodBias)"));
+        assertEquals(4, occurrences(method(artwork, "vec2 x = uvDx * 0.25;", "if (u_extraArtworkSampling >"),
+                ", lodBias)"));
         assertTrue(artwork.contains("return resolved * 0.0625"));
+        String oblique = method(artwork, "vec4 sampleTableCard(", "uniform float u_tableArtworkLodOffset");
+        assertEquals(4, occurrences(oblique, "cardSamplePair(artwork,"));
+        assertEquals(2, occurrences(oblique, "strokeCorrection(artwork,"));
+        assertTrue(artwork.contains("return sampleTableCard(image, uv, dx, dy, bias, layerScale, true)"));
+        assertTrue(artwork.contains("return sampleTableCard(artwork, uv, uvDx, uvDy, lodBias, 1.0, false)"));
         assertFalse(artwork.toLowerCase().contains("sharpen"));
         assertTrue(regular.contains(
                 "setUniformf(\"u_artworkSmooth\""));

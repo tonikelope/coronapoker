@@ -221,10 +221,9 @@ final class GdxCardShell implements Disposable {
             } else if (pickTarget != null) {
                 pickTarget.triangles.clear();
             }
+            shader.setUniformf("u_cardLayerScale", (float) resolutionScale);
             for (int side = 0; side < 2; side++) {
                 shader.setUniformi("u_cardSide", side);
-                shader.setUniformf("u_printedFrameScale", GdxPrintedCardFrame.supports(side == 0 ? top : bottom)
-                        ? (float) resolutionScale : 0f);
                 if (contour.faceIndices != null) {
                     int count = contour.faceSamples.length;
                     faceMesh.render(shader, GL20.GL_TRIANGLES, side * count, count);

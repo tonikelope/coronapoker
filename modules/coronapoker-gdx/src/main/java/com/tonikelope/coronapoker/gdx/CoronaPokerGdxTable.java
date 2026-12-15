@@ -644,75 +644,45 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             """;
 
     /**
-     * Smooth mode integrates artwork at sixteen symmetric, low-discrepancy
-     * locations inside the final screen pixel. This resolves subpixel printed
-     * strokes before they can become a staircase; it does not rescale,
-     * sharpen or colour-process the card. Native mode retains the single
-     * historical texture lookup.
+     * Maximum quality uses sixteen samples. Tilted table cards spend eight
+     * of them on nearby ink to stabilize thin strokes. Straight flat cards
+     * and presentation artwork keep all sixteen samples inside the pixel.
+     * Native mode retains the single historical texture lookup.
+     * The silhouette is resolved separately from the artwork.
      */
-    static final String CARD_ARTWORK_SAMPLING_GLSL =
-            "uniform float u_artworkSmooth;\n"
-            + "uniform float u_artworkLodBias;\n"
-            + "uniform float u_extraArtworkSampling;\n"
-            + "uniform float u_projectedArtwork;\n"
-            + GdxPerspectiveTable.CARD_PROJECTION_SAMPLER
-            + "vec4 sampleCardArtwork(sampler2D artwork, vec2 uv) {\n"
-            + "    if (u_artworkSmooth < -0.5) return texture2D(artwork, uv);\n"
-            + "    if (u_projectedArtwork > 0.0) {\n"
-            + "        return sampleProjectedCard(artwork, uv, u_projectedArtwork, u_artworkSmooth);\n"
-            + "    }\n"
-            + "    if (u_artworkSmooth < 0.5 && u_extraArtworkSampling < 0.5) {\n"
-            + "        return texture2D(artwork, uv, u_artworkLodBias);\n"
-            + "    }\n"
-            + "    vec2 uvDx = dFdx(uv);\n"
-            + "    vec2 uvDy = dFdy(uv);\n"
-            // A finer mip keeps the narrow engraved strokes. Resolve the
-            // four quadrants of the pixel to avoid a single sharp lookup.
-            + "    float lodBias = u_extraArtworkSampling > 0.5 ? -0.75 : u_artworkLodBias;\n"
-            + "    if (u_artworkSmooth > 0.5) lodBias += u_tableArtworkLodOffset;\n"
-            + "    if (u_artworkSmooth < 0.5) {\n"
-            + "        vec2 x = uvDx * 0.25;\n"
-            + "        vec2 y = uvDy * 0.25;\n"
-            + "        return 0.25 * (texture2D(artwork, uv - x - y, lodBias)\n"
-            + "                  + texture2D(artwork, uv + x - y, lodBias)\n"
-            + "                  + texture2D(artwork, uv - x + y, lodBias)\n"
-            + "                  + texture2D(artwork, uv + x + y, lodBias));\n"
-            + "    }\n"
-            + "    vec4 resolved = vec4(0.0);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.03125"
-            + " - uvDy * 0.34375, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.03125"
-            + " + uvDy * 0.34375, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.09375"
-            + " + uvDy * 0.15625, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.09375"
-            + " - uvDy * 0.15625, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.15625"
-            + " - uvDy * 0.46875, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.15625"
-            + " + uvDy * 0.46875, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.21875"
-            + " + uvDy * 0.03125, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.21875"
-            + " - uvDy * 0.03125, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.28125"
-            + " - uvDy * 0.28125, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.28125"
-            + " + uvDy * 0.28125, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.34375"
-            + " + uvDy * 0.40625, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.34375"
-            + " - uvDy * 0.40625, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.40625"
-            + " - uvDy * 0.09375, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.40625"
-            + " + uvDy * 0.09375, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv - uvDx * 0.46875"
-            + " + uvDy * 0.21875, lodBias);\n"
-            + "    resolved += texture2D(artwork, uv + uvDx * 0.46875"
-            + " - uvDy * 0.21875, lodBias);\n"
-            + "    return resolved * 0.0625;\n"
-            + "}\n";
+    static final String CARD_ARTWORK_SAMPLING_GLSL = GdxCardSampling.ARTWORK_GLSL + """
+            uniform float u_artworkSmooth;
+            uniform float u_artworkLodBias;
+            uniform float u_extraArtworkSampling;
+            uniform float u_projectedArtwork;
+            vec4 sampleCardArtwork(sampler2D artwork, vec2 uv) {
+                if (u_artworkSmooth < -0.5) return texture2D(artwork, uv);
+                if (u_projectedArtwork > 0.0) {
+                    return sampleProjectedCard(artwork, uv, u_projectedArtwork, u_artworkSmooth,
+                            u_extraArtworkSampling);
+                }
+                if (u_artworkSmooth < 0.5 && u_extraArtworkSampling < 0.5) {
+                    return texture2D(artwork, uv, u_artworkLodBias);
+                }
+                vec2 uvDx = dFdx(uv);
+                vec2 uvDy = dFdy(uv);
+                // The four-tap profile remains available to the render lab.
+                float lodBias = u_extraArtworkSampling > 0.5 ? -0.75 : u_artworkLodBias;
+                if (u_artworkSmooth > 0.5) lodBias += u_tableArtworkLodOffset;
+                if (u_artworkSmooth < 0.5) {
+                    vec2 x = uvDx * 0.25;
+                    vec2 y = uvDy * 0.25;
+                    return 0.25 * (texture2D(artwork, uv - x - y, lodBias)
+                              + texture2D(artwork, uv + x - y, lodBias)
+                              + texture2D(artwork, uv - x + y, lodBias)
+                              + texture2D(artwork, uv + x + y, lodBias));
+                }
+                if (u_extraArtworkSampling > 0.5) {
+                    return sampleTableCard(artwork, uv, uvDx, uvDy, lodBias, 1.0, false);
+                }
+                return sampleCardBox(artwork, uv, uvDx, uvDy, lodBias);
+            }
+            """;
 
     static final String CARD_FRAGMENT_SHADER = "#ifdef GL_ES\n"
             + "#extension GL_OES_standard_derivatives : enable\n"
@@ -732,7 +702,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "uniform float u_sheetLighting;\n"
             + ROUNDED_CARD_COVERAGE_GLSL
             + CARD_ARTWORK_SAMPLING_GLSL
-            + GdxPrintedCardFrame.GLSL
             + "void main() {\n"
             + "    vec2 sourceUv = (v_texCoords - vec2(0.5)) * u_canvasScale + vec2(0.5);\n"
             + "    if (u_perspective > 0.5) {\n"
@@ -771,7 +740,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             + "    vec4 pixel;\n"
             + "    if (abs(u_flipAngle) > 1.5707963) {\n"
             + "        pixel = sampleCardArtwork(u_frontTexture, sourceUv);\n"
-            + "        pixel.rgb = resolvePrintedFrame(sourceUv, pixel.rgb);\n"
             + "    } else {\n"
             + "        pixel = sampleCardArtwork(u_texture, sourceUv);\n"
             + "    }\n"
@@ -891,7 +859,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             uniform vec4 u_clothRegion;
             varying vec2 v_texCoords;
             varying vec4 v_color;
-            """ + TABLE_INK_GLSL + GdxPerspectiveTable.CARD_PROJECTION_SAMPLER + """
+            """ + TABLE_INK_GLSL + GdxCardSampling.ARTWORK_GLSL + """
             void main() {
                 // Keep the softer mip transition of the flat print. The tilted
                 // decal still needs the full projected filter at grazing angles.
@@ -18781,8 +18749,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         rabbitPeelShader.setUniformf("u_artworkSmooth",
                 cardArtworkSmoothValue());
         rabbitPeelShader.setUniformf("u_tableArtworkLodOffset", GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET);
-        rabbitPeelShader.setUniformf("u_extraArtworkSampling",
-                perspectiveBoardArtwork ? 0f : 1f);
+        rabbitPeelShader.setUniformf("u_extraArtworkSampling", 1f);
         rabbitPeelShader.setUniformf("u_projectedArtwork", perspectiveBoardArtwork
                 ? 1f / deckCardAspect(liveDeck) : 0f);
         rabbitPeelShader.setUniformf("u_artworkLodBias",
@@ -18834,15 +18801,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         roundedCardShader.setUniformf("u_canvasScale",
                 CARD_SHADER_CANVAS_SCALE);
         roundedCardShader.setUniformf("u_artworkSmooth", artworkSmooth);
-        boolean extraArtworkSampling = surface != FlatCardSurface.GENERIC;
+        boolean extraArtworkSampling = surface != FlatCardSurface.GENERIC || perspectiveBoardArtwork;
         roundedCardShader.setUniformf("u_sheetLighting", surface == FlatCardSurface.TURN ? 1f : 0f);
-        roundedCardShader.setUniformf("u_printedFrameScale", extraArtworkSampling && artworkSmooth > 0.5f
-                && GdxPrintedCardFrame.supports(front) ? 1f : 0f);
         roundedCardShader.setUniformf("u_tableSilhouette",
-                extraArtworkSampling || perspectiveBoardArtwork ? 1f : 0f);
+                extraArtworkSampling ? 1f : 0f);
         roundedCardShader.setUniformf("u_extraArtworkSampling", extraArtworkSampling ? 1f : 0f);
         roundedCardShader.setUniformf("u_tableArtworkLodOffset",
-                extraArtworkSampling || perspectiveBoardArtwork ? GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET : 0f);
+                extraArtworkSampling ? GdxCardSampling.TABLE_ARTWORK_LOD_OFFSET : 0f);
         roundedCardShader.setUniformf("u_projectedArtwork",
                 perspectiveBoardArtwork ? aspect : 0f);
         roundedCardShader.setUniformf("u_artworkLodBias",

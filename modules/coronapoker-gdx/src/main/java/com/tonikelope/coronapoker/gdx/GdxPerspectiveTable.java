@@ -46,52 +46,6 @@ final class GdxPerspectiveTable implements Disposable {
     private static final int MAX_CARD_VERTICES = Math.max(
             REVEAL_COLUMNS * REVEAL_ROWS, POCKET_COLUMNS * CARD_STRIPS) * 6;
 
-    // Match the short dimension of the projected texel footprint. Sampling
-    // the long dimension separately keeps angled ink from smearing sideways.
-    static final String CARD_PROJECTION_SAMPLER = """
-            uniform float u_tableArtworkLodOffset;
-            vec4 sampleProjectedCard(sampler2D image, vec2 uv, float aspect, float smoothArtwork) {
-                if (smoothArtwork < -0.5) return texture2D(image, uv);
-                vec2 dx = dFdx(uv);
-                vec2 dy = dFdy(uv);
-                vec2 scale = vec2(1.0, aspect);
-                vec2 tx = dx * scale;
-                vec2 ty = dy * scale;
-                float xx = dot(tx, tx);
-                float yy = dot(ty, ty);
-                float area = abs(tx.x * ty.y - tx.y * ty.x);
-                float stretch = clamp(max(xx, yy) / max(area, 0.00000001), 1.0, 4.0);
-                float bias = (smoothArtwork > 0.5 ? -0.25 : -0.42) - log2(stretch);
-                if (smoothArtwork > 0.5) {
-                    bias += u_tableArtworkLodOffset;
-                    vec4 resolved = vec4(0.0);
-                    resolved += texture2D(image, uv + dx * (-0.03125) + dy * (-0.34375), bias);
-                    resolved += texture2D(image, uv + dx * (0.03125) + dy * (0.34375), bias);
-                    resolved += texture2D(image, uv + dx * (-0.09375) + dy * (0.15625), bias);
-                    resolved += texture2D(image, uv + dx * (0.09375) + dy * (-0.15625), bias);
-                    resolved += texture2D(image, uv + dx * (-0.15625) + dy * (-0.46875), bias);
-                    resolved += texture2D(image, uv + dx * (0.15625) + dy * (0.46875), bias);
-                    resolved += texture2D(image, uv + dx * (-0.21875) + dy * (0.03125), bias);
-                    resolved += texture2D(image, uv + dx * (0.21875) + dy * (-0.03125), bias);
-                    resolved += texture2D(image, uv + dx * (-0.28125) + dy * (-0.28125), bias);
-                    resolved += texture2D(image, uv + dx * (0.28125) + dy * (0.28125), bias);
-                    resolved += texture2D(image, uv + dx * (-0.34375) + dy * (0.40625), bias);
-                    resolved += texture2D(image, uv + dx * (0.34375) + dy * (-0.40625), bias);
-                    resolved += texture2D(image, uv + dx * (-0.40625) + dy * (-0.09375), bias);
-                    resolved += texture2D(image, uv + dx * (0.40625) + dy * (0.09375), bias);
-                    resolved += texture2D(image, uv + dx * (-0.46875) + dy * (0.21875), bias);
-                    resolved += texture2D(image, uv + dx * (0.46875) + dy * (-0.21875), bias);
-                    return resolved * 0.0625;
-                }
-                vec2 along = (xx > yy ? dx : dy) * (1.0 - 1.0 / stretch);
-                vec4 ink = texture2D(image, uv, bias) * 0.32;
-                ink += (texture2D(image, uv - along * 0.24, bias)
-                        + texture2D(image, uv + along * 0.24, bias)) * 0.24;
-                ink += (texture2D(image, uv - along * 0.48, bias)
-                        + texture2D(image, uv + along * 0.48, bias)) * 0.10;
-                return ink;
-            }
-            """;
     private static final String VERTEX = """
             attribute vec3 a_position;
             attribute vec2 a_texCoord0;
@@ -130,11 +84,12 @@ final class GdxPerspectiveTable implements Disposable {
             uniform float u_aspect;
             uniform vec3 u_eye;
             uniform float u_artworkSmooth;
+            uniform float u_cardLayerScale;
             varying vec2 v_uv;
             varying float v_light;
             varying vec3 v_normal;
             varying vec3 v_position;
-            """ + CoronaPokerGdxTable.TABLE_INK_GLSL + CARD_PROJECTION_SAMPLER + GdxPrintedCardFrame.GLSL + "\n#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n" + """
+            """ + CoronaPokerGdxTable.TABLE_INK_GLSL + GdxCardSampling.ARTWORK_GLSL + "\n#define CARD_CORNER_RADIUS " + GdxPlasticCard.CORNER_FRACTION + "\n" + """
             float cardDistance(vec2 uv) {
                 float radius = CARD_CORNER_RADIUS;
                 vec2 side = (abs(uv - 0.5) - 0.5) * vec2(1.0, u_aspect) + radius;
@@ -209,11 +164,8 @@ final class GdxPerspectiveTable implements Disposable {
                     vec2 reverseUv = u_material == 2
                             ? vec2(uv.x, 1.0 - uv.y)
                             : vec2(1.0 - uv.x, uv.y);
-                    vec4 ink = u_cardSide == 0 ? sampleProjectedCard(u_texture, uv, u_aspect, u_artworkSmooth)
-                            : sampleProjectedCard(u_reverse, reverseUv, u_aspect, u_artworkSmooth);
-                    if (u_artworkSmooth > 0.5) {
-                        ink.rgb = resolvePrintedFrame(u_cardSide == 0 ? uv : reverseUv, ink.rgb);
-                    }
+                    vec4 ink = u_cardSide == 0 ? sampleProjectedCard(u_texture, uv, u_aspect, u_artworkSmooth, u_cardLayerScale)
+                            : sampleProjectedCard(u_reverse, reverseUv, u_aspect, u_artworkSmooth, u_cardLayerScale);
                     vec3 normal = normalize(v_normal);
                     vec3 key = normalize(vec3(-0.28, 0.90, 0.32));
                     vec3 eye = normalize(u_eye - v_position);

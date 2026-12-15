@@ -56,17 +56,21 @@ Select a snapshot to open it at full resolution.
 
 ## 🔐 Security & cryptography
 
-CoronaPoker lets players check the deal, the betting history and the final payout on their own machines. One player hosts the table. The other players connect directly to that host, with no central game server or third-party hand log.
+> **Even the host cannot peek at your hole cards or see the flop, turn or river ahead of time.**
+>
+> In a hand between human players, the server coordinates the deal. It cannot unlock those cards on its own.
 
 ### Zero-trust deck protocol
 
-The human participants in each hand jointly shuffle and lock the deck. Each participant verifies the shuffle and the keys used for that hand. Players open their own hole cards locally, and the table unlocks the community cards one street at a time.
+Players connect directly to the host, with no central game server or third-party hand log. They shuffle and lock the deck together using **Mental Poker over Ristretto255**. Your computer keeps the last key needed to open your hole cards. The server delivers them encrypted, and your computer opens them locally.
 
-The protocol uses **Mental Poker over Ristretto255**, a **shuffle argument based on Bayer-Groth** and **DLEQ proofs**. These proofs let a participant check that each unlock used the key committed for that hand. The dealer checks the chain of contributions against the agreed deck before delivering a card.
+The table reveals community cards **one street at a time**. Each player's computer checks which cards the current betting round allows it to unlock. Opening the flop leaves the turn and river locked.
+
+Each participant independently verifies the shuffle using a protocol based on Bayer-Groth. **DLEQ proofs** let the dealer check that each contribution uses the key committed for that hand. Before delivering a card, the dealer checks the entire chain against the agreed deck and the expected contributors.
 
 ### Signed actions and settlement
 
-Players sign betting decisions with a persistent **Ed25519 identity** for their nickname. Each machine checks the action history, accounts for every cent and compares signed receipts before closing the hand. A missing required receipt or a disagreement blocks settlement and preserves the hand for recovery.
+Players sign betting decisions with a persistent **Ed25519 identity** for their nickname. At showdown, each participant can verify the cards revealed by the contenders. Each machine checks the action history, accounts for every cent and compares signed receipts before closing the hand. A missing required receipt or a disagreement blocks settlement and preserves the hand for recovery.
 
 ### Encrypted connections and identity checks
 
@@ -76,7 +80,7 @@ Connections between players and the host use **ECDH**, **AES-256-CBC** and **HMA
 
 When a check fails, the game records the reason and responds according to the stage of play. A failed deck check can stop the deal. An invalid action signature triggers a protective fold and blocks the hand from closing. If verification takes longer than three seconds, the game shows a waiting notice. During an animated shuffle, it waits until the second pass to show the notice.
 
-See the [security guide](docs/SECURITY.md) for the threat model, diagrams, proof assumptions and recovery rules. The [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299) describes the protocol and its mathematical analysis.
+The [security guide](docs/SECURITY.md#what-the-host-can-see) explains what the host can see during a hand, how players verify the deal and what happens if someone disconnects. The [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299) describes the protocol and its mathematical analysis.
 
 ---
 

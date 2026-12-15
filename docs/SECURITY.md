@@ -34,7 +34,22 @@ The availability side of the same threat model, covered in detail in §8. The th
 
 ## 1. Threat model
 
-**At the table.** Each participant checks the installed deck, the contributions needed to open cards and the signed record of play. A player can verify the outcome on their own machine. The host still coordinates the game and can interrupt it. The [response rules](#8-reacting-to-a-cryptographic--security-failure) distinguish a rejected message, a void hand and a blocked settlement.
+### What the host can see
+
+**Hosting a game does not give a player a readable copy of the shuffled deck.** In a live hand between human players, the host coordinates the exchange of locked cards. The other players check requests on their own machines, even when the host also plays.
+
+| During the hand | What the host receives | What remains private |
+|---|---|---|
+| Dealing another human player's hole cards | Two cards still locked by the recipient | The recipient applies the last unlock locally. Their client refuses requests to remove that lock on the host's behalf. |
+| Opening the flop | Contributions for the three flop positions | The turn and river stay locked. Each client checks the requested positions against its own betting state. |
+| Opening the turn | Contributions for the turn position | The river stays locked until its own street. |
+| Contested showdown | Signed openings from the contenders | Cards that a player folded without revealing remain private. A losing hand that reached showdown may be verifiable even when the interface hides it. |
+
+The table authorizes a reveal through its **betting state**. A computer may learn a card before its animation finishes. The contributions that open the flop leave the turn and river locked. The host can interrupt a hand. The [response rules](#8-reacting-to-a-cryptographic--security-failure) distinguish a rejected message, a void hand and a blocked settlement.
+
+The recipient must keep control of their computer and private keys. Future streets remain locked to the host while at least one independent participant retains the required community key and enforces the street checks. [Bots, voluntary reveals, departures and showdown](#what-other-participants-and-services-can-see) change which keys are available. The [shuffle analysis](#scope-of-the-shuffle-analysis) explains the mathematical assumptions behind the deck checks.
+
+### Identity and other threats
 
 **Before playing.** Share a table password through a trusted channel. Compare the identity fingerprint with the player over a separate channel when you first meet or when their key changes. A player who moves to another computer can legitimately have a new key. The game records that change and clears the previous verification (§4.3).
 
@@ -42,8 +57,8 @@ The table lists the checks that apply to each situation. Their guarantees depend
 
 | Adversary | Defended? | How |
 |---|---|---|
-| Hostile host trying to peek at a peer's pocket cards | Deck and unlock checks | Chained DLEQ checks bind private unlock requests to the installed deck and announced keys. Each peer also checks phase and position before contributing (§§2.5 and 2.6) |
-| Hostile host trying to peek at community cards before their street | Deck, unlock and street checks | Each peer checks the community rotation and the unlock chain against its installed deck. Its local betting state gates which community positions it will open (§§2.5, 2.6 and 8) |
+| Host trying to read a human opponent's private cards during betting | Recipient retains the last lock | Chained DLEQ checks bind private unlock requests to the installed deck and announced keys. Each peer also checks phase and position before contributing (§§2.5 and 2.6) |
+| Host trying to see community cards early | Independent street checks | Each peer checks the community rotation and the unlock chain against its installed deck. Its local betting state gates which community positions it will open (§§2.5, 2.6 and 8) |
 | Hostile UTG (or a host seated at the UTG) reading its own pocket before it commits the voluntary straddle | Yes | The straddle is a **commit-reveal**: the UTG's pocket unlock is deferred until it broadcasts a signed decision, and every peer refuses to serve that unlock under the normal pocket phase (§2.7) |
 | Hostile host posting or skipping a peer's straddle against its signed choice | Yes | In a fresh hand the straddle amount every peer applies comes from the straddler's own **signed** decision (the `STRADDLE` context of §5), so all honest peers converge on the value the straddler committed and no host can override a straddler's signed choice (§2.7) |
 | Hostile host hand-picking the seating, and with it the first dealer and blinds | Yes for a completed draw | The seat draw is a **commit-reveal** beacon: every human peer, the host included, contributes a committed secret before any is revealed, and each peer derives the same completed seating from the combined reveals. A host can still abort and restart a draw it dislikes (§2.8, §9) |
@@ -67,7 +82,7 @@ The table lists the checks that apply to each situation. Their guarantees depend
 
 ## 2. Mental Poker: SRA cascade
 
-The deck is shuffled and locked **collectively**. Valid transformations and distinct partial unlocks reconstruct the card at the selected position. Fairness depends on how participants sample their permutations, when they choose them and whether they selectively abandon a hand. See §§7.1 and 7.4 of the [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299).
+The participants shuffle and lock the deck **collectively**. Each uses separate keys for private and community cards, so opening the board leaves the players' hole cards locked. The [shuffle analysis](#scope-of-the-shuffle-analysis) covers reconstruction, randomness and the scope of the proofs.
 
 ### 2.1 Genesis deck
 
@@ -93,10 +108,12 @@ The protocol assigns separate keys to pocket cards and community cards. Each unl
 
 ### 2.3 Showdown reveal
 
-When a player reaches showdown it answers the host's `REQ_SHOWDOWN_KEY` with a `RESP_SHOWDOWN_KEY` addressed only to the host, carrying its `k_pocket` and a 64-byte Ed25519 signature (domain `"SHOWDOWN\0"`, payload `HAND_ID || nick || k_pocket || minCard || maxCard`, with two distinct card indices as single bytes in ascending order). The host verifies every reply and then re-broadcasts each revealer's `(k_pocket, signature)` to the whole table in one atomic `POTCARDS` message (per revealer: `nick`, the plaintext cards, `k_pocket`, and the signature). `HAND_ID` rides inside that signature, not as a wire field, so a reveal cannot be replayed into another hand. Every peer:
+At a contested showdown, each remote contender answers `REQ_SHOWDOWN_KEY` with a `RESP_SHOWDOWN_KEY` sent to the host. It contains the private-card **unlock scalar** `u_pocket = k_pocket^-1` and a 64-byte Ed25519 signature. Here `k_pocket` is the lock scalar from §2.2. Publishing its inverse lets anyone with the corresponding locked cards open them. The separate community key is unaffected.
+
+The signature uses the `"SHOWDOWN\0"` domain and covers `HAND_ID || nick || u_pocket || minCard || maxCard`, with two distinct one-byte card indices in ascending order. The signed hand ID comes from local state. The host verifies the replies and broadcasts the cards, unlock scalars and signatures together in `POTCARDS`. Each peer performs these checks.
 
 - Validates the signature against the revealer's pinned Ed25519 pubkey.
-- Applies `k_pocket` to the single-locked residual it received earlier during dealing (the `POCKET_CARDS` phase of `CARD_DELIVERY_V1`, held as `single_locked_pocket_cards[nick]`).
+- Applies `u_pocket` to the single-locked residual it received earlier during dealing (the `POCKET_CARDS` phase of `CARD_DELIVERY_V1`, held as `single_locked_pocket_cards[nick]`).
 - Decodes the resulting curve point to a card index with `RistrettoSRA.resolveCardIndex` against the genesis deck.
 - Cross-checks the result against the plaintext the host announced in `POTCARDS`.
 
@@ -143,13 +160,17 @@ Each peer independently verifies the bundle for its installed deck. The bundle c
 - **Require-the-proof gate.** Every unlock request is gated on `VERIFIED` for the exact installed `MEGAPACKET`. The wait is bounded and a timeout, failed verification, bundle mismatch or omission rejects the request. The initial recovery fossil records the verified deck together with all initial private-card residues. A blind straddler’s deferred residue is saved after the signed decision and unlock. Recovery restores `VERIFIED` from the matching local fossil with both versioned markers written after successful verification. The marker is persisted state, not a MAC or signature, and assumes local SQLite integrity. An older or incomplete fossil cannot bypass the gate.
 - **Proof construction.** Remote shuffle proof generation runs asynchronously: each peer returns its locked/shuffled deck and commitments (`DECK_CASCADE_RESP`) and sends the Bayer-Groth step proof separately in `DECK_CASCADE_PROOF`, matched by `hash(deckOut)`. The host collects those proofs within a bounded window (`collectAsyncCascadeProofs` in [`Crupier.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/Crupier.java)), assembles `DUALLOCK_BUNDLE`, and all peers verify it through the bounded `ShuffleVerificationQueue`. Proof collection and host verification finish before the first pocket unlock request. Client verification runs independently of the socket reader, so it can complete while an unlock request is waiting.
 
-**What these checks establish.** An unlock proof relates two points and a committed key. The shuffle and rotation checks bind their transformations to the hand, the participant and the expected step. The deck verification gate determines when peers may contribute. On recovery the local verification record must also match. These checks serve different purposes.
-
 #### Scope of the shuffle analysis
 
-The [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299) treats the in-place rotation and the reconstruction invariant separately in sections 7.1 to 7.4. In the shuffle argument, the prover sees the public challenge vector before committing to the permuted weights. A full soundness reduction for that ordering and the composition of the subarguments remains open. The paper also identifies a limit on ordinary standalone zero knowledge for externally fixed input points. Privacy across a complete game transcript is a separate question.
+**An unlock and a shuffle answer different questions.** The DLEQ check in §2.5 verifies that one participant removed the lock corresponding to its committed key. The chain also checks the starting deck position and the contributors. The shuffle and rotation proofs cover how the locked deck was constructed. Local hand state determines when a client will help open a position.
 
-**Practical interpretation.** Those results define the scope of the proof. They do not by themselves demonstrate that a player can read a hidden card, choose its position or alter a completed payout. Each of those claims would require evidence about the corresponding game path and its checks. The [reproduction materials](paper-artifacts/README.md) document which implementation behaviours were tested.
+The [CoronaPoker paper](https://doi.org/10.5281/zenodo.24279299) separates these results in §§7.1 to 7.5.
+
+- **Reconstruction and rotation.** When the deck transformations are valid and each required lock is removed once, the resulting card is the one at the committed position. For the in-place community rotation, the paper gives a soundness bound for fixed keys and arrays in the ideal random-oracle model.
+- **Shuffle verification.** The prover sees the challenge vector before committing to the permuted weights. The paper derives bounds for the aggregate checks. A complete soundness argument for this ordering and the composition of the subarguments remains open. Verifying a permutation does not tell players how randomly it was chosen. A participant who selectively abandons hands can also bias which hands finish.
+- **Privacy of the shuffle transcript.** Section 7.4 shows that a public value can distinguish two candidate permutations under the stated assumptions about externally fixed input points. This limits the standalone zero-knowledge claim. The result gives no method for recovering a random 52-card order or reading a hidden card in normal play. A full analysis of privacy across a hand would also have to account for each participant's view, authorized reveals, shared secrets, departures and interrupted hands.
+
+The [reproduction materials](paper-artifacts/README.md) identify the implementation checks and measurements covered by the paper.
 
 #### Matching a response to a participant
 
@@ -218,7 +239,7 @@ Seven application-level contexts are signed under distinct prefixes so a signatu
 |---|---|
 | `"ACTION\0"` | A `CanonicalActionRecord` (see §5), covering every bet, check, call, fold, raise, all-in, community announce |
 | `"RECEIPT\0"` | `HAND_ID \|\| H_final \|\| flags`, the final receipt sent to every peer at the end of the hand |
-| `"SHOWDOWN\0"` | `HAND_ID \|\| nick \|\| k_pocket \|\| minCard \|\| maxCard`, with ascending card indices as single bytes |
+| `"SHOWDOWN\0"` | `HAND_ID \|\| nick \|\| u_pocket \|\| minCard \|\| maxCard`, with ascending card indices as single bytes |
 | `"STRADDLE\0"` | `HAND_ID \|\| nick \|\| decision`, the UTG's blind-straddle commit-reveal decision (§2.7) |
 | `"RABBIT\0"` | `HAND_ID \|\| nick \|\| nonce`, authorising the requester's paid Rabbit request |
 | `"SEATDRAW\0"` | `nonce \|\| nick \|\| commit`, a peer's commitment in the commit-reveal seat draw (§2.8) |
@@ -557,6 +578,8 @@ The three layers, the six-tier reaction ladder and the withheld-message AUTO-EXP
 
 ### What other participants and services can see
 
+- **Human players and bots.** The host can open its own cards and holds the keys for every bot it runs locally. The protection against the host reading an opponent's cards applies to human opponents who keep their own keys.
+- **Voluntary reveals and departures.** A player who chooses to show cards releases the signed private-card opening. On a controlled exit, the client can release its community unlock for the entire remaining board so play can continue. This removes that player's independent check on future streets. An independent player who remains in the hand still checks each street. If the host controls all remaining keys, there is no independent check left. A player leaving while already all-in also supplies a signed private-card opening to resolve the pot. See the [EXIT message](ec-identity-spec.md#48-events-not-in-the-chain) and `buildLocalExitCommand` in [`Crupier.java`](../modules/coronapoker-core/src/main/java/com/tonikelope/coronapoker/Crupier.java).
 - **Contested showdown.** Contenders release their pocket keys so each peer can check the winner independently. When the optional *I Want To See The Hand* rule is enabled, auto-muck can hide a losing hand on screen. A modified client can reconstruct those cards from the showdown data. This happens after betting has ended and reveals no additional cards during that hand's betting rounds. Players should treat hands that reach a contested showdown as available to the other participants.
 - **Optional speech.** Google Translate text-to-speech sends text for fast-chat readout to `translate.google.com`. Turn off this feature to avoid those requests.
 

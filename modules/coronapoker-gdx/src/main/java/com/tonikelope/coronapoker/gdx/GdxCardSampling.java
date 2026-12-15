@@ -6,7 +6,7 @@ import com.badlogic.gdx.graphics.Texture.TextureFilter;
 
 /** Artwork sampling shared by flat cards, projected artwork and the shuffle viewer. */
 final class GdxCardSampling {
-    // The 16-tap table filter can reconstruct finer mip levels inside the same pixel.
+    // The 16-tap table filter can reconstruct finer mip levels at table scale.
     static final float TABLE_ARTWORK_LOD_OFFSET = -1.75f;
 
     static final String ARTWORK_GLSL = """
@@ -32,70 +32,45 @@ final class GdxCardSampling {
                 return resolved * 0.0625;
             }
 
-            // A narrow stroke returns to the same background on both sides. A silhouette
-            // or a boundary between two solid areas must keep its original contrast.
-            vec4 strokeCorrection(sampler2D artwork, vec2 uv, vec2 stepUv, float bias, vec3 center) {
-                vec3 left  = texture2D(artwork, uv - stepUv * 0.76, bias + 1.78).rgb;
-                vec3 right = texture2D(artwork, uv + stepUv * 0.76, bias + 1.78).rgb;
-                vec3 outerLeft  = texture2D(artwork, uv - stepUv * 2.44, bias + 2.40).rgb;
-                vec3 outerRight = texture2D(artwork, uv + stepUv * 2.44, bias + 2.40).rgb;
-                vec3 delta = (left + right) * 0.5 - center;
-                float contrast = abs(dot(delta, vec3(0.299, 0.587, 0.114)));
-                float background = 1.0 - smoothstep(0.018, 0.14, length(outerLeft - outerRight));
-                float jump = min(length(left - outerLeft), length(right - outerRight));
-                float weight = background * (1.0 - smoothstep(0.66, 1.24, jump))
-                        * smoothstep(0.012, 0.095, contrast);
-                return vec4(delta, 1.0) * weight;
-            }
-
             vec4 cardSamplePair(sampler2D artwork, vec2 uv, vec2 offset, float bias) {
                 return texture2D(artwork, uv - offset, bias) + texture2D(artwork, uv + offset, bias);
             }
 
-            // Eight subpixel samples plus four neighbours on each screen axis.
-            // Keep the centre on the layer's grid, even when a mesh is rendered at 2x.
+            // Keep the sample pattern aligned to the printed artwork. Each axis uses
+            // offsets 1, 1, 3, 3, 5, 7, 9, 11 (sixteenths of a pixel) on either side.
+            // The denser centre and overlapping tails keep thin lines continuous
+            // as they cross pixel boundaries. Opposite pairs preserve the centroid.
             vec4 sampleTableCard(sampler2D artwork, vec2 uv, vec2 dx, vec2 dy,
                     float bias, float layerScale, bool projected) {
                 vec2 footprint = max(sqrt(dx * dx + dy * dy), vec2(0.0000001));
-                vec2 slope = min(abs(dx), abs(dy)) / footprint;
-                if (!projected && slope.y <= 0.002) {
+                if (!projected && min(abs(dx.y), abs(dy.y)) / footprint.y <= 0.002) {
                     return sampleCardBox(artwork, uv, dx, dy, bias);
                 }
 
-                // Mirror the same sample pattern for the left and right sides of a fan.
-                // Keep a fixed orientation across a curved mesh to avoid a seam at a bend.
-                vec2 y = !projected && dx.x * dx.y < 0.0 ? -dy : dy;
-                float centerBias = bias + 0.34;
-                vec4 center = cardSamplePair(artwork, uv, dx * 0.0625 + y * 0.1875, centerBias);
-                center += cardSamplePair(artwork, uv, dx * 0.1875 - y * 0.4375, centerBias);
-                center += cardSamplePair(artwork, uv, dx * 0.3125 - y * 0.0625, centerBias);
-                center += cardSamplePair(artwork, uv, dx * 0.4375 + y * 0.3125, centerBias);
-                center *= 0.125;
-
-                // Derivatives measure a layer texel. The stroke detector must always
-                // span screen pixels, independent of cropped targets and supersampling.
-                float screenBias = bias + log2(layerScale);
-                vec2 ramp = smoothstep(0.002, 0.07, slope);
-                vec2 axes = vec2(ramp.y);
+                mat2 basis = mat2(footprint.x, 0.0, 0.0, footprint.y);
                 if (projected) {
-                    // A projected card can have horizontal rules and oblique sides.
-                    // Weight each correction by the local direction of the artwork.
-                    vec2 x = dx / footprint;
-                    vec2 v = dy / footprint;
-                    axes = vec2(dot(x * x, ramp), dot(v * v, ramp));
+                    // Align one screen axis with the U gradient without losing the
+                    // shear of a bent card. The determinant gives the other extent.
+                    float shear = (dx.x * dx.y + dy.x * dy.y) / footprint.x;
+                    float height = abs(dx.x * dy.y - dy.x * dx.y) / footprint.x;
+                    // At 2x, the layer resolve already averages samples at +/-0.25
+                    // screen pixels. A 1.5x kernel in layer pixels matches the
+                    // spread of the native filter after that average.
+                    basis = mat2(footprint.x, shear, 0.0, height) * (layerScale > 1.0 ? 1.5 : 1.0);
                 }
-                vec4 correction = axes.x * strokeCorrection(artwork, uv, dx * layerScale, screenBias, center.rgb)
-                                + axes.y * strokeCorrection(artwork, uv, dy * layerScale, screenBias, center.rgb);
-                // Ease off on large cards and avoid spanning unrelated ink when edge-on.
-                vec2 pixel = footprint * layerScale;
-                float strength = smoothstep(0.00275, 0.0054, pixel.x)
-                        * (1.0 - smoothstep(0.02, 0.05, max(pixel.x, pixel.y)));
-                center.rgb += correction.rgb * (0.38 * strength / max(1.0, correction.a));
-                return center;
+                vec4 color = cardSamplePair(artwork, uv, basis * vec2(-0.0625, -0.4375), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.0625,  0.1875), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.1875, -0.6875), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.1875,  0.0625), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.3125, -0.3125), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.4375,  0.5625), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.5625, -0.0625), bias);
+                color += cardSamplePair(artwork, uv, basis * vec2(-0.6875,  0.1875), bias);
+                return color * 0.0625;
             }
 
             // Match the short dimension of the projected footprint. Only physical
-            // cards and table reveals use screen-space stroke filtering.
+            // cards and table reveals use the paired artwork filter.
             uniform float u_tableArtworkLodOffset;
             vec4 sampleProjectedCard(sampler2D image, vec2 uv, float aspect, float smoothArtwork,
                     float layerScale) {

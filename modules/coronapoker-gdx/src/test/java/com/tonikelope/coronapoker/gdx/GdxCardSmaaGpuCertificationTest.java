@@ -110,6 +110,8 @@ final class GdxCardSmaaGpuCertificationTest {
                     + " final framebuffer pixels changed");
             verifyCardTextureModes(card);
             verifyThinStrokes(batch, projection);
+            verifyPocketRule(batch, "7_D", 8.5f);
+            verifyPocketRule(batch, "5_P", -8.5f);
             return changed;
         } finally {
             renderer.dispose();
@@ -265,6 +267,54 @@ final class GdxCardSmaaGpuCertificationTest {
         }
     }
 
+    // At 1440p a rule can have a quieter peak but visibly wander between pixels.
+    // Measure both the centre and the total ink across the top of each tilted card.
+    private static void verifyPocketRule(SpriteBatch batch, String code, float angle) {
+        Texture face = new Texture(Gdx.files.internal("images/decks/goliat4/hq/" + code + ".jpg"), true);
+        try {
+            GdxCardSampling.bind(face, 0, GdxCardSmaaRenderer.RENDERING_SMOOTH_AF);
+            float scale = 1440f / 1080f;
+            float width = 182f * scale;
+            double radians = Math.toRadians(angle);
+            double distance = width * 360.5 / face.getWidth();
+            double midX = WIDTH * 0.5 - distance * Math.sin(radians);
+            // Shift just the viewport so the middle of the upper rule fits on the test surface.
+            Matrix4 viewport = new Matrix4().setToOrtho2D(0f, (float) (distance * Math.cos(radians)),
+                    WIDTH, HEIGHT);
+            byte[] pixels = renderProductCard(batch, face, viewport, 1f, angle, true, true, true, false,
+                    width * CoronaPokerGdxTable.cardShaderCanvasScale());
+            int samples = 53;
+            double offset = 0, offsetSquared = 0, ink = 0, inkSquared = 0;
+            for (int i = 0; i < samples; i++) {
+                int x = (int) midX + i - samples / 2;
+                double ideal = HEIGHT * 0.5 + (x + 0.5 - midX) * Math.tan(radians);
+                double weight = 0, moment = 0;
+                for (int y = (int) ideal - 3; y <= (int) ideal + 3; y++) {
+                    int dark = 255 - unsigned(pixels[(y * WIDTH + x) * 4 + 1]);
+                    weight += dark;
+                    moment += (y + 0.5 - ideal) * dark;
+                }
+                assertTrue(weight > 220 && weight < 350, "The complete rule must remain visible");
+                double shift = moment / weight * Math.cos(radians);
+                offset += shift;
+                offsetSquared += shift * shift;
+                ink += weight;
+                inkSquared += weight * weight;
+            }
+            double wobble = deviation(offset, offsetSquared, samples);
+            double flicker = deviation(ink, inkSquared, samples);
+            System.out.println("Pocket rule " + code + " centre SD " + wobble + ", ink SD " + flicker);
+            assertTrue(wobble < 0.03, () -> code + " rule centre deviates by " + wobble + " px");
+            assertTrue(flicker < 3.5, () -> code + " rule ink varies by " + flicker);
+        } finally {
+            face.dispose();
+        }
+    }
+
+    private static double deviation(double sum, double squares, int count) {
+        return Math.sqrt(Math.max(0, squares / count - sum * sum / (count * count)));
+    }
+
     /** Measure the darkest sample in successive rows across a single thin stroke. */
     private static double strokeVariation(byte[] pixels, float angle, float line) {
         double cos = Math.cos(Math.toRadians(angle)), sin = Math.sin(Math.toRadians(angle));
@@ -281,7 +331,7 @@ final class GdxCardSmaaGpuCertificationTest {
             sum += peak;
             squares += peak * peak;
         }
-        return Math.sqrt(Math.max(0, squares / rows - sum * sum / (rows * rows)));
+        return deviation(sum, squares, rows);
     }
 
     private static byte[] renderProductCard(SpriteBatch batch, Texture card,
@@ -292,6 +342,13 @@ final class GdxCardSmaaGpuCertificationTest {
     private static byte[] renderProductCard(SpriteBatch batch, Texture card, Matrix4 projection,
             float artworkSmooth, float angle, boolean tableSilhouette, boolean faceUp,
             boolean tableFilter, boolean projected) {
+        return renderProductCard(batch, card, projection, artworkSmooth, angle, tableSilhouette,
+                faceUp, tableFilter, projected, faceUp ? 210f : 105f);
+    }
+
+    private static byte[] renderProductCard(SpriteBatch batch, Texture card, Matrix4 projection,
+            float artworkSmooth, float angle, boolean tableSilhouette, boolean faceUp,
+            boolean tableFilter, boolean projected, float w) {
         clearBackBuffer();
         ShaderProgram shader = new ShaderProgram(
                 CoronaPokerGdxTable.CARD_VERTEX_SHADER,
@@ -321,7 +378,6 @@ final class GdxCardSmaaGpuCertificationTest {
             shader.setUniformf("u_tableSilhouette", tableSilhouette ? 1f : 0f);
             shader.setUniformf("u_overlay", 1f, 1f, 1f, 0f);
             batch.setColor(Color.WHITE);
-            float w = faceUp ? 210f : 105f;
             float h = w * aspect;
             batch.draw(card, (WIDTH - w) / 2, (HEIGHT - h) / 2, w / 2, h / 2, w, h,
                     1f, 1f, angle, 0, 0, card.getWidth(), card.getHeight(),

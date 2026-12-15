@@ -644,9 +644,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             """;
 
     /**
-     * Maximum quality uses sixteen samples. Tilted table cards spend eight
-     * of them on nearby ink to stabilize thin strokes. Straight flat cards
-     * and presentation artwork keep all sixteen samples inside the pixel.
+     * Maximum quality uses eight symmetric sample pairs on tilted table cards.
+     * Upright flat cards and presentation artwork keep the original box filter.
      * Native mode retains the single historical texture lookup.
      * The silhouette is resolved separately from the artwork.
      */

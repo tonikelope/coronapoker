@@ -214,14 +214,16 @@ final class GdxCardSmaaRendererContractTest {
         assertTrue(artwork.contains("vec2 uvDy = dFdy(uv)"));
         assertEquals(16, occurrences(artwork,
                 "resolved += texture2D(artwork"));
-        assertEquals(16, occurrences(method(artwork, "vec4 sampleCardBox(", "vec4 strokeCorrection("),
+        assertEquals(16, occurrences(method(artwork, "vec4 sampleCardBox(", "vec4 cardSamplePair("),
                 ", lodBias)"));
         assertEquals(4, occurrences(method(artwork, "vec2 x = uvDx * 0.25;", "if (u_extraArtworkSampling >"),
                 ", lodBias)"));
         assertTrue(artwork.contains("return resolved * 0.0625"));
         String oblique = method(artwork, "vec4 sampleTableCard(", "uniform float u_tableArtworkLodOffset");
-        assertEquals(4, occurrences(oblique, "cardSamplePair(artwork,"));
-        assertEquals(2, occurrences(oblique, "strokeCorrection(artwork,"));
+        assertEquals(8, occurrences(oblique, "cardSamplePair(artwork,"));
+        assertEquals(2, occurrences(method(artwork, "vec4 cardSamplePair(", "vec4 sampleTableCard("),
+                "texture2D(artwork,"));
+        assertTrue(oblique.contains("return color * 0.0625"));
         assertTrue(artwork.contains("return sampleTableCard(image, uv, dx, dy, bias, layerScale, true)"));
         assertTrue(artwork.contains("return sampleTableCard(artwork, uv, uvDx, uvDy, lodBias, 1.0, false)"));
         assertFalse(artwork.toLowerCase().contains("sharpen"));

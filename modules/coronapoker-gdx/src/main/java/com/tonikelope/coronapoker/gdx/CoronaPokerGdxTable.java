@@ -23066,12 +23066,25 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 / chipFlightLaneCount(Math.max(0, chipCount));
     }
 
+    // Keep the existing last landing time. A new lane changes release spacing,
+    // but should never abruptly speed up an individual throw.
+    static GdxTableChipFlight.Stream actionStream(int count) {
+        int lanes = chipFlightLaneCount(count);
+        float span = betSpan(count, lanes, betWaveGap(.065f, lanes, true),
+                betFlightTimeScale(true, count), CHIP_FLIGHT_SECONDS, .035f);
+        return GdxTableChipFlight.Stream.action(count, span, CHIP_FLIGHT_SECONDS);
+    }
+
+    private static float betSpan(int count, int lanes, float gap, float scale,
+            float duration, float stretch) {
+        int last = count - 1;
+        return (last / (float) lanes * gap + duration + (last / lanes) * stretch) * scale;
+    }
+
     private static GdxTableChipFlight.Stream betStream(int count, int lanes, float gap, float scale,
             float duration, float stretch, boolean perspective) {
         if (!perspective) return null;
-        int last = count - 1;
-        float span = (last / (float) lanes * gap + duration + (last / lanes) * stretch) * scale;
-        return GdxTableChipFlight.Stream.plan(count, span);
+        return GdxTableChipFlight.Stream.plan(count, betSpan(count, lanes, gap, scale, duration, stretch));
     }
 
     // Same-colour layers released together must land bottom first. Inventory
@@ -35222,7 +35235,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             ArrayList<LiveChip> created = new ArrayList<>(chipCount);
             int lanes = chipFlightLaneCount(chipCount);
             float waveGap = betWaveGap(.065f, lanes, perspective);
-            var stream = betStream(chipCount, lanes, waveGap, timeScale, CHIP_FLIGHT_SECONDS, .035f, perspective);
+            var stream = perspective ? actionStream(chipCount) : null;
             float sharedPathRotation = Math.floorMod(
                     event.nickname().hashCode(), 360);
             for (int chip = 0; chip < chipCount; chip++) {

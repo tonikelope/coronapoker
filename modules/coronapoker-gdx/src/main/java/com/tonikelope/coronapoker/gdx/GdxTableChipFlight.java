@@ -24,6 +24,13 @@ final class GdxTableChipFlight {
     /** A shared flight time keeps later chips from catching the ones in front.
      * Reserve enough time between releases for the rims to separate. */
     record Stream(int burst, float gap, float duration) {
+        static Stream action(int count, float span, float singleFlight) {
+            if (count < 2) return new Stream(1, 0f, singleFlight);
+            // Ten milliseconds per extra chip reaches the dense pace at 52.
+            float flight = Math.max(MIN_STREAM_FLIGHT, singleFlight - .010f * (count - 1));
+            return new Stream(1, (span - flight) / (count - 1), flight);
+        }
+
         static Stream plan(int count, float span) {
             if (count < 2) return new Stream(1, 0f, Math.max(.38f, span));
             // Space out releases instead of launching a packet of discs at the

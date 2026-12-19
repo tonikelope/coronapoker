@@ -12,6 +12,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GdxChipFlightScalingTest {
 
     @Test
+    void actionFlightSpeedChangesGraduallyAcrossEveryLaneThreshold() {
+        float previous = .92f;
+        for (int count = 1; count <= 500; count++) {
+            var stream = CoronaPokerGdxTable.actionStream(count);
+            assertTrue(stream.duration() <= previous && previous - stream.duration() <= .01001f);
+            assertTrue(stream.duration() >= .415f);
+            if (count > 1) assertTrue(stream.gap() >= .012f);
+            int lanes = CoronaPokerGdxTable.chipFlightLaneCount(count);
+            int last = count - 1;
+            float expected = (.92f + (last / lanes) * .035f
+                    + last / (float) lanes * .065f * (lanes > 2 ? 1.42f : 1f))
+                    * (lanes > 1 ? .88f : 1f);
+            assertEquals(expected, stream.launch(last) + stream.duration(), .00001f);
+            previous = stream.duration();
+        }
+        assertEquals(.415f, CoronaPokerGdxTable.actionStream(52).duration());
+    }
+
+
+    @Test
     void perspectiveShortensOnlyMultiLaneBets() {
         assertEquals(1f, CoronaPokerGdxTable.betFlightTimeScale(true, 1));
         assertEquals(1f, CoronaPokerGdxTable.betFlightTimeScale(true, 7));

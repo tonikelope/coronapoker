@@ -4638,6 +4638,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 if (!prepareOpeningChipRack()) return false;
             }
             case 14 -> {
+                float width = communityCardWidth();
+                perspectiveTable.prepareBoard(deckCardHeight(width) / width);
+            }
+            case 15 -> prepareOpeningBoard();
+            case 16 -> {
                 perspectiveTable.prepareOpeningLayers(tableChipFaces, this::prepareOpeningPocket);
                 openingChipSlots = null;
                 creationComplete = true;
@@ -4675,6 +4680,38 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             openingChipSlots.arrange(plannedLocalChips);
             openingChipSlots.compactLocalRows();
+        }
+    }
+
+    private void prepareOpeningBoard() {
+        // Exercise the reveal and the shared 2D/3D collection target without
+        // presenting a card or touching the live hand. The next fade clears it.
+        int parent = org.lwjgl.opengl.GL11C.glGetInteger(GL20.GL_FRAMEBUFFER_BINDING);
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var bounds = stack.mallocInt(4);
+            Gdx.gl.glGetIntegerv(GL20.GL_VIEWPORT, bounds);
+            try {
+                beginHandCardFadeLayer(.5f);
+                perspectiveTable.beginBoardCardPass(false);
+                try {
+                    float w = communityCardWidth();
+                    float x = viewport.getWorldWidth() * .5f;
+                    float y = viewport.getWorldHeight() * .52f;
+                    perspectiveTable.drawBoardFlight(defaultCardBack, x - w, y + w,
+                            x, y, w, deckCardHeight(w), 0f, .5f, 0,
+                            new GdxPerspectiveTable.DealRoute(0L, COMMUNITY_STREET_DEAL_FLIGHT_SECONDS));
+                    perspectiveTable.drawBoardReveal(defaultCardBack, defaultCardBack,
+                            x, y, w, deckCardHeight(w), .15f, 1f, GdxPlasticCard.STANDARD);
+                } finally {
+                    perspectiveTable.endBoardCardPass();
+                    handCardFadeLayer.end();
+                }
+            } finally {
+                handCardFadeLayerActive = false;
+                Gdx.gl.glBindFramebuffer(GL20.GL_FRAMEBUFFER, parent);
+                Gdx.gl.glViewport(bounds.get(0), bounds.get(1), bounds.get(2), bounds.get(3));
+                GdxCardSmaaRenderer.useStandardAlpha(batch);
+            }
         }
     }
 
@@ -20553,7 +20590,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             refreshDeckWarmupTargets(current);
         }
         drawnDeckFaces.clear();
-        advanceDeckWarmup();
+        // Keep tracking visible cards, but leave speculative uploads and
+        // mipmap generation for frames outside card motion.
+        if (liveCommunityReveal == null && liveRabbitReveal == null
+                && handCardCollection == null && liveCardFlights.isEmpty()
+                && liveHoleReveal == null) {
+            advanceDeckWarmup();
+        }
     }
 
     private void advanceDeckWarmup() {

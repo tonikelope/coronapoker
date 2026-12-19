@@ -332,6 +332,12 @@ final class GdxPerspectiveTable implements Disposable {
         uncoverGripSkew = peek.gripSkew();
     }
 
+    void prepareBoard(float aspect) {
+        boardShell.prepare(1, 1, aspect);
+        boardShell.prepare(1, CARD_STRIPS, aspect);
+        boardShell.prepare(REVEAL_COLUMNS, REVEAL_ROWS, aspect);
+    }
+
     void preparePocket(float aspect) {
         pocketShell.prepare(POCKET_COLUMNS, CARD_STRIPS, aspect);
         for (GdxCardPickMesh pick : pocketPicks) {

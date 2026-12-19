@@ -86,6 +86,14 @@ class GdxShuffleDeckWarmupGpuTest {
                         assertTrue(java.util.Arrays.stream(planned).sum() > 0);
                         assertArrayEquals(planned, built, "Each opening pile is built exactly once");
                         assertNotNull(field(field(renderer, "chipShell"), "layer"));
+                        var boardShell = field(renderer, "boardShell");
+                        assertNotNull(field(boardShell, "layer"));
+                        assertEquals(3, ((Map<?, ?>) field(boardShell, "contours")).size());
+                        assertEquals(false, field(renderer, "boardCardPass"));
+                        assertNotNull(field(table, "handCardFadeLayer"));
+                        assertEquals(false, field(table, "handCardFadeLayerActive"));
+                        assertNull(field(table, "liveCommunityReveal"));
+                        assertNull(field(table, "handCardCollection"));
                         assertNotNull(field(renderer, "backdrop"));
                         assertNull(field(renderer, "backdropFelt"), "Never reuse the warmup rack as a background");
                         assertEquals(0, org.lwjgl.opengl.GL11C.glGetInteger(org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER_BINDING));

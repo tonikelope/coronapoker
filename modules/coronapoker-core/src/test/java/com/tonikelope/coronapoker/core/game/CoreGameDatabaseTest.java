@@ -58,6 +58,19 @@ final class CoreGameDatabaseTest {
                 s.execute("INSERT INTO hand VALUES (10,1,1)");
                 s.execute("INSERT INTO balance VALUES (1,10,'Alice')");
                 if (interrupted) s.execute("ALTER TABLE game ADD seats_verified INTEGER NOT NULL DEFAULT 0");
+                if (interrupted) {
+                    s.execute("CREATE TABLE disputed_hands(id INTEGER PRIMARY KEY, id_hand INTEGER, reason TEXT)");
+                    s.execute("INSERT INTO disputed_hands VALUES (1,10,'legacy')");
+                }
+            }
+            db.releaseConnection();
+            try (Statement s = db.connection().createStatement();
+                    ResultSet rs = s.executeQuery("SELECT reason,receipt_nicks,evidence_text,evidence_path FROM disputed_hands")) {
+                assertEquals(interrupted, rs.next());
+                if (interrupted) {
+                    assertEquals("legacy", rs.getString(1));
+                    for (int i = 2; i <= 4; i++) assertEquals("", rs.getString(i));
+                }
             }
             new CoreGameDatabase(db);
             for (int pass = 0; pass < 2; pass++) {

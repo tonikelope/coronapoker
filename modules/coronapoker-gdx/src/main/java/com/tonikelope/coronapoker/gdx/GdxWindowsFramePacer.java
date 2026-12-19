@@ -3,6 +3,7 @@ package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Graphics;
 import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -32,6 +33,20 @@ final class GdxWindowsFramePacer implements Runnable, AutoCloseable {
     private boolean drawingEarly;
     private boolean closed;
 
+    // The application queue runs after swap. A task posted during the
+    // draw (payout, lobby update, etc.) may still be behind us in it.
+    // The window queue runs after those tasks and before input and the
+    // next graphics timestamp. Bridge the queues so create/resize cannot
+    // trigger a wait before the first swap. Reuse one callback per pacer.
+    private final Runnable afterSwap = () -> {
+        if (closed) return;
+        if (Gdx.app instanceof Lwjgl3Application && Gdx.graphics instanceof Lwjgl3Graphics graphics) {
+            graphics.getWindow().postRunnable(this);
+        } else {
+            run();
+        }
+    };
+
     static GdxWindowsFramePacer tryCreate(IntConsumer restoreBackend) {
         if (!(Gdx.app instanceof Lwjgl3Application) || !Gdx.graphics.isContinuousRendering()
                 || !System.getProperty("os.name", "").startsWith("Windows")
@@ -59,7 +74,7 @@ final class GdxWindowsFramePacer implements Runnable, AutoCloseable {
         // Creation, resize and render can all happen in a single backend iteration.
         if (!queued) {
             queued = true;
-            Gdx.app.postRunnable(this);
+            Gdx.app.postRunnable(afterSwap);
         }
     }
 

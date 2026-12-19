@@ -18,6 +18,72 @@ final class CoreGameDatabaseTest {
     Path temporary;
 
     @Test
+    void failedBackfillRollsBackAndCanBeRetried() throws Exception {
+        try (DatabaseService db = new DatabaseService(temporary.resolve("retry.sqlite").toString())) {
+            db.start();
+            try (Statement s = db.connection().createStatement()) {
+                s.execute("CREATE TABLE game(id INTEGER PRIMARY KEY)");
+                s.execute("CREATE TABLE hand(id INTEGER PRIMARY KEY,id_game INTEGER)");
+                s.execute("INSERT INTO game VALUES (1)");
+                s.execute("INSERT INTO hand VALUES (10,1)");
+                s.execute("CREATE TRIGGER blocked BEFORE UPDATE ON game BEGIN SELECT RAISE(ABORT,'blocked'); END");
+                org.junit.jupiter.api.Assertions.assertThrows(java.sql.SQLException.class,
+                        () -> CoreGameDatabase.upgradeSwingHistory(db.connection()));
+                try (ResultSet rs = s.executeQuery("SELECT count(*) FROM pragma_table_info('game')")) {
+                    assertTrue(rs.next());
+                    assertEquals(1, rs.getInt(1));
+                }
+                s.execute("DROP TRIGGER blocked");
+            }
+            db.releaseConnection();
+            try (Statement s = db.connection().createStatement();
+                    ResultSet rs = s.executeQuery("SELECT seats_verified FROM game")) {
+                assertTrue(rs.next());
+                assertEquals(1, rs.getInt(1));
+            }
+        }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
+    void swingHistoryUpgradesOnFirstOpenAndSurvivesReopen(boolean interrupted) throws Exception {
+        try (DatabaseService db = new DatabaseService(temporary.resolve("swing.sqlite").toString())) {
+            db.start();
+            try (Statement s = db.connection().createStatement()) {
+                s.execute("CREATE TABLE game(id INTEGER PRIMARY KEY)");
+                s.execute("CREATE TABLE hand(id INTEGER PRIMARY KEY, id_game INTEGER, counter INTEGER)");
+                s.execute("CREATE TABLE balance(id INTEGER PRIMARY KEY, id_hand INTEGER, player TEXT)");
+                s.execute("CREATE TABLE action(id INTEGER PRIMARY KEY, id_hand INTEGER, player TEXT, round INTEGER, action INTEGER)");
+                s.execute("INSERT INTO game VALUES (1),(2)");
+                s.execute("INSERT INTO hand VALUES (10,1,1)");
+                s.execute("INSERT INTO balance VALUES (1,10,'Alice')");
+                if (interrupted) s.execute("ALTER TABLE game ADD seats_verified INTEGER NOT NULL DEFAULT 0");
+            }
+            new CoreGameDatabase(db);
+            for (int pass = 0; pass < 2; pass++) {
+                db.releaseConnection();
+                try (Statement s = db.connection().createStatement()) {
+                    try (ResultSet rs = s.executeQuery("SELECT seats_verified, imported, imported_from, ugi, local, private, recover_settings FROM game ORDER BY id")) {
+                        assertTrue(rs.next());
+                        assertEquals(1, rs.getInt(1));
+                        assertEquals(0, rs.getInt(2));
+                        assertTrue(rs.next());
+                        assertEquals(0, rs.getInt(1));
+                    }
+                    try (ResultSet rs = s.executeQuery("SELECT rebuy_count, hand_id_b64 FROM balance JOIN hand ON hand.id=balance.id_hand WHERE player='Alice'")) {
+                        assertTrue(rs.next());
+                        assertEquals(0, rs.getInt(1));
+                    }
+                    s.execute("SELECT record_b64,sig_b64 FROM action");
+                    if (pass == 0) s.execute("INSERT INTO hand VALUES (11,2,1,NULL)");
+                }
+                new CoreGameDatabase(db);
+            }
+        }
+    }
+
+
+    @Test
     void seatProvenanceMigrationTrustsOnlyExistingLocalHistory()
             throws Exception {
         try (DatabaseService database = new DatabaseService(

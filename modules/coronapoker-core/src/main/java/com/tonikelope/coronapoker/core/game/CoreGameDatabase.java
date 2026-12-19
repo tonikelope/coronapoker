@@ -36,7 +36,9 @@ public final class CoreGameDatabase implements GameDatabase {
         this.database = Objects.requireNonNull(database, "database");
         this.recoveryGameId = recoveryGameId;
         this.recoverySettings = recoverySettings;
-        ensureSchema(database.connection());
+        synchronized (database.lock()) {
+            ensureSchema(database.connection());
+        }
     }
 
     @Override public Object lock() { return database.lock(); }
@@ -66,9 +68,6 @@ public final class CoreGameDatabase implements GameDatabase {
     }
 
     private static void ensureSchema(Connection connection) throws SQLException {
-        boolean gameTableExisted = tableExists(connection, "game");
-        boolean seatProvenanceExisted = gameTableExisted
-                && columnExists(connection, "game", "seats_verified");
         boolean disputesTableExisted = tableExists(connection,
                 "disputed_hands");
         boolean receiptNicksExisted = disputesTableExisted
@@ -101,18 +100,7 @@ public final class CoreGameDatabase implements GameDatabase {
             statement.execute("CREATE INDEX IF NOT EXISTS idx_action_player_hand ON action(player, id_hand)");
             statement.execute("CREATE INDEX IF NOT EXISTS idx_showdown_player_winner ON showdown(player, winner, id_hand)");
         }
-        if (gameTableExisted && !seatProvenanceExisted) {
-            try (Statement statement = connection.createStatement()) {
-                statement.setQueryTimeout(30);
-                statement.execute("ALTER TABLE game ADD COLUMN seats_verified INTEGER NOT NULL DEFAULT 0");
-                // Older local games predate the explicit marker.  Backfill only
-                // during the one-time schema upgrade, before any recovery stream
-                // can import rows into a fresh database.
-                statement.execute("UPDATE game SET seats_verified=1 "
-                        + "WHERE COALESCE(imported,0)=0 AND "
-                        + "EXISTS(SELECT 1 FROM hand WHERE hand.id_game=game.id)");
-            }
-        }
+        upgradeSwingHistory(connection);
         if (disputesTableExisted && !receiptNicksExisted) {
             try (Statement statement = connection.createStatement()) {
                 statement.setQueryTimeout(30);
@@ -132,6 +120,53 @@ public final class CoreGameDatabase implements GameDatabase {
             }
         }
         HandCreateTransaction.ensureUniqueBalanceRows(connection);
+    }
+
+    /** Also runs before lobby statistics or recovery can read an existing file. */
+    public static void upgradeSwingHistory(Connection connection) throws SQLException {
+        if (!tableExists(connection, "game")) return;
+        try (Statement s = connection.createStatement()) {
+            s.setQueryTimeout(30);
+            s.execute("SAVEPOINT swing_history");
+            try {
+                boolean missingImport = !columnExists(connection, "game", "imported");
+                boolean missingSeats = !columnExists(connection, "game", "seats_verified");
+                addMissing(s, "game", "ugi TEXT", "local INTEGER NOT NULL DEFAULT 0",
+                        "recover_settings TEXT", "private INTEGER NOT NULL DEFAULT 0",
+                        "imported INTEGER NOT NULL DEFAULT 0", "imported_from TEXT",
+                        "seats_verified INTEGER NOT NULL DEFAULT 0");
+                addMissing(s, "hand", "hand_id_b64 TEXT");
+                addMissing(s, "action", "record_b64 TEXT", "sig_b64 TEXT");
+                addMissing(s, "balance", "rebuy_count INTEGER NOT NULL DEFAULT 0");
+                // The old upgrade could persist seats_verified before failing on imported.
+                if (missingImport) {
+                    s.executeUpdate("UPDATE game SET imported=1 WHERE imported_from IS NOT NULL");
+                }
+                if ((missingSeats || missingImport) && tableExists(connection, "hand")) {
+                    s.executeUpdate("UPDATE game SET seats_verified=1 "
+                            + "WHERE COALESCE(imported,0)=0 AND "
+                            + "EXISTS(SELECT 1 FROM hand WHERE hand.id_game=game.id)");
+                }
+            } catch (SQLException failure) {
+                s.execute("ROLLBACK TO swing_history");
+                throw failure;
+            } finally {
+                s.execute("RELEASE swing_history");
+            }
+        }
+    }
+
+    private static void addMissing(Statement s, String table, String... definitions) throws SQLException {
+        java.util.Set<String> columns = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        try (ResultSet rs = s.executeQuery("PRAGMA table_info(" + table + ")")) {
+            while (rs.next()) columns.add(rs.getString("name"));
+        }
+        if (columns.isEmpty()) return;
+        for (String definition : definitions) {
+            if (!columns.contains(definition.substring(0, definition.indexOf(' ')))) {
+                s.execute("ALTER TABLE " + table + " ADD COLUMN " + definition);
+            }
+        }
     }
 
     private static boolean tableExists(Connection connection, String table)

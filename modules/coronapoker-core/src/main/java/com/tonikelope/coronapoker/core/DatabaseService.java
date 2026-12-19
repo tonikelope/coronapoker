@@ -63,7 +63,18 @@ public final class DatabaseService implements ApplicationService {
             config.setSynchronous(SQLiteConfig.SynchronousMode.FULL);
             config.setCacheSize(-50_000);
             config.setBusyTimeout(5000);
-            connection = DriverManager.getConnection("jdbc:sqlite:" + databaseLocation, config.toProperties());
+            Connection opened = DriverManager.getConnection("jdbc:sqlite:" + databaseLocation, config.toProperties());
+            try {
+                com.tonikelope.coronapoker.core.game.CoreGameDatabase.upgradeSwingHistory(opened);
+                connection = opened;
+            } catch (SQLException failure) {
+                try {
+                    opened.close();
+                } catch (SQLException closeFailure) {
+                    failure.addSuppressed(closeFailure);
+                }
+                throw failure;
+            }
         }
         return connection;
     }

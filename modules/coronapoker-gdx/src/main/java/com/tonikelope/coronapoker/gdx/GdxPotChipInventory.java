@@ -179,6 +179,22 @@ final class GdxPotChipInventory {
         long requested = rawRequested - rawRequested % baseMinor;
         if (requested <= 0L || chips.isEmpty()) return List.of();
 
+        // Full payouts keep the same descending removal order and seeded
+        // shuffle as removeSelection, without building a pick for every chip.
+        if (requested == available && available < Long.MAX_VALUE) {
+            var selected = new ArrayList<CoronaPokerGdxTable.VisualChipSpec>(chips.size());
+            for (int i = chips.size() - 1; i >= 0; i--) {
+                var chip = chips.get(i);
+                if (cents(chip.amount()) == 0L) break;
+                selected.add(chip);
+            }
+            if (selected.size() == chips.size()) {
+                clear();
+                shuffle(selected, seed ^ 0x510e527fade682d1L);
+                return List.copyOf(selected);
+            }
+        }
+
         while (true) {
             var choice = GdxChipPaymentSelection.find(chips, chip -> cents(chip.amount()), requested);
             if (choice == null) return List.of();
@@ -305,6 +321,11 @@ final class GdxPotChipInventory {
 
     private static long cents(double amount) {
         if (!Double.isFinite(amount) || amount <= 0d) return 0L;
+        // Physical denominations are already whole cents. Only skip decimal
+        // rounding when the amount round-trips exactly and is far below the
+        // magnitude where double precision could lose a cent.
+        long minor = Math.round(amount * 100d);
+        if (amount < 1e12 && minor / 100d == amount) return minor;
         return Math.max(0L, Math.round(MoneyMath.clean(amount) * 100d));
     }
 

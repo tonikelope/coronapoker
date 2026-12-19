@@ -15,6 +15,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class GdxPotChipInventoryTest {
 
     @Test
+    void fullPayoutPreservesTheExactChipOrderAndSnapshot() {
+        var pot = new GdxPotChipInventory();
+        var input = piles(200, 150, 100, 300);
+        pot.deposit(input);
+        var before = pot.snapshot();
+        var expected = new ArrayList<>(input);
+        java.util.Collections.reverse(expected);
+        GdxPotChipInventory.shuffle(expected, 912L ^ 0x510e527fade682d1L);
+        assertEquals(expected, pot.withdraw(pot.amount(), .1d, 912L));
+        assertEquals(input, before);
+        assertTrue(pot.snapshot().isEmpty());
+    }
+
+    @Test
     void tablePotColoursUpOnlyAfterAllNinePlacesAreNeeded() {
         GdxPotChipInventory inventory = new GdxPotChipInventory();
         inventory.deposit(piles(21, 20, 20, 20));

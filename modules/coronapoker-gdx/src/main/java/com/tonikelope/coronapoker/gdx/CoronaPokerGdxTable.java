@@ -1725,6 +1725,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             new float[GdxStackChipLayout.COLUMN_COUNT];
     private List<VisualChipSpec> cachedPotLayoutSource = List.of();
     private GdxStackChipLayout.Layout cachedPotLayout;
+    private double recoveredPotAmount, recoveredPotBlind;
+    private List<VisualChipSpec> recoveredPotChips;
     /** Physical chips reserved for the second Run It Twice board. */
     private List<VisualChipSpec> runItTwiceSideBPotChips = List.of();
     /** Odd physical remainder carried beyond both Run It Twice boards. */
@@ -3831,6 +3833,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             FileHandle recording = gameAudioResource("misc/shuffle.wav");
             shuffleAudioPreparation = CompletableFuture.supplyAsync(
                     () -> GdxShuffleAudio.tracks(recording), creationPreparationExecutor);
+            creationPreparationExecutor.execute(LivePayout::prepare);
         }
     }
 
@@ -6962,8 +6965,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void reconcilePotChipInventory(double exactAmount, long seed) {
-        livePotChips.reconcile(exactAmount, balancedVisualChips(exactAmount,
-                liveCounterDenomination(), seed ^ 0x5be0cd19137e2179L));
+        if (livePotChips.amount() != MoneyMath.clean(exactAmount) || exactAmount <= 0d) {
+            livePotChips.reconcile(exactAmount, balancedVisualChips(exactAmount,
+                    liveCounterDenomination(), seed ^ 0x5be0cd19137e2179L));
+        }
         relievePotCapacity();
         potChipRebalanceStartedAt = Float.NaN;
     }
@@ -18089,8 +18094,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         // Recovery/hot-join fallback: rebuild the missing presentation from
         // the same fixed denominations without changing canonical accounting.
-        return balancedVisualChips(currentPot, liveCounterDenomination(),
-                0x2f6e2b1L);
+        double blind = liveCounterDenomination();
+        if (recoveredPotChips == null || recoveredPotAmount != currentPot || recoveredPotBlind != blind) {
+            recoveredPotChips = balancedVisualChips(currentPot, blind, 0x2f6e2b1L);
+            recoveredPotAmount = currentPot;
+            recoveredPotBlind = blind;
+        }
+        return recoveredPotChips;
     }
 
     private List<VisualChipSpec> runItTwiceStandingPotChips(
@@ -22110,7 +22120,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         double payoutTotal = livePayout == null ? 0d
                 : livePayout.payoutAmount(seat.name);
-        double paid = livePayout == null ? 0d
+        double paid = payoutTotal <= 0d ? 0d
                 : livePayout.landedContribution(seat.name,
                         renderElapsedSeconds(livePayout.startedAtNanos));
         double rebuyTotal = liveRebuy == null ? 0d
@@ -35371,6 +35381,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final Map<String, Double> investmentsBefore;
         final double investmentTotalBefore;
 
+        // Link the payment, ordering and flight code on the loading worker.
+        // This detached inventory never enters the table, audio or event queue.
+        static void prepare() {
+            var inventory = new GdxPotChipInventory();
+            inventory.reconcile(2d, balancedVisualChips(2d, .01d, 0L));
+            inventory.relieveTableCapacity(.01d);
+            var chips = inventory.withdraw(2d, .01d, 0L);
+            var transfer = new TableVisualEvent.PayoutBatch.Transfer("preview", 2d, 0d, 2d);
+            var preview = new LivePayout(List.of(transfer), 2d, 0d, 0d, 0L, 0L,
+                    new CompletableFuture<>(), 2d, Map.of(), chips, .01d, null);
+            preview.visiblePot(List.of(), 0f);
+            preview.complete(0f);
+        }
+
         LivePayout(List<TableVisualEvent.PayoutBatch.Transfer> transfers,
                 double payoutAmount, double potAfter,
                 double investedAmountAfter, long variationSeed,
@@ -35409,8 +35433,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
             }
             chips = List.copyOf(created);
-            created.sort(java.util.Comparator.comparingDouble((LivePayoutChip chip) -> chip.startSeconds)
-                    .thenComparingInt(chip -> -chip.index));
+            created.sort((left, right) -> {
+                int time = Float.compare(left.startSeconds, right.startSeconds);
+                return time != 0 ? time : Integer.compare(right.index, left.index);
+            });
             int[] departures = new int[GdxChipDenominations.COLUMN_COUNT];
             for (LivePayoutChip chip : created) {
                 int column = GdxChipDenominations.columnForColor(chip.color);
@@ -35418,13 +35444,19 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
         }
 
+        private float countedAt = Float.NaN;
+        private double landedTotal;
+
         double landedContribution(float elapsed) {
+            if (countedAt == elapsed) return landedTotal;
             double total = 0d;
             for (LivePayoutChip chip : chips) {
                 if (chip.progress(elapsed) >= 1f) {
                     total += chip.amount;
                 }
             }
+            countedAt = elapsed;
+            landedTotal = total;
             return total;
         }
 
@@ -35453,6 +35485,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
 
         double payoutAmount(String nickname) {
+            if (transfers.size() == 1) {
+                var transfer = transfers.get(0);
+                return transfer.nickname().equals(nickname) ? transfer.amount() : 0d;
+            }
             return transfers.stream()
                     .filter(transfer -> transfer.nickname().equals(nickname))
                     .mapToDouble(TableVisualEvent.PayoutBatch.Transfer::amount)

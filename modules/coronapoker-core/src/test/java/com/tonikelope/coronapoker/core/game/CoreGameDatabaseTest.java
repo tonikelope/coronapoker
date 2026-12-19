@@ -76,10 +76,11 @@ final class CoreGameDatabaseTest {
             for (int pass = 0; pass < 2; pass++) {
                 db.releaseConnection();
                 try (Statement s = db.connection().createStatement()) {
-                    try (ResultSet rs = s.executeQuery("SELECT seats_verified, imported, imported_from, ugi, local, private, recover_settings FROM game ORDER BY id")) {
+                    try (ResultSet rs = s.executeQuery("SELECT seats_verified, imported, imported_from, ugi, local, private, recover_settings, blinds_time_type FROM game ORDER BY id")) {
                         assertTrue(rs.next());
                         assertEquals(1, rs.getInt(1));
                         assertEquals(0, rs.getInt(2));
+                        assertEquals(0, rs.getInt(8));
                         assertTrue(rs.next());
                         assertEquals(0, rs.getInt(1));
                     }

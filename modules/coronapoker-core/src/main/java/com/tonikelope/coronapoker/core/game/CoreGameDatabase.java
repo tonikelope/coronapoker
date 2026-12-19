@@ -101,7 +101,7 @@ public final class CoreGameDatabase implements GameDatabase {
             try {
                 boolean missingImport = !columnExists(connection, "game", "imported");
                 boolean missingSeats = !columnExists(connection, "game", "seats_verified");
-                addMissing(s, "game", "ugi TEXT", "local INTEGER NOT NULL DEFAULT 0",
+                addMissing(s, "game", "blinds_time_type INTEGER DEFAULT 0", "ugi TEXT", "local INTEGER NOT NULL DEFAULT 0",
                         "recover_settings TEXT", "private INTEGER NOT NULL DEFAULT 0",
                         "imported INTEGER NOT NULL DEFAULT 0", "imported_from TEXT",
                         "seats_verified INTEGER NOT NULL DEFAULT 0");

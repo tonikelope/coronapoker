@@ -4310,6 +4310,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return false;
     }
 
+    private BitmapFont atlasView(BitmapFont owner) {
+        return GdxAdaptiveFontQuality.atlasView(owner, localeFonts);
+    }
+
     private boolean createNextPrimaryFont() {
         if (creationResourceIndex == 0) {
             creationFontGenerator = new FreeTypeFontGenerator(
@@ -4329,7 +4333,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         // Action surfaces already provide their own contrast. A heavy glyph
         // outline makes black labels such as SUBE/VA look double-bold, so the
         // canonical Swing palette is kept with a clean, consistent face.
-            case 6 -> actionFont = font(creationFontGenerator, 22, 0f);
+            case 6 -> actionFont = atlasView(playerNameFont);
             case 7 -> seatActionFont = font(creationFontGenerator, 32, 0f);
             case 8 -> localOutcomeFont = cacheLocalOutcomeFont(68,
                     localOutcomeFont(creationFontGenerator, 68));
@@ -4350,11 +4354,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     0f);
             case 14 -> pauseCompactFont = font(creationFontGenerator, 58, 0f,
                     PAUSE_RED, new Color(0x640000cc));
-            case 15 -> settingsActionFont = font(creationFontGenerator,
-                    GdxSettingsStyle.ACTION_FONT_SIZE,
-                    0f);
-            case 16 -> settingsBodyFont = font(creationFontGenerator,
-                    GdxSettingsStyle.BODY_FONT_SIZE, 0f);
+            case 15 -> settingsActionFont = atlasView(finalButtonFont);
+            case 16 -> settingsBodyFont = atlasView(stackFont);
             case 17 -> settingsSmallFont = font(creationFontGenerator,
                     GdxSettingsStyle.SMALL_FONT_SIZE, 0f);
             case 18 -> settingsTinyFont = font(creationFontGenerator,
@@ -4405,8 +4406,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     return false;
                 }
             }
-            case 34 -> settingsNumericFont = font(creationFontGenerator,
-                    GdxSettingsStyle.NUMERIC_FONT_SIZE, 0f);
+            case 34 -> settingsNumericFont = atlasView(playerNameFont);
             default -> {
                 int missingSize = nextMissingLocalOutcomeFontSize();
                 if (missingSize >= 0) {
@@ -4470,8 +4470,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             case 6 -> finalCardResultFont = font(creationFontGenerator, 20,
                     0f);
-            case 7 -> finalDetailFont = font(creationFontGenerator, 38, 0f);
-            case 8 -> finalCardFont = font(creationFontGenerator, 18, 0f);
+            case 7 -> finalDetailFont = atlasView(mediumUiFont);
+            case 8 -> finalCardFont = atlasView(settingsSmallFont);
             case 9 -> disposeCreationFontGenerator();
             case 10 -> rebuildNativeTextTiers();
             case 11 -> fpsFont = GdxFrameRateOverlayStyle.font(
@@ -5252,9 +5252,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         fonts.add(new GdxFontRefresh.Font(mclaren, 24, 0f,
                 DEFAULT_FONT_BORDER, characters,
                 font -> stackFont = replaceFont(stackFont, font)));
-        fonts.add(new GdxFontRefresh.Font(mclaren, 22, 0f,
-                DEFAULT_FONT_BORDER, characters,
-                font -> actionFont = replaceFont(actionFont, font)));
         fonts.add(new GdxFontRefresh.Font(mclaren, 100, 0f,
                 DEFAULT_FONT_BORDER, amountCharacters,
                 font -> dialogAmountFont = replaceFont(dialogAmountFont, font)));
@@ -5290,16 +5287,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxSettingsStyle.HEADING_FONT_SIZE, 0f,
                 DEFAULT_FONT_BORDER, characters,
                 font -> settingsHeadingFont = replaceFont(settingsHeadingFont, font)));
-        fonts.add(new GdxFontRefresh.Font(mclaren,
-                GdxSettingsStyle.ACTION_FONT_SIZE, 0f,
-                DEFAULT_FONT_BORDER, characters,
-                font -> settingsActionFont = replaceFont(settingsActionFont, font)));
-        fonts.add(new GdxFontRefresh.Font(mclaren, GdxSettingsStyle.BODY_FONT_SIZE, 0f,
-                DEFAULT_FONT_BORDER, characters,
-                font -> settingsBodyFont = replaceFont(settingsBodyFont, font)));
-        fonts.add(new GdxFontRefresh.Font(mclaren, GdxSettingsStyle.NUMERIC_FONT_SIZE, 0f,
-                DEFAULT_FONT_BORDER, characters,
-                font -> settingsNumericFont = replaceFont(settingsNumericFont, font)));
         fonts.add(new GdxFontRefresh.Font(mclaren, GdxSettingsStyle.SMALL_FONT_SIZE, 0f,
                 DEFAULT_FONT_BORDER, characters,
                 font -> settingsSmallFont = replaceFont(settingsSmallFont, font)));
@@ -5321,12 +5308,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         fonts.add(new GdxFontRefresh.Font(mclaren, 20, 0f,
                 DEFAULT_FONT_BORDER, characters,
                 font -> finalCardResultFont = replaceFont(finalCardResultFont, font)));
-        fonts.add(new GdxFontRefresh.Font(mclaren, 38, 0f,
-                DEFAULT_FONT_BORDER, characters,
-                font -> finalDetailFont = replaceFont(finalDetailFont, font)));
-        fonts.add(new GdxFontRefresh.Font(mclaren, 18, 0f,
-                DEFAULT_FONT_BORDER, characters,
-                font -> finalCardFont = replaceFont(finalCardFont, font)));
         fonts.add(new GdxFontRefresh.Font(Gdx.files.internal(GAME_LOG_TEXT_FONT),
                 GAME_LOG_FONT_SIZE, 0f, DEFAULT_FONT_BORDER, characters,
                 font -> gameLogTextFont = replaceFont(gameLogTextFont, font)));
@@ -5360,6 +5341,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void installFontProfile(GdxAdaptiveFontQuality.Profile profile) {
         fontQualityProfile = profile;
         if (startupIntroOnly) return;
+        actionFont = replaceFont(actionFont, atlasView(playerNameFont));
+        settingsActionFont = replaceFont(settingsActionFont, atlasView(finalButtonFont));
+        settingsBodyFont = replaceFont(settingsBodyFont, atlasView(stackFont));
+        settingsNumericFont = replaceFont(settingsNumericFont, atlasView(playerNameFont));
+        finalDetailFont = replaceFont(finalDetailFont, atlasView(mediumUiFont));
+        finalCardFont = replaceFont(finalCardFont, atlasView(settingsSmallFont));
         clearFittedFinalHeroFont();
         settingsDebugWrapWidth = -1f;
         bindLocalOutcomeFontAliases();

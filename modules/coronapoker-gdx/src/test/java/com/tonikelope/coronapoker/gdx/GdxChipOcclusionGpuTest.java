@@ -196,6 +196,18 @@ class GdxChipOcclusionGpuTest {
             table.resize(W, H);
             table.render();
             assertEquals(true, field(table, "perspectiveActive"));
+            for (var pair : List.of("playerNameFont actionFont", "playerNameFont settingsNumericFont",
+                    "stackFont settingsBodyFont", "finalButtonFont settingsActionFont",
+                    "mediumUiFont finalDetailFont", "settingsSmallFont finalCardFont")) {
+                var roles = pair.split(" ");
+                var owner = (com.badlogic.gdx.graphics.g2d.BitmapFont) field(table, roles[0]);
+                var view = (com.badlogic.gdx.graphics.g2d.BitmapFont) field(table, roles[1]);
+                assertTrue(owner.getData() != view.getData() && owner.getCache() != view.getCache());
+                assertTrue(owner.getRegion().getTexture() == view.getRegion().getTexture());
+                assertTrue(owner.ownsTexture() && !view.ownsTexture());
+                assertEquals(new com.badlogic.gdx.graphics.g2d.GlyphLayout(owner, "ALL-IN 123").width,
+                        new com.badlogic.gdx.graphics.g2d.GlyphLayout(view, "ALL-IN 123").width);
+            }
             long seq = 1;
             table.acceptEvent(new TableVisualEvent.PreparationStatus(seq,
                     TableVisualEvent.PreparationStatus.Phase.READY), new CompletableFuture<>());

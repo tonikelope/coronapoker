@@ -86,6 +86,44 @@ final class GdxAdaptiveFontQuality {
         return result;
     }
 
+    // Only for fully generated, non-incremental fonts with the same lifetime.
+    // Glyphs already have UVs. Share them and their pages, but keep independent
+    // metrics, locale shaping, colour and draw caches for each UI role.
+    static BitmapFont atlasView(BitmapFont owner, GdxLocaleFonts locale) {
+        var source = owner.getData();
+        BitmapFont.BitmapFontData data = locale.fontData();
+        data.name = source.name;
+        data.imagePaths = source.imagePaths;
+        data.fontFile = source.fontFile;
+        data.flipped = source.flipped;
+        data.padTop = source.padTop;
+        data.padRight = source.padRight;
+        data.padBottom = source.padBottom;
+        data.padLeft = source.padLeft;
+        data.lineHeight = source.lineHeight;
+        data.capHeight = source.capHeight;
+        data.ascent = source.ascent;
+        data.descent = source.descent;
+        data.down = source.down;
+        data.blankLineScale = source.blankLineScale;
+        data.scaleX = source.scaleX;
+        data.scaleY = source.scaleY;
+        data.markupEnabled = source.markupEnabled;
+        data.cursorX = source.cursorX;
+        data.missingGlyph = source.missingGlyph;
+        data.spaceXadvance = source.spaceXadvance;
+        data.xHeight = source.xHeight;
+        data.breakChars = source.breakChars;
+        data.xChars = source.xChars;
+        data.capChars = source.capChars;
+        System.arraycopy(source.glyphs, 0, data.glyphs, 0, source.glyphs.length);
+        return new BitmapFont(data, owner.getRegions(), owner.usesIntegerPositions()) {
+            @Override protected void load(BitmapFontData ignored) {
+                // Reapplying texture regions can change shared glyph offsets.
+            }
+        };
+    }
+
     static BitmapFont generateLocalized(FreeTypeFontGenerator generator, int size,
             float border, Color color, Color borderColor, String characters,
             Profile profile, GdxLocaleFonts localeFonts) {

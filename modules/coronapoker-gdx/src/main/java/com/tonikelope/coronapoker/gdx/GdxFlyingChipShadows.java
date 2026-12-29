@@ -59,6 +59,12 @@ final class GdxFlyingChipShadows implements Disposable {
         ensureMesh(count);
         geometry.ensureCapacity(count * VERTICES * STRIDE);
         circles.ensureCapacity(count * 3);
+        if (count >= MIN_TILED_SHADOWS) {
+            // Budget one row of tiles per planned chip. Unusually wide shadows can still grow.
+            int indices = count * TILE_COLUMNS * INDICES;
+            tileIndices.ensureCapacity(indices);
+            ensureTiledMesh(count, indices);
+        }
     }
 
     void clear() {
@@ -137,11 +143,7 @@ final class GdxFlyingChipShadows implements Disposable {
         }
         tileStart[tile] = tileIndices.size;
         if (tileIndices.isEmpty()) return true;
-        if (tiledMesh == null || tiledMesh.getMaxVertices() < count * VERTICES
-                || tiledMesh.getMaxIndices() < tileIndices.size) {
-            if (tiledMesh != null) tiledMesh.dispose();
-            tiledMesh = createMesh(false, capacity * VERTICES, MathUtils.nextPowerOfTwo(tileIndices.size));
-        }
+        ensureTiledMesh(count, tileIndices.size);
         tiledMesh.setVertices(geometry.items, 0, geometry.size);
         tiledMesh.setIndices(tileIndices.items, 0, tileIndices.size);
         gl.glDepthFunc(GL20.GL_LESS);
@@ -229,6 +231,14 @@ final class GdxFlyingChipShadows implements Disposable {
         indexOrder = indices;
         mesh = createMesh(true, capacity * VERTICES, indices.length);
         mesh.setIndices(indices);
+    }
+
+    private void ensureTiledMesh(int count, int indices) {
+        if (tiledMesh == null || tiledMesh.getMaxVertices() < count * VERTICES
+                || tiledMesh.getMaxIndices() < indices) {
+            if (tiledMesh != null) tiledMesh.dispose();
+            tiledMesh = createMesh(false, capacity * VERTICES, MathUtils.nextPowerOfTwo(indices));
+        }
     }
 
     private static Mesh createMesh(boolean staticIndices, int vertices, int indices) {

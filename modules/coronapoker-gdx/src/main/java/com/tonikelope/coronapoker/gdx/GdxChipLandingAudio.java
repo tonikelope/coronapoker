@@ -1,5 +1,6 @@
 package com.tonikelope.coronapoker.gdx;
 
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 
 /** One audible stream for overlapping chip flights at the same table. */
@@ -12,6 +13,12 @@ final class GdxChipLandingAudio {
         "misc/chip_roll_1.wav", "misc/chip_roll_2.wav",
         "misc/chip_roll_3.wav", "misc/chip_roll_4.wav"
     };
+
+    static final List<String> SAMPLES = List.of(
+            "misc/chip_drop_felt.wav", "misc/chip_drop_wood.wav",
+            "misc/chip_stack_mix.wav", "misc/chip_stack_group.wav",
+            "misc/chip_settle_felt.wav", "misc/chip_settle_wood.wav", "misc/chip_settle_pile.wav",
+            ROLLS[0], ROLLS[1], ROLLS[2], ROLLS[3]);
 
     record Cue(String resource, float volume, float pitch) {}
 

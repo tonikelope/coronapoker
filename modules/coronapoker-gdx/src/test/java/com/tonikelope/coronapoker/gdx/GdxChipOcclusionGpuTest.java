@@ -94,6 +94,8 @@ class GdxChipOcclusionGpuTest {
                 List<Float> gains = new ArrayList<>();
                 @SuppressWarnings("unchecked")
                 var cues = (Map<String, Sound>) field(table, "liveAudioCueSounds");
+                assertEquals(11, new HashSet<>(GdxChipLandingAudio.SAMPLES).size());
+                for (String sample : GdxChipLandingAudio.SAMPLES) assertNotNull(cues.get(sample), sample);
                 String collision = "misc/chip_stack_mix.wav";
                 String group = "misc/chip_stack_group.wav";
                 for (String cue : List.of("misc/chip_drop_wood.wav", "misc/chip_drop_felt.wav", collision, group)) {

@@ -112,6 +112,7 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.sound.sampled.AudioInputStream;
@@ -1430,6 +1431,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private final Rectangle potPanelBounds = new Rectangle();
     private final Texture[] tableChipFaces = new Texture[GdxChipDenominations.COLUMN_COUNT];
     private final FrameBuffer[] tableChipPrintLayers = new FrameBuffer[GdxChipDenominations.COLUMN_COUNT];
+    private double printedDenomination;
+    private GdxChipAmountText.ZeroMode printedZeroMode;
     private final String[] tableChipValues = new String[GdxChipDenominations.COLUMN_COUNT];
     private final Matrix4 tableChipPrintProjection = new Matrix4().setToOrtho(
             0f, STACK_CHIP_TEXTURE_SIZE, STACK_CHIP_TEXTURE_SIZE, 0f, -1f, 1f);
@@ -4287,7 +4290,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private boolean createNextTableAudioResource() {
         if (creationResourceIndex == 1 && !shuffleAudioPreparation.isDone()) return false;
-        switch (creationResourceIndex++) {
+        int resource = creationResourceIndex++;
+        switch (resource) {
             case 0 -> shuffleSound = gameSound("misc/shuffle.wav");
             case 1 -> {
                 var recording = shuffleAudioPreparation.join();
@@ -4308,11 +4312,19 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 12 -> balanceCountSound = gameSound(BALANCE_COUNT);
             case 13 -> cardViewerSound = gameSound("misc/card_visor.wav");
             case 14 -> screenshotSound = gameSound("misc/screenshot.wav");
-            case 15 -> {
-                feltChangeSound = gameSound("misc/mat.wav");
-                return true;
+            case 15 -> feltChangeSound = gameSound("misc/mat.wav");
+            default -> {
+                // One sample per loading step, using the same MOD lookup and cache as playback.
+                int index = resource - 16;
+                String sample = GdxChipLandingAudio.SAMPLES.get(index);
+                try {
+                    cachedCue(sample);
+                } catch (RuntimeException unavailable) {
+                    // An unused MOD variant must not prevent the table from opening.
+                    LOGGER.log(Level.WARNING, "Could not preload " + sample, unavailable);
+                }
+                return index + 1 == GdxChipLandingAudio.SAMPLES.size();
             }
-            default -> { return true; }
         }
         return false;
     }
@@ -4678,7 +4690,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         // Use the opening camera for the initial bounds. The normal cache
         // checks handle any change in stack, viewport or camera at handoff.
         int color = GdxChipDenominations.color(column);
-        tableChipFaces[color] = printedTableChipFace(column, color);
+        tableChipFaces[color] = printedTableChipFace(column, color, liveCounterDenomination(), amountZeroMode());
         float diameter = GdxTableChipRack.diameter(communityCardWidth());
         for (int i = column; i < STACK_CHIP_ROTATION_VARIANTS; i += GdxChipDenominations.COLUMN_COUNT) {
             perspectiveTable.prepareStandingChip(diameter, stackChipRotationPhase(i));
@@ -17911,15 +17923,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void refreshPrintedTableChipFaces() {
+        double denomination = liveCounterDenomination();
+        var mode = amountZeroMode();
+        if (denomination == printedDenomination && mode == printedZeroMode) return;
         for (int column = 0; column < GdxChipDenominations.COLUMN_COUNT; column++) {
             int color = GdxChipDenominations.color(column);
-            tableChipFaces[color] = printedTableChipFace(column, color);
+            tableChipFaces[color] = printedTableChipFace(column, color, denomination, mode);
         }
+        printedDenomination = denomination;
+        printedZeroMode = mode;
     }
 
-    private Texture printedTableChipFace(int column, int color) {
-        String amount = amountZeroMode().display(formatAmount(
-                liveCounterDenomination() * GdxChipDenominations.units(column)));
+    private Texture printedTableChipFace(int column, int color, double denomination,
+            GdxChipAmountText.ZeroMode mode) {
+        String amount = mode.display(formatAmount(denomination * GdxChipDenominations.units(column)));
         FrameBuffer layer = tableChipPrintLayers[color];
         if (amount.equals(tableChipValues[color])) return layer.getColorBufferTexture();
 
@@ -35686,6 +35703,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final Map<Integer, GdxChipContacts.Track> drops = new HashMap<>();
         final int[] landedChips = new int[GdxChipDenominations.COLUMN_COUNT];
 
+        final Map<String, Double> totals;
         final TableVisualEvent.InitialStackFill event;
         final long startedAtNanos;
         final CompletableFuture<Void> barrier;
@@ -35698,6 +35716,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             this.event = event;
             this.startedAtNanos = startedAtNanos;
             this.barrier = barrier;
+            totals = event.transfers().stream().collect(Collectors.groupingBy(
+                    TableVisualEvent.ChipTransfer::nickname,
+                    Collectors.summingDouble(TableVisualEvent.ChipTransfer::amount)));
         }
 
         float progress(long frameNanos) {
@@ -35709,10 +35730,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
         double remaining(String nickname, long frameNanos) {
             double remaining = 1d - progress(frameNanos);
-            return event.transfers().stream()
-                    .filter(transfer -> transfer.nickname().equals(nickname))
-                    .mapToDouble(TableVisualEvent.ChipTransfer::amount)
-                    .sum() * remaining;
+            Double total = totals.get(nickname);
+            return total == null ? 0d : total * remaining;
         }
 
     }

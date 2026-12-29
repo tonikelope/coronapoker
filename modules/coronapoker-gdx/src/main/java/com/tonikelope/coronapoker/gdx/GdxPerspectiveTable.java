@@ -607,6 +607,13 @@ final class GdxPerspectiveTable implements Disposable {
                     addFlyingChipShadow(pose, diameter, .95f, 0f);
                     addFlyingTableChip(i, pose, diameter, thickness);
                 }
+                // Include the wider shadows at release in the offscreen crop, not just touchdowns.
+                for (int side = -1; side <= 1; side += 2) {
+                    var edge = new GdxTableChipFlight.Contact(
+                            width * .5f + side * diameter * 5f, height * .35f, 0f, 0f);
+                    GdxTableChipFlight.sampleInitialDrop(pose, edge, 0f, diameter, .345f, side);
+                    addFlyingChipShadow(pose, diameter, 0f, 0f);
+                }
                 drawChipRack(faces, 1f, false, normalShadows);
                 drawChipRack(faces, 1f, true, normalShadows);
             } finally {

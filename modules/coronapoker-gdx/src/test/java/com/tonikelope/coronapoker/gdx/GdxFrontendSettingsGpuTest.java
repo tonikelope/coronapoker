@@ -212,6 +212,7 @@ final class GdxFrontendSettingsGpuTest {
                 verifyMenuDialogSlide(screen);
                 verifyMenuModalBackdrop(screen);
                 verifyAvatarReset(screen, prefs.properties(), dir);
+                verifyAvatarHandoff(screen, dir);
                 verifyNewGameSliders(screen);
                 verifySettings(screen, presentation, GdxSettingsSession.Context.MENU);
                 verifyMsaaRestartNotice(screen, presentation, true);
@@ -619,6 +620,23 @@ final class GdxFrontendSettingsGpuTest {
         } finally {
             restoreKey(active, saved, GdxSettingsContract.MSAA_KEY);
         }
+    }
+
+    private static void verifyAvatarHandoff(GdxFrontendScreen screen, Path dir) throws Exception {
+        Path path = java.nio.file.Files.copy(dir.resolve("portrait.png"), dir.resolve("a".repeat(64) + ".png"));
+        var player = new LobbyParticipant("local", path, true, true, false, true, false, true, 0, 0);
+        var signature = new Class<?>[]{LobbyParticipant.class};
+        var original = (com.badlogic.gdx.graphics.Texture) invoke(screen, "lobbyAvatar", signature, player);
+        var borrowed = screen.acquireTableAvatar(path.toString());
+        assertSame(original, borrowed.forScene(true));
+        assertEquals(com.badlogic.gdx.graphics.Texture.TextureFilter.MipMapLinearLinear, original.getMinFilter());
+        assertSame(original, invoke(screen, "lobbyAvatar", signature, player));
+        assertEquals(GdxTextureQuality.uiMinificationFilter(), original.getMinFilter());
+        invoke(screen, "releaseLobbyAvatars", new Class<?>[0]);
+        assertFalse(((Map<?, ?>) field(screen, "lobbyAvatarTextures")).containsKey(path.toString()));
+        assertTrue(borrowed.forScene(true).getTextureObjectHandle() != 0);
+        borrowed.dispose();
+        assertEquals(0, original.getTextureObjectHandle());
     }
 
     private static void verifyAvatarReset(GdxFrontendScreen screen, Properties properties,

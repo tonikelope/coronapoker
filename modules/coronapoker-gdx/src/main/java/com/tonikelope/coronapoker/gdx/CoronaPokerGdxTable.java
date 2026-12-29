@@ -1098,9 +1098,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private float feedGlyphWidth;
     private GdxTableChatFeed.Visible newestFeedLine;
     private float feedSlideStartedAt;
-    private final Map<String, Texture> tableAvatarTextures = new HashMap<>();
+    private final Map<String, GdxAvatarTexture> tableAvatarTextures = new HashMap<>();
     private final GdxAvatarRetry tableAvatarRetry = new GdxAvatarRetry();
-    private final Map<String, Texture> lastTableAvatars = new HashMap<>();
+    private final Map<String, GdxAvatarTexture> lastTableAvatars = new HashMap<>();
     private final Set<String> blockedSeatMediaNotices = new HashSet<>();
     private GdxEmojiAtlas emojiAtlas;
     private final GdxImageGalleryWindow tableGallery = new GdxImageGalleryWindow();
@@ -4147,8 +4147,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private boolean createNextTableChromeResource() {
         int resource = creationResourceIndex++;
         switch (resource) {
-            case 0 -> avatarDefault = texture("images/avatar_default.png");
-            case 1 -> avatarBot = texture("images/avatar_bot.png");
+            // The persistent frontend outlives all its tables.
+            case 0 -> avatarDefault = mediaFrontend == null ? texture("images/avatar_default.png")
+                    : mediaFrontend.builtInAvatar(false);
+            case 1 -> avatarBot = mediaFrontend == null ? texture("images/avatar_bot.png")
+                    : mediaFrontend.builtInAvatar(true);
             case 2 -> dealerChip = alphaEdgeTexture("images/dealer.png");
             case 3 -> smallBlindChip = alphaEdgeTexture("images/sb.png");
             case 4 -> bigBlindChip = alphaEdgeTexture("images/bb.png");
@@ -21330,11 +21333,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     break;
                 }
                 String path = participant.avatar().toString();
-                Texture avatar = tableAvatarTextures.get(path);
+                GdxAvatarTexture avatar = tableAvatarTextures.get(path);
                 if (avatar == null && tableAvatarRetry.ready(path, System.nanoTime())) {
                     try {
-                        avatar = new Texture(Gdx.files.absolute(path), true);
-                        avatar.setFilter(TextureFilter.MipMapLinearLinear, TextureFilter.Linear);
+                        avatar = mediaFrontend == null ? new GdxAvatarTexture(path)
+                                : mediaFrontend.acquireTableAvatar(path);
                         tableAvatarTextures.put(path, avatar);
                     } catch (RuntimeException invalidAvatar) {
                         disposeSafely(avatar);
@@ -21351,8 +21354,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private Texture lastTableAvatar(String nickname) {
-        return lastTableAvatars.getOrDefault(nickname,
-                BotNickname.isBot(nickname) ? avatarBot : avatarDefault);
+        var portrait = lastTableAvatars.get(nickname);
+        if (portrait != null) return portrait.forScene(true);
+        return BotNickname.isBot(nickname) ? avatarBot : avatarDefault;
     }
 
     boolean isClientTransportReconnecting() {
@@ -34162,8 +34166,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(perspectiveTable);
         disposeSafely(feltTexture);
         for (FrameBuffer layer : tableChipPrintLayers) disposeSafely(layer);
-        disposeSafely(avatarDefault);
-        disposeSafely(avatarBot);
+        disposeBuiltInAvatars();
         disposeSafely(solidWhiteTexture);
         disposeSafely(dealerChip);
         disposeSafely(smallBlindChip);
@@ -34242,8 +34245,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         disposeSafely(settingsTinyFont);
     }
 
+    private void disposeBuiltInAvatars() {
+        if (mediaFrontend == null) {
+            disposeSafely(avatarDefault);
+            disposeSafely(avatarBot);
+        }
+    }
+
     private void disposeTableAvatars() {
-        for (Texture avatarTexture : tableAvatarTextures.values()) {
+        for (GdxAvatarTexture avatarTexture : tableAvatarTextures.values()) {
             disposeSafely(avatarTexture);
         }
         tableAvatarTextures.clear();
@@ -34412,8 +34422,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         gameLogSuitFont.dispose();
         logo.dispose();
         feltTexture.dispose();
-        avatarDefault.dispose();
-        avatarBot.dispose();
+        disposeBuiltInAvatars();
         solidWhiteTexture.dispose();
         dealerChip.dispose();
         smallBlindChip.dispose();

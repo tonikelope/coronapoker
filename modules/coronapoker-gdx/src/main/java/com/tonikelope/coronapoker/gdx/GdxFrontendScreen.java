@@ -412,7 +412,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private final List<TooltipHit> tooltipHits = new ArrayList<>();
     private TooltipHit dropdownOptionTooltip;
     private final GdxTooltipDelay tooltipDelay = new GdxTooltipDelay();
-    private final Map<String, Texture> lobbyAvatarTextures = new HashMap<>();
+    private final Map<String, GdxAvatarTexture> lobbyAvatarTextures = new HashMap<>();
     private final GdxAvatarRetry lobbyAvatarRetry = new GdxAvatarRetry();
     private final GdxAvatarRetry botAvatarRetry = new GdxAvatarRetry();
     private final Map<String, Texture> handGeneratorCardTextures =
@@ -6758,23 +6758,38 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 (argb & 0xff) / 255f, 1f);
     }
 
+    Texture builtInAvatar(boolean bot) {
+        return bot ? avatarBot : avatarDefault;
+    }
+
+    GdxAvatarTexture acquireTableAvatar(String path) {
+        var cached = lobbyAvatarTextures.get(path);
+        if (cached != null && GdxAvatarTexture.contentNamed(path)) return cached.retain();
+        return new GdxAvatarTexture(path);
+    }
+
+    private void releaseLobbyAvatars() {
+        lobbyAvatars.clear();
+        lobbyChatAvatars.clear();
+        lobbyAvatarTextures.values().forEach(GdxAvatarTexture::dispose);
+        lobbyAvatarTextures.clear();
+        lobbyAvatarRetry.clear();
+    }
+
     private Texture lobbyAvatar(LobbyParticipant participant) {
         if (participant.avatar() == null) {
             return participant.bot() ? avatarBot : avatarDefault;
         }
         String key = participant.avatar().toString();
-        Texture cached = lobbyAvatarTextures.get(key);
-        if (cached != null) {
-            return cached;
-        }
+        GdxAvatarTexture cached = lobbyAvatarTextures.get(key);
+        if (cached != null) return cached.forScene(false);
         if (!lobbyAvatarRetry.ready(key, System.nanoTime())) {
             return participant.bot() ? avatarBot : avatarDefault;
         }
         try {
-            Texture loaded = GdxTextureQuality.loadUi(
-                    Gdx.files.absolute(key));
+            var loaded = new GdxAvatarTexture(key);
             lobbyAvatarTextures.put(key, loaded);
-            return loaded;
+            return loaded.forScene(false);
         } catch (RuntimeException failure) {
             lobbyAvatarRetry.failed(key, System.nanoTime());
             return participant.bot() ? avatarBot : avatarDefault;
@@ -8936,7 +8951,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     /** Clears every transient whose ownership ends with the lobby screen. */
     private void clearLobbyScreenState() {
-        lobbyAvatarRetry.clear();
+        releaseLobbyAvatars();
         if (frontendLobbyNotice != null) dismissFrontendNotice();
         lobbyLocalAddress = GdxLocalServerAddresses.LOOPBACK_NAME;
         lobbyChatHistory.clear();
@@ -18384,10 +18399,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         disposeMusic(aboutMusic);
         disposeMusic(statsMusic);
         disposeMusic(customBotManagerMusic);
-        for (Texture texture : lobbyAvatarTextures.values()) {
-            texture.dispose();
-        }
-        lobbyAvatarTextures.clear();
+        releaseLobbyAvatars();
         for (Texture texture : handGeneratorCardTextures.values()) {
             texture.dispose();
         }

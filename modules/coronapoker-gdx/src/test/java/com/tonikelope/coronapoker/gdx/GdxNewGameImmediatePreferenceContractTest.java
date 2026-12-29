@@ -47,6 +47,9 @@ final class GdxNewGameImmediatePreferenceContractTest {
                 "hit(315f, 422f, 130f, 135f, this::selectAvatar);"));
         assertFalse(source.contains("gameText.translate(\"gdx.change\")"));
         assertFalse(source.contains("gameText.translate(\"gdx.remove\")"));
-        assertFalse(source.contains("this::resetAvatar)"));
+        assertTrue(source.contains(
+                "secondaryHit(445f, 385f, 150f, 155f, this::resetAvatar);"));
+        assertTrue(source.contains(
+                "secondaryHit(315f, 422f, 130f, 135f, this::resetAvatar);"));
     }
 }

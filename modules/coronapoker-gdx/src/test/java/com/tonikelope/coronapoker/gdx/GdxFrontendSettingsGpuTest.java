@@ -211,6 +211,7 @@ final class GdxFrontendSettingsGpuTest {
                 verifyAudioDeviceAlignment(screen);
                 verifyMenuDialogSlide(screen);
                 verifyMenuModalBackdrop(screen);
+                verifyAvatarReset(screen, prefs.properties(), dir);
                 verifyNewGameSliders(screen);
                 verifySettings(screen, presentation, GdxSettingsSession.Context.MENU);
                 verifyMsaaRestartNotice(screen, presentation, true);
@@ -617,6 +618,37 @@ final class GdxFrontendSettingsGpuTest {
             assertEquals(requested, presentation.requestedMsaaSamples());
         } finally {
             restoreKey(active, saved, GdxSettingsContract.MSAA_KEY);
+        }
+    }
+
+    private static void verifyAvatarReset(GdxFrontendScreen screen, Properties properties,
+            Path dir) throws Exception {
+        Path avatar = dir.resolve("portrait.png");
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(8, 8,
+                java.awt.image.BufferedImage.TYPE_INT_ARGB), "png", avatar.toFile());
+        Runnable render = settledSettingsRender(screen, screen::render);
+        for (var mode : List.of(NewGameConnectionDraft.Mode.CREATE, NewGameConnectionDraft.Mode.JOIN)) {
+            properties.setProperty("avatar", avatar.toString());
+            invoke(screen, "openNewGame", new Class<?>[]{NewGameConnectionDraft.Mode.class}, mode);
+            render.run();
+            var draft = (NewGameConnectionDraft) field(screen, "connection");
+            assertNotNull(field(screen, "selectedAvatarTexture"));
+            Vector2 point = mode == NewGameConnectionDraft.Mode.CREATE
+                    ? screenPoint(screen, 520f, 465f) : screenPoint(screen, 380f, 487f);
+            int x = Math.round(point.x), y = Math.round(point.y);
+            screen.touchDown(x, y, 0, Input.Buttons.RIGHT);
+            assertEquals(avatar, draft.avatar());
+            screen.touchUp(x, y, 0, Input.Buttons.RIGHT);
+            assertNull(draft.avatar(), mode.name());
+            assertNull(field(screen, "selectedAvatarTexture"));
+            assertEquals("", properties.getProperty("avatar"));
+            invoke(screen, "cancelOrReturnToMenu", new Class<?>[0]);
+            render.run();
+            invoke(screen, "openNewGame", new Class<?>[]{NewGameConnectionDraft.Mode.class}, mode);
+            render.run();
+            assertNull(field(screen, "selectedAvatarTexture"));
+            invoke(screen, "cancelOrReturnToMenu", new Class<?>[0]);
+            render.run();
         }
     }
 

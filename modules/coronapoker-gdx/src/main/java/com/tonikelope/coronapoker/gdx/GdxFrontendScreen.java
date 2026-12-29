@@ -12044,6 +12044,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         GdxAntialiasedRoundedRect.fillCircle(shapes, 520f, 465f, 61f);
         drawAvatarIcon(520f, 465f);
         hit(445f, 385f, 150f, 155f, this::selectAvatar);
+        secondaryHit(445f, 385f, 150f, 155f, this::resetAvatar);
         tooltip(445f, 385f, 150f, 155f, "tooltip.change_avatar");
 
         field(610f, 435f, 450f,
@@ -12083,6 +12084,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         GdxAntialiasedRoundedRect.fillCircle(shapes, 380f, 487f, 52f);
         drawAvatarIcon(380f, 487f, 104f);
         hit(315f, 422f, 130f, 135f, this::selectAvatar);
+        secondaryHit(315f, 422f, 130f, 135f, this::resetAvatar);
         tooltip(315f, 422f, 130f, 135f, "tooltip.change_avatar");
 
         field(470f, 452f, 400f,
@@ -16068,6 +16070,13 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                     session.pixmap.getHeight());
         }
         return avatarCropSource.set(sourceX, sourceY);
+    }
+
+    private void resetAvatar() {
+        if (avatarSelectionPending || connection == null || connection.avatar() == null) return;
+        connection.resetAvatar();
+        connection.persistLocalIdentity(preferences);
+        refreshSelectedAvatarTexture();
     }
 
     private void selectAvatar() {

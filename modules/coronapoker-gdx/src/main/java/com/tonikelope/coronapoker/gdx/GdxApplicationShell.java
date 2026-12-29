@@ -406,6 +406,16 @@ final class GdxApplicationShell extends ApplicationAdapter {
         // one preparation step ahead of the frame limiter so it uses the time
         // left after presenting the lobby instead of delaying its progress bar.
         TableOpen opening = pendingTableOpen;
+        TableOpen tracked = opening != null ? opening : activeTableOpen;
+        if (tracked != null && tracked.timing != null) {
+            var timing = tracked.timing;
+            if (timing.sample(System.nanoTime(), opening != null,
+                    opening != null && opening.creationComplete,
+                    table != null && table.initialStackFilling())) {
+                tracked.timing = null;
+                CompletableFuture.runAsync(() -> LOGGER.info(timing.summary()));
+            }
+        }
         if (opening != null && !opening.creationComplete) {
             Gdx.app.postRunnable(() -> {
                 if (pendingTableOpen == opening) advancePendingTableOpen();
@@ -1102,6 +1112,7 @@ final class GdxApplicationShell extends ApplicationAdapter {
         private final BooleanSupplier cancelled;
         private boolean creationComplete;
         private int handoffStep;
+        private GdxOpeningTiming timing = new GdxOpeningTiming();
 
         private TableOpen(Supplier<CoronaPokerGdxTable> factory, LobbySession owner,
                 CompletableFuture<Void> openingBarrier, BooleanSupplier cancelled) {

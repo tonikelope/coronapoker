@@ -22045,6 +22045,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         return fill.tableStack;
     }
 
+    boolean initialStackFilling() {
+        return liveInitialStackFill != null;
+    }
+
     private void updateLiveInitialStackFill() {
         LiveInitialStackFill active = liveInitialStackFill;
         if (active == null || active.progress(renderFrameNanos) < 1f) {

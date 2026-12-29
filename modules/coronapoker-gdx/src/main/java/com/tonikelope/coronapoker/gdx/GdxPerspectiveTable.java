@@ -588,6 +588,36 @@ final class GdxPerspectiveTable implements Disposable {
         standingChipGeometry.prepare(diameter, rotation);
     }
 
+    // Submit real draws, not just shader compilation. The next backdrop pass
+    // replaces the scratch image before the table can become visible.
+    void prepareOpeningFlights(Texture[] faces, float diameter, int count, boolean normalShadows) {
+        saveBackdropTarget();
+        backdropFelt = null;
+        try {
+            backdrop.begin();
+            try {
+                beginChipRack();
+                flyingShadows.reserve(Math.max(24, count));
+                var pose = new GdxTableChipFlight.Pose();
+                float thickness = GdxTableChipRack.thickness(diameter);
+                for (int i = 0; i < faces.length; i++) {
+                    var target = new GdxTableChipFlight.Contact(
+                            width * .5f + (i - 1.5f) * diameter, height * .35f, 0f, 0f);
+                    GdxTableChipFlight.sampleInitialDrop(pose, target, .95f, diameter, .25f, i);
+                    addFlyingChipShadow(pose, diameter, .95f, 0f);
+                    addFlyingTableChip(i, pose, diameter, thickness);
+                }
+                drawChipRack(faces, 1f, false, normalShadows);
+                drawChipRack(faces, 1f, true, normalShadows);
+            } finally {
+                beginChipRack();
+                backdrop.end();
+            }
+        } finally {
+            restoreBackdropTarget();
+        }
+    }
+
     void prepareOpeningLayers(Texture[] faces, Runnable drawPocket) {
         // Exercise the card and chip passes in the existing offscreen target.
         // Invalidate its contents even if the opening stack is empty.

@@ -478,6 +478,8 @@ class GdxChipOcclusionGpuTest {
             } finally {
                 print.dispose();
             }
+            renderer.prepareOpeningFlights(faces, D, 120, false);
+            renderer.prepareOpeningFlights(faces, D, 120, true);
             verifyOverlappingShadows(renderer, faces);
             verifyStackPreview(renderer, green);
             verifyPreviewBrightnessFollowsHud(renderer, yellow);

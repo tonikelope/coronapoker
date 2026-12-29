@@ -54,6 +54,13 @@ final class GdxFlyingChipShadows implements Disposable {
     private Mesh mesh;
     private int capacity;
 
+    void reserve(int count) {
+        count = Math.min(count, MAX_SHADOWS);
+        ensureMesh(count);
+        geometry.ensureCapacity(count * VERTICES * STRIDE);
+        circles.ensureCapacity(count * 3);
+    }
+
     void clear() {
         geometry.clear();
         circles.clear();

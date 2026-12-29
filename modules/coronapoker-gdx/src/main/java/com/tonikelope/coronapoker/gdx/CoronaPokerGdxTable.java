@@ -4647,6 +4647,12 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             case 15 -> prepareOpeningBoard();
             case 16 -> {
+                int count = 0;
+                for (int height : plannedLocalChips) count += height;
+                perspectiveTable.prepareOpeningFlights(tableChipFaces, tableChipDiameter, count,
+                        presentationSettings != null && presentationSettings.normalFlyingChipShadows());
+            }
+            case 17 -> {
                 perspectiveTable.prepareOpeningLayers(tableChipFaces, this::prepareOpeningPocket);
                 openingChipSlots = null;
                 creationComplete = true;

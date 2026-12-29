@@ -1,5 +1,6 @@
 package com.tonikelope.coronapoker.gdx;
 
+import com.tonikelope.coronapoker.table.TableVisualEvent;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -10,6 +11,39 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GdxChipFlightScalingTest {
+
+    @Test
+    void allInFitsThreeSecondsIncludingDelayWithoutChangingShortBets() {
+        for (boolean perspective : new boolean[]{false, true}) {
+            for (int count = 1; count <= 500; count++) {
+                var event = new TableVisualEvent.PlayerAction(1, "player",
+                        TableVisualEvent.PlayerAction.ActionKind.ALL_IN, "ALL_IN",
+                        count, count, 0d, count, count);
+                var chips = java.util.Collections.nCopies(count,
+                        new CoronaPokerGdxTable.VisualChipSpec(1d, 2));
+                var action = new CoronaPokerGdxTable.LiveActionChip(event, 0L, true, chips, perspective);
+                var stream = perspective ? CoronaPokerGdxTable.actionStream(count) : null;
+                int lanes = CoronaPokerGdxTable.chipFlightLaneCount(count);
+                float delay = .12f * CoronaPokerGdxTable.betFlightTimeScale(perspective, count);
+                int last = count - 1;
+                float end = perspective ? delay + stream.launch(last) + stream.duration()
+                        : delay + last / lanes * .065f + (.92f + last / lanes * .035f);
+                float scale = Math.min(1f, 3f / end);
+                assertEquals(count, action.chips.size());
+                assertTrue(action.complete(3f), "3D=" + perspective + " count=" + count);
+                assertFalse(action.complete(Math.min(end, 3f) - .0001f));
+                assertEquals(count, action.landedContribution(3f));
+                for (int i = 0; i < count; i++) {
+                    var chip = action.chips.get(i);
+                    float start = delay + (perspective ? stream.launch(i) : i / lanes * .065f);
+                    float duration = perspective ? stream.duration() : .92f + i / lanes * .035f;
+                    float tolerance = scale == 1f ? 0f : .000001f;
+                    assertEquals(start * scale, chip.startSeconds, tolerance);
+                    assertEquals(duration * scale, chip.durationSeconds, tolerance);
+                }
+            }
+        }
+    }
 
     @Test
     void actionFlightSpeedChangesGraduallyAcrossEveryLaneThreshold() {

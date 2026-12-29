@@ -319,6 +319,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static final float AVATAR_ZOOM_HOVER_SECONDS = 0.250f;
     private static final float AVATAR_ZOOM_FACTOR = 2f;
     private static final float AVATAR_ZOOM_MAX_HEIGHT_RATIO = 0.45f;
+    private static final float MAX_BET_SECONDS = 3f;
     private static final float CHIP_FLIGHT_DELAY = 0.12f;
     private static final float CHIP_FLIGHT_SECONDS = 0.92f;
     private static final float PAYOUT_FLIGHT_DELAY = 0.18f;
@@ -35267,7 +35268,26 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     }
 
-    private static final class LiveActionChip {
+    // Scale the entire bet together, including the initial delay and stagger.
+    // Do this before the renderer, inventory and audio start tracking progress.
+    private static List<LiveChip> finishBetSchedule(List<LiveChip> chips) {
+        float end = 0f;
+        for (LiveChip chip : chips) {
+            end = Math.max(end, chip.startSeconds + chip.durationSeconds);
+        }
+        if (end > MAX_BET_SECONDS) {
+            float scale = MAX_BET_SECONDS / end;
+            for (LiveChip chip : chips) {
+                chip.startSeconds *= scale;
+                // Rounding must not defer the final landing by one frame.
+                chip.durationSeconds = Math.min(chip.durationSeconds * scale,
+                        MAX_BET_SECONDS - chip.startSeconds);
+            }
+        }
+        return List.copyOf(chips);
+    }
+
+    static final class LiveActionChip {
 
         final GdxChipLandingAudio.Transfer landingAudio = new GdxChipLandingAudio.Transfer();
 
@@ -35305,7 +35325,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         visualChip.color(), chip, visualChip.amount(), stream));
             }
             if (perspective) alignWaveLayers(created);
-            chips = List.copyOf(created);
+            chips = finishBetSchedule(created);
         }
 
         boolean complete(float elapsed) {
@@ -35810,7 +35830,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                                 visualChip.amount(), null));
                     }
                 }
-                chips = List.copyOf(created);
+                chips = finishBetSchedule(created);
                 return;
             }
             boolean perspective = GdxAppearanceOptions.perspectiveTable(tableSettingsProperties());
@@ -35850,7 +35870,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
             }
             if (perspective) alignWaveLayers(created);
-            chips = List.copyOf(created);
+            chips = finishBetSchedule(created);
         }
 
         private static TableSnapshot.Position canonicalPosition(
@@ -35886,10 +35906,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
     }
 
-    private static final class LiveChip extends ChipLanding {
+    static final class LiveChip extends ChipLanding {
         final String nickname;
-        final float startSeconds;
-        final float durationSeconds;
+        float startSeconds;
+        float durationSeconds;
         final float rotation;
         final float pathRotation;
         final float laneSlot;

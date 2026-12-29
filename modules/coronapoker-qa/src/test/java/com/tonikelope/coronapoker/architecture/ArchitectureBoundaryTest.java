@@ -16,6 +16,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class ArchitectureBoundaryTest {
 
+    // Transfer is a value used to warm up payout rendering, not a table event.
+    private static final Pattern EVENT_CONSTRUCTION = Pattern.compile(
+            "\\bnew\\s+TableVisualEvent\\.(?!PayoutBatch\\.Transfer\\s*\\()");
+
+    @Test
+    void distinguishPayoutDataFromScriptedEvents() {
+        assertFalse(EVENT_CONSTRUCTION.matcher("new TableVisualEvent.PayoutBatch.Transfer(").find());
+        assertTrue(EVENT_CONSTRUCTION.matcher("new TableVisualEvent.PayoutBatch(").find());
+        assertTrue(EVENT_CONSTRUCTION.matcher("new TableVisualEvent.Deal(").find());
+    }
+
     private static final Pattern GRAPHICS_IMPORT = Pattern.compile(
             "(?m)^\\s*import\\s+(?:java\\.awt|javax\\.swing|com\\.badlogic\\.gdx)(?:\\.|;)");
     private static final Path LOCAL_EASTER_EGG_SOURCE = Path.of(
@@ -136,7 +147,6 @@ final class ArchitectureBoundaryTest {
                 "Synchronize",
                 "preservePresentedCards",
                 "preserveVisibleCards",
-                "new TableVisualEvent.",
                 "new TableCommand.OpenSettings(",
                 "new TableCommand.OpenLog(");
 
@@ -150,6 +160,7 @@ final class ArchitectureBoundaryTest {
                             // Match the former demo token as a whole symbol so
                             // legitimate community reveal preference keys are allowed.
                             return Pattern.compile("\\bCOMMUNITY_REVEAL\\b").matcher(source).find()
+                                    || EVENT_CONSTRUCTION.matcher(source).find()
                                     || forbiddenRuntimeSymbols.stream().anyMatch(source::contains);
                         } catch (IOException ex) {
                             throw new IllegalStateException(

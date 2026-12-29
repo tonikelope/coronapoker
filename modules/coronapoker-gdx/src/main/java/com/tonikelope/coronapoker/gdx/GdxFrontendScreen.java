@@ -763,6 +763,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private boolean settingsRestartNotice;
     private final GdxVoiceNoteLibrary voiceNoteLibrary =
             new GdxVoiceNoteLibrary();
+    private final GdxGameAudioResources.SettingsIndex audioIndex = new GdxGameAudioResources.SettingsIndex();
     private final GdxAudioPreview audioPreview = new GdxAudioPreview();
     private boolean voiceNotesOpen;
     private boolean voiceNotesLoading;
@@ -9016,6 +9017,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void openSettings(GdxSettingsContract.Section initialSection) {
+        audioIndex.clear();
         clearSettingsToggleAnimations(toggleAnimations);
         settingsToggleTransitions.clear();
         settingsReturnSurface = surface == Surface.LOBBY
@@ -9703,14 +9705,14 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         settingsAudioPage = MathUtils.clamp(settingsAudioPage, 0,
                 GdxSettingsContract.AUDIO_PAGES.size() - 1);
         GdxSettingsContract.TogglePage page =
-                GdxSettingsContract.audioPage(settingsAudioPage,
+                audioIndex.page(settingsAudioPage,
                         settingsPresentation(), gameText.language());
         float rowY = y + h - GdxSettingsLayout.CONTENT_ROW_TOP_INSET;
         float baseX = x + GdxSettingsLayout.CONTENT_HORIZONTAL_INSET;
         float baseWidth = w - 2f
                 * GdxSettingsLayout.CONTENT_HORIZONTAL_INSET;
         String modStatus = GdxGameAudioResources.isJokeSoundsPage(page)
-                ? GdxGameAudioResources.jokeModStatus(settingsPresentation(),
+                ? audioIndex.status(settingsPresentation(),
                         gameText.language(), gameText)
                 : "";
         GdxSettingsLayout.StatusBand statusBand =
@@ -9761,16 +9763,13 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             Rectangle row = GdxSettingsLayout.groupedRow(baseX,
                     rows.rowY(rowIndex), baseWidth, rowIndex, groups,
                     totalRows);
+            var audioRow = audioIndex.row(settingsPresentation(), option, gameText.language());
             GdxSettingsContract.AudioPreview preview =
-                    GdxGameAudioResources.availablePreview(
-                            settingsPresentation(), option,
-                            gameText.language());
-            boolean modOverride = GdxGameAudioResources.modOverridesSetting(
-                    settingsPresentation(), option, gameText.language());
+                    audioRow.preview();
+            boolean modOverride = audioRow.overridden();
             String optionLabel = GdxModSettingsIndicator.label(
                     option.label(gameText), modOverride);
-            String missingAudio = GdxGameAudioResources.missingMusicFilename(
-                    settingsPresentation(), option, gameText.language());
+            String missingAudio = audioRow.missingMusic();
             if (missingAudio != null) {
                 drawMissingMusicRow(row, option, missingAudio);
                 continue;
@@ -9782,9 +9781,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                     enabled, preview != null,
                     settingsOptionAnimationKey(option.key()));
             settingsTooltip(row, option.key(), modOverride,
-                    GdxGameAudioResources.jokeBankMode(
-                            settingsPresentation(), option.key(),
-                            gameText.language()));
+                    audioRow.bank());
             if (preview != null) {
                 drawAudioPreviewControl(row, option.key(), preview);
             }
@@ -18705,7 +18702,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             int pageIndex = MathUtils.clamp(settingsAudioPage, 0,
                     GdxSettingsContract.AUDIO_PAGES.size() - 1);
             GdxSettingsContract.TogglePage page =
-                    GdxSettingsContract.audioPage(pageIndex,
+                    audioIndex.page(pageIndex,
                             presentationSettings, gameText.language());
             totalRows = GdxSettingsContract.audioRowCount(page);
             groups = GdxSettingsContract.audioGroups(page);
@@ -18747,10 +18744,10 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             int pageIndex = MathUtils.clamp(settingsAudioPage, 0,
                     GdxSettingsContract.AUDIO_PAGES.size() - 1);
             GdxSettingsContract.TogglePage page =
-                    GdxSettingsContract.audioPage(pageIndex,
+                    audioIndex.page(pageIndex,
                             presentationSettings, gameText.language());
             String modStatus = GdxGameAudioResources.isJokeSoundsPage(page)
-                    ? GdxGameAudioResources.jokeModStatus(
+                    ? audioIndex.status(
                             presentationSettings, gameText.language(),
                             gameText)
                     : "";

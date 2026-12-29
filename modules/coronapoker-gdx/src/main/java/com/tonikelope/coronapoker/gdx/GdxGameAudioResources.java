@@ -13,6 +13,67 @@ import java.util.Optional;
 /** One MOD-aware resolver for frontend and live-table audio streams. */
 final class GdxGameAudioResources {
 
+    /** One settings visit. Actual playback still resolves the file on click. */
+    static final class SettingsIndex {
+        private final java.util.Map<String, Row> rows = new java.util.HashMap<>();
+        private String language;
+        private String deck;
+        private boolean fused;
+
+        record Row(GdxSettingsContract.AudioPreview preview, boolean overridden,
+                String missingMusic, JokeBankMode bank) {}
+
+        private String status;
+        private final GdxSettingsContract.TogglePage[] pages =
+                new GdxSettingsContract.TogglePage[GdxSettingsContract.AUDIO_PAGES.size()];
+
+        void clear() {
+            rows.clear();
+            java.util.Arrays.fill(pages, null);
+            status = null;
+        }
+
+        private void refresh(GdxGamePresentationSettings settings, String currentLanguage) {
+            String currentDeck = settings == null ? null : settings.deck();
+            boolean currentFusion = settings != null && settings.fuseModSounds();
+            if (!java.util.Objects.equals(deck, currentDeck) || fused != currentFusion
+                    || !java.util.Objects.equals(language, currentLanguage)) {
+                clear();
+                deck = currentDeck;
+                fused = currentFusion;
+                language = currentLanguage;
+            }
+        }
+
+        GdxSettingsContract.TogglePage page(int index, GdxGamePresentationSettings settings,
+                String currentLanguage) {
+            refresh(settings, currentLanguage);
+            index = Math.max(0, Math.min(index, pages.length - 1));
+            if (pages[index] == null) pages[index] = GdxSettingsContract.audioPage(index, settings, language);
+            return pages[index];
+        }
+
+        String status(GdxGamePresentationSettings settings, String currentLanguage, GdxGameText text) {
+            refresh(settings, currentLanguage);
+            if (status == null) status = jokeModStatus(settings, language, text);
+            return status;
+        }
+
+        Row row(GdxGamePresentationSettings settings, GdxSettingsContract.ToggleOption option,
+                String currentLanguage) {
+            refresh(settings, currentLanguage);
+            Row row = rows.get(option.key());
+            if (row == null) {
+                row = new Row(availablePreview(settings, option, language),
+                        modOverridesSetting(settings, option, language),
+                        missingMusicFilename(settings, option, language),
+                        jokeBankMode(settings, option.key(), language));
+                rows.put(option.key(), row);
+            }
+            return row;
+        }
+    }
+
     enum JokeBankMode {
         OFFICIAL,
         MOD_ONLY,

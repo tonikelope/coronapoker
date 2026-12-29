@@ -1248,6 +1248,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private float settingsDebugWrapWidth = -1f;
     private final GdxVoiceNoteLibrary voiceNoteLibrary =
             new GdxVoiceNoteLibrary();
+    private final GdxGameAudioResources.SettingsIndex audioIndex = new GdxGameAudioResources.SettingsIndex();
     private final GdxAudioPreview audioPreview = new GdxAudioPreview();
     private boolean voiceNotesOpen;
     private boolean voiceNotesLoading;
@@ -1607,6 +1608,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private static final float GAME_OVER_OPENING_FALLBACK_SECONDS = 13.42f;
     private static final float TIMEOUT_AUDIO_WAIT_MAX_SECONDS = 4f;
     private Sound liveDangerAlertSound;
+    private String dangerResource;
     private long liveDangerAlertSoundId = -1L;
     private boolean liveAudioLoopsMuted;
     private boolean chatTextToSpeechDucking;
@@ -1627,6 +1629,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private Sound allInSound;
     private Sound buttonOnSound;
     private Sound buttonOffSound;
+    private static final String BALANCE_COUNT = "misc/balance_count.wav";
     private Sound balanceCountSound;
     private Sound cardViewerSound;
     private Sound screenshotSound;
@@ -3145,8 +3148,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private boolean settingsOptionEnabled(
             GdxSettingsContract.ToggleOption option) {
-        return GdxGameAudioResources.missingMusicFilename(
-                settingsPresentation(), option, gameText.language()) == null
+        return (option.gate() != GdxSettingsContract.Gate.MUSIC
+                || audioIndex.row(settingsPresentation(), option, gameText.language()).missingMusic() == null)
                 && GdxSettingsContract.enabledWithCommunicationRules(option,
                         settingsDraft(), tableHost,
                         settingsVoiceMessagesDisplayedValue(),
@@ -3338,6 +3341,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void beginTableSettings() {
+        audioIndex.clear();
         settingsPerformanceTooltipDelay.clear();
         clearTableSettingsToggleAnimations(settingsToggleAnimations);
         settingsToggleTransitions.clear();
@@ -4298,7 +4302,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             case 9 -> allInSound = gameSound("misc/allin.wav");
             case 10 -> buttonOnSound = gameSound("misc/button_on.wav");
             case 11 -> buttonOffSound = gameSound("misc/button_off.wav");
-            case 12 -> balanceCountSound = gameSound("misc/balance_count.wav");
+            case 12 -> balanceCountSound = gameSound(BALANCE_COUNT);
             case 13 -> cardViewerSound = gameSound("misc/card_visor.wav");
             case 14 -> screenshotSound = gameSound("misc/screenshot.wav");
             case 15 -> {
@@ -6276,9 +6280,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 barrier.complete(null);
                 return;
             }
-            playResourceSound(fill.soundResource(), 0.72f, 1f);
+            long playback = -1L;
+            if (BALANCE_COUNT.equals(fill.soundResource())) {
+                if (tableGameplayAudioAllowed()) playback = playSurfaceSound(balanceCountSound, .72f, 1f);
+            } else {
+                playResourceSound(fill.soundResource(), .72f, 1f);
+            }
             liveInitialStackFill = new LiveInitialStackFill(fill,
                     System.nanoTime(), barrier);
+            liveInitialStackFill.playback = playback;
         } else if (event instanceof TableVisualEvent.Cinematic cinematic
                 && cinematic.phase() == TableVisualEvent.Cinematic.Phase.START) {
             boolean enabled = cinematic.type() == TableVisualEvent.Cinematic.Type.ALL_IN
@@ -19226,19 +19236,20 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (tableGameplayAudioAllowed()) playSurfaceSound(sound, volume, pitch);
     }
 
-    private void playSurfaceSound(Sound sound, float volume, float pitch) {
+    private long playSurfaceSound(Sound sound, float volume, float pitch) {
         if ((!tableGameplayAudioAllowed() && finalSummary == null)
                 || finalExitPending || disposed || voiceCapture.busy()
                 || chatTextToSpeechDucking
                 || !audioOutputAvailable()
                 || !audioControl.enabled()
                 || !tablePreference("sonido_efectos", true)) {
-            return;
+            return -1L;
         }
         try {
-            sound.play(volume * effectsVolume, pitch, 0f);
+            return sound.play(volume * effectsVolume, pitch, 0f);
         } catch (RuntimeException unavailable) {
             // Output can disappear between topology polls.
+            return -1L;
         }
     }
 
@@ -19285,11 +19296,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private Sound preferenceSound(String resource) {
         if (failedPreferenceSoundCues.contains(resource)) return null;
-        FileHandle file = gameAudioResource(resource);
-        if (file == null) return null;
         try {
-            return liveAudioCueSounds.computeIfAbsent(resource,
-                    ignored -> Gdx.audio.newSound(file));
+            return cachedCue(resource);
         } catch (RuntimeException failure) {
             failedPreferenceSoundCues.add(resource);
             LOGGER.log(Level.WARNING,
@@ -19451,11 +19459,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxSoundFeedback.FUNNY_SPECIAL_CARD_KEY)) return;
         String resource = "decks/" + availableDeck(liveDeck) + "/"
                 + cardCode + ".wav";
-        FileHandle file = gameAudioResource(resource);
-        if (file == null) return;
-        Sound special = liveAudioCueSounds.computeIfAbsent(resource,
-                ignored -> Gdx.audio.newSound(file));
-        playFunny(special, 0.86f, 1f);
+        Sound special = cachedCue(resource);
+        if (special != null) playFunny(special, 0.86f, 1f);
     }
 
     private void acceptAudioCue(TableVisualEvent.AudioCue cue,
@@ -19529,17 +19534,30 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 && familyEnabled
                 && !voiceCapture.busy()
                 && !chatTextToSpeechDucking;
-        FileHandle file = gameAudioResource(resource);
         if (forceClose) stopAudioCue(resource);
-        if (file == null) {
-            barrier.complete(null);
-            return;
-        }
         if (!outputAvailable) {
             barrier.complete(null);
             return;
         }
-        if (shouldStreamNonBlockingAudioCue(resource, waitForCompletion)) {
+        boolean stream = shouldStreamNonBlockingAudioCue(resource, waitForCompletion);
+        if (!waitForCompletion && !stream) {
+            if (audible) {
+                try {
+                    Sound sound = cachedCue(resource);
+                    if (sound != null) sound.play(effectsVolume);
+                } catch (RuntimeException unavailable) {
+                    // The output may disappear after the availability check.
+                }
+            }
+            barrier.complete(null);
+            return;
+        }
+        FileHandle file = gameAudioResource(resource);
+        if (file == null) {
+            barrier.complete(null);
+            return;
+        }
+        if (stream) {
             if (!audible) {
                 barrier.complete(null);
                 return;
@@ -19559,21 +19577,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             } catch (Throwable failure) {
                 finishAudioCue(active, failure);
             }
-            return;
-        }
-        if (!waitForCompletion) {
-            if (!audible) {
-                barrier.complete(null);
-                return;
-            }
-            try {
-                Sound sound = liveAudioCueSounds.computeIfAbsent(resource,
-                        ignored -> Gdx.audio.newSound(file));
-                sound.play(effectsVolume);
-            } catch (RuntimeException unavailable) {
-                // The output may disappear after the availability check.
-            }
-            barrier.complete(null);
             return;
         }
         // A wait-for-completion cue is part of the dealer's causal timeline.
@@ -19675,15 +19678,16 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             refreshDealerLoopVolumes();
             return;
         }
-        FileHandle file = gameAudioResource(resource);
-        if (file == null) return;
         Music loop;
         try {
             loop = liveAudioCueLoops.computeIfAbsent(resource, ignored -> {
+                FileHandle file = gameAudioResource(resource);
+                if (file == null) return null;
                 Music created = Gdx.audio.newMusic(file);
                 created.setLooping(true);
                 return created;
             });
+            if (loop == null) return;
             if (!loop.isPlaying()) loop.play();
         } catch (RuntimeException unavailable) {
             return;
@@ -19745,14 +19749,23 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void startDangerAudioLoop(String resource) {
         stopDangerAudioLoop();
         if (!tableGameplayAudioAllowed()) return;
-        FileHandle file = gameAudioResource(resource);
-        if (file == null || !audioOutputAvailable() || !audioControl.enabled()
+        if (!audioOutputAvailable() || !audioControl.enabled()
                 || !tablePreference("sonido_efectos", true)) return;
         try {
-            liveDangerAlertSound = Gdx.audio.newSound(file);
+            // Keep the loop separate from one-shot cues: stopAudioCue stops
+            // every playback of the sample it owns.
+            if (liveDangerAlertSound == null || !Objects.equals(resource, dangerResource)) {
+                FileHandle file = gameAudioResource(resource);
+                if (file == null) return;
+                disposeSafely(liveDangerAlertSound);
+                liveDangerAlertSound = null;
+                liveDangerAlertSound = Gdx.audio.newSound(file);
+                dangerResource = resource;
+            }
             liveDangerAlertSoundId = liveDangerAlertSound.loop(
                     chatTextToSpeechDucking ? 0f : effectsVolume);
         } catch (RuntimeException unavailable) {
+            disposeSafely(liveDangerAlertSound);
             liveDangerAlertSound = null;
             liveDangerAlertSoundId = -1L;
         }
@@ -19767,12 +19780,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 // Source may already have vanished with its output device.
             }
         }
-        try {
-            liveDangerAlertSound.dispose();
-        } catch (RuntimeException ignored) {
-            // Best effort after device loss.
-        }
-        liveDangerAlertSound = null;
         liveDangerAlertSoundId = -1L;
     }
 
@@ -19999,11 +20006,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void playResourceSound(String resource, float volume,
             float pitch) {
         if (resource == null || resource.isBlank()) return;
-        Sound sound = liveAudioCueSounds.computeIfAbsent(resource, name -> {
+        Sound sound = cachedCue(resource);
+        if (sound != null) play(sound, volume, pitch);
+    }
+
+    private Sound cachedCue(String resource) {
+        return liveAudioCueSounds.computeIfAbsent(resource, name -> {
             FileHandle file = gameAudioResource(name);
             return file == null ? null : Gdx.audio.newSound(file);
         });
-        if (sound != null) play(sound, volume, pitch);
     }
 
     private void playPlayerActionSound(
@@ -22051,8 +22062,19 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         } catch (Throwable error) {
             active.barrier.completeExceptionally(error);
         } finally {
-            stopAudioCue(active.event.soundResource());
             liveInitialStackFill = null;
+            if (BALANCE_COUNT.equals(active.event.soundResource())) {
+                // Other counters can be using the same sample.
+                if (active.playback >= 0L) {
+                    try {
+                        balanceCountSound.stop(active.playback);
+                    } catch (RuntimeException unavailable) {
+                        // The output may have changed during the fill.
+                    }
+                }
+            } else {
+                stopAudioCue(active.event.soundResource());
+            }
         }
     }
 
@@ -24746,9 +24768,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                         rows.rowY(row), rowW, row, groups,
                         GdxSettingsContract.audioRowCount(page));
                 GdxSettingsContract.AudioPreview preview =
-                        GdxGameAudioResources.availablePreview(
-                                settingsPresentation(), option,
-                                gameText.language());
+                        audioIndex.row(settingsPresentation(), option, gameText.language()).preview();
                 Rectangle previewBounds = audioPreviewBounds(bounds);
                 if (preview != null && audioViewport.contains(x, y)
                         && previewBounds.contains(x, y)) {
@@ -25313,7 +25333,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private String settingsAudioModStatus(
             GdxSettingsContract.TogglePage page) {
         return GdxGameAudioResources.isJokeSoundsPage(page)
-                ? GdxGameAudioResources.jokeModStatus(presentationSettings,
+                ? audioIndex.status(settingsPresentation(),
                         gameText.language(), gameText)
                 : "";
     }
@@ -25481,8 +25501,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private GdxSettingsContract.TogglePage settingsAudioPage() {
         settingsAudioPage = MathUtils.clamp(settingsAudioPage, 0,
                 GdxSettingsContract.AUDIO_PAGES.size() - 1);
-        return GdxSettingsContract.audioPage(settingsAudioPage,
-                presentationSettings, gameText.language());
+        return audioIndex.page(settingsAudioPage,
+                settingsPresentation(), gameText.language());
     }
 
     private GdxSettingsContract.TogglePage settingsAppearanceTogglePage() {
@@ -28337,8 +28357,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 Rectangle bounds = GdxSettingsLayout.groupedRow(x,
                         rows.rowY(row), width, row, groups, totalRows);
                 if (!viewportBounds.contains(pointer) || !bounds.contains(pointer)) continue;
-                String missingAudio = GdxGameAudioResources.missingMusicFilename(
-                        settingsPresentation(), option, gameText.language());
+                var audioRow = audioIndex.row(settingsPresentation(), option, gameText.language());
+                String missingAudio = audioRow.missingMusic();
                 if (missingAudio != null) {
                     return new SettingsTooltipHover(option.key(),
                             new GdxSettingsTooltips.Content(gameText.translate(
@@ -28347,12 +28367,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 }
                 SettingsTooltipHover hovered = settingsTooltipHover(bounds,
                         option.key(), viewportBounds,
-                        GdxGameAudioResources.modOverridesSetting(
-                                settingsPresentation(), option,
-                                gameText.language()),
-                        GdxGameAudioResources.jokeBankMode(
-                                settingsPresentation(), option.key(),
-                                gameText.language()));
+                        audioRow.overridden(),
+                        audioRow.bank());
                 if (hovered != null) return hovered;
             }
             if (GdxSettingsContract.hasVoiceRetention(page)) {
@@ -28919,17 +28935,15 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 boolean value = settingsOptionDisplayedValue(option);
                 Rectangle bounds = GdxSettingsLayout.groupedRow(x,
                         rows.rowY(row), width, row, groups, totalRows);
-                if (GdxGameAudioResources.missingMusicFilename(
-                        settingsPresentation(), option, gameText.language()) != null) {
+                var audioRow = audioIndex.row(settingsPresentation(), option, gameText.language());
+                if (audioRow.missingMusic() != null) {
                     GdxSettingsStyle.drawUnavailableAudioRow(shapes, bounds, alpha);
                     continue;
                 }
                 drawSettingsOptionToggleShape(bounds.x, bounds.y,
                         bounds.width, value, enabled, option.key(), alpha);
                 GdxSettingsContract.AudioPreview preview =
-                        GdxGameAudioResources.availablePreview(
-                                settingsPresentation(), option,
-                                gameText.language());
+                        audioRow.preview();
                 if (preview != null) {
                     drawAudioPreviewShape(audioPreviewBounds(bounds),
                             audioPreview.active(option.key()), alpha);
@@ -29744,15 +29758,13 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 GdxSettingsContract.ToggleOption option =
                         page.options().get(optionIndex);
                 boolean enabled = settingsOptionEnabled(option);
+                var audioRow = audioIndex.row(settingsPresentation(), option, gameText.language());
                 boolean modOverride =
-                        GdxGameAudioResources.modOverridesSetting(
-                                settingsPresentation(), option,
-                                gameText.language());
+                        audioRow.overridden();
                 Rectangle bounds = GdxSettingsLayout.groupedRow(x,
                         rows.rowY(row), width, row, groups, totalRows);
                 boolean value = settingsOptionDisplayedValue(option);
-                if (GdxGameAudioResources.missingMusicFilename(
-                        settingsPresentation(), option, gameText.language()) != null) {
+                if (audioRow.missingMusic() != null) {
                     drawLiveSettingsToggleText(bounds.x, bounds.y, bounds.width,
                             option.label(gameText), GdxSettingsContract.booleanStatusLabel(
                                     false, GdxSettingsContract.displayedFallback(option), gameText),
@@ -34327,6 +34339,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             finishAudioCue(playback, null);
         }
         stopDangerAudioLoop();
+        disposeSafely(liveDangerAlertSound);
+        liveDangerAlertSound = null;
         for (Sound cue : liveAudioCueSounds.values()) cue.dispose();
         liveAudioCueSounds.clear();
         failedPreferenceSoundCues.clear();
@@ -35663,6 +35677,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final long startedAtNanos;
         final CompletableFuture<Void> barrier;
 
+        long playback = -1L;
         GdxStackChipLayout.Layout tableStack;
 
         LiveInitialStackFill(TableVisualEvent.InitialStackFill event,

@@ -20,6 +20,19 @@ import org.junit.jupiter.api.io.TempDir;
 final class GdxGameAudioResourcesTest {
 
     @Test
+    void settingsIndexRetainsRowsOnlyWithinTheCurrentVisitAndLanguage() {
+        var index = new GdxGameAudioResources.SettingsIndex();
+        var option = new GdxSettingsContract.ToggleOption("sonido_efectos", "test",
+                true, GdxSettingsContract.Gate.NONE, false);
+        var original = index.row(null, option, "es");
+        assertTrue(original == index.row(null, option, "es"));
+        var changed = index.row(null, option, "en");
+        assertFalse(original == changed);
+        index.clear();
+        assertFalse(changed == index.row(null, option, "en"));
+    }
+
+    @Test
     void gameBackgroundMusicIsAvailableWithoutAMod() {
         assertTrue(GdxGameAudioResources.available(null, "misc/background_music.mp3"));
     }
@@ -537,7 +550,7 @@ final class GdxGameAudioResourcesTest {
                     "enabled ? MOD_OVERRIDE : MOD_OVERRIDE_DISABLED"),
                     sourceName);
             assertTrue(source.contains(
-                    "GdxGameAudioResources.jokeModStatus("),
+                    "audioIndex.status("),
                     sourceName);
             assertTrue(source.contains("GdxSettingsLayout.statusBand("),
                     sourceName);

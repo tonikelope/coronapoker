@@ -128,9 +128,42 @@ class GdxChipOcclusionGpuTest {
                 assertTrue(heard.size() <= 2, "one frame can play the surface hit and the grouped sound");
                 float effectsVolume = (float) field(table, "effectsVolume");
                 assertEquals(.24f * effectsVolume, gains.get(heard.indexOf(group)), 0.0001f);
+                verifyOpeningAudio(table, cues);
             } finally {
                 table.dispose();
             }
+        }
+    }
+
+    private static void verifyOpeningAudio(CoronaPokerGdxTable table, Map<String, Sound> cues)
+            throws Exception {
+        var sample = CoronaPokerGdxTable.class.getDeclaredField("balanceCountSound");
+        sample.setAccessible(true);
+        var original = sample.get(table);
+        var calls = new java.util.ArrayList<String>();
+        sample.set(table, Proxy.newProxyInstance(Sound.class.getClassLoader(),
+                new Class<?>[]{Sound.class}, (proxy, method, args) -> {
+                    if (method.getName().equals("play")) calls.add("play");
+                    if (method.getName().equals("stop")) calls.add("stop-" + args[0]);
+                    return method.getReturnType() == long.class ? 17L : null;
+                }));
+        try {
+            var barrier = new CompletableFuture<Void>();
+            table.acceptEvent(new TableVisualEvent.InitialStackFill(8,
+                    List.of(new TableVisualEvent.ChipTransfer("local", 2.37, 2.37, 0, 0)),
+                    1000, "misc/balance_count.wav"), barrier);
+            assertEquals(List.of("play"), calls);
+            assertTrue(!cues.containsKey("misc/balance_count.wav"));
+            var frame = CoronaPokerGdxTable.class.getDeclaredField("renderFrameNanos");
+            frame.setAccessible(true);
+            frame.setLong(table, System.nanoTime() + 2_000_000_000L);
+            var update = CoronaPokerGdxTable.class.getDeclaredMethod("updateLiveInitialStackFill");
+            update.setAccessible(true);
+            update.invoke(table);
+            assertEquals(List.of("play", "stop-17"), calls);
+            assertTrue(barrier.isDone() && !barrier.isCompletedExceptionally());
+        } finally {
+            sample.set(table, original);
         }
     }
 

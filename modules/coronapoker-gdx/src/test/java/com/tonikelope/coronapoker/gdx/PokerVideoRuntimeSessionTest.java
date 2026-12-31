@@ -1,17 +1,45 @@
 package com.tonikelope.coronapoker.gdx;
 
 import static org.junit.jupiter.api.Assertions.*;
+import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.cef.CefApp.CefAppState;
 import org.junit.jupiter.api.Test;
 
 class PokerVideoRuntimeSessionTest {
-    @Test void windowsChromiumUsesAStableRuntimeLocaleIndependentOfPlayerLanguage() {
-        assertEquals("en-US", PokerChromium.runtimeLocale("Windows 11", "es"));
-        assertEquals("en-US", PokerChromium.runtimeLocale("Windows 10", "en-US"));
-        assertEquals("es", PokerChromium.runtimeLocale("Linux", "es"));
-        assertEquals("es", PokerChromium.runtimeLocale("Mac OS X", "es"));
+    @Test void onlyVideoEmbedsReceiveTheLocaleOncePerAttachment() {
+        var pending = new HashMap<String, String>();
+        String attached = "Target.attachedToTarget";
+        String changed = "Target.targetInfoChanged";
+        String embed = "https://www.youtube.com/embed/ABCDEFGHIJK?hl=es";
+        assertNull(PokerVideoRuntime.localeSession(attached, target("page", embed), pending));
+        for (String url : List.of("https://www.youtube.com.example.org/embed/ABCDEFGHIJK",
+                "https://www.youtube.com/watch?v=ABCDEFGHIJK", "http://www.youtube.com/embed/ABCDEFGHIJK",
+                "https://www.youtube.com/embed/ABCDEFGHIJK/other")) {
+            assertNull(PokerVideoRuntime.localeSession(attached, target("iframe", url), pending));
+            assertTrue(pending.isEmpty());
+        }
+        assertNull(PokerVideoRuntime.localeSession(attached, target("iframe", ""), pending));
+        assertNull(PokerVideoRuntime.localeSession(changed, target("iframe", "about:blank"), pending));
+        assertEquals("child", PokerVideoRuntime.localeSession(changed, target("iframe", embed), pending));
+        assertNull(PokerVideoRuntime.localeSession(changed, target("iframe", embed), pending));
+        assertEquals("child", PokerVideoRuntime.localeSession(attached, target("iframe", embed), pending));
+    }
+
+    @Test void closedVideoFramesCannotReceiveDelayedLocaleChanges() {
+        var pending = new HashMap<String, String>();
+        PokerVideoRuntime.localeSession("Target.attachedToTarget", target("iframe", ""), pending);
+        PokerVideoRuntime.localeSession("Target.detachedFromTarget", "{\"sessionId\":\"child\"}", pending);
+        assertTrue(pending.isEmpty());
+        assertNull(PokerVideoRuntime.localeSession("Target.targetInfoChanged",
+                target("iframe", "https://www.youtube.com/embed/ABCDEFGHIJK"), pending));
+    }
+
+    private static String target(String type, String url) {
+        return """
+                {"sessionId":"child","targetInfo":{"targetId":"video","type":"%s","url":"%s"}}
+                """.formatted(type, url);
     }
 
     @Test void onlyTheSelectedHttpsEmbedCanReopenAfterATimelineClick() {

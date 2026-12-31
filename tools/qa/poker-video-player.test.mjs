@@ -465,6 +465,30 @@ test('normal progress after a seek or a deliberate pause cancels recovery', () =
   }
 });
 
+test('a late PLAYING after buffering gets one clock check before rebuilding the iframe', () => {
+  for (const advances of [true, false]) {
+    const page = playerPage(); page.ready();
+    const old = page.native;
+    old.emit(1); old.seconds = 1260.64; old.emit(3); page.seek(1260.64);
+    page.tick(3900); old.emit(1); old.seconds = 1260.71;
+    page.tick(100);
+    assert.deepEqual(page.loads, []);
+    if (advances) old.seconds = 1261.8;
+    page.tick(1200);
+    assert.deepEqual(page.loads, advances ? [] : [{ id: ids[0], seconds: 1260 }]);
+  }
+});
+
+test('a new seek cancels a late playback confirmation', () => {
+  const page = playerPage(); page.ready();
+  const old = page.native;
+  old.emit(1); old.seconds = 95; old.emit(3); page.seek(95);
+  page.tick(3950); old.emit(1); old.seconds = 95.05; page.tick(50);
+  old.seconds = 65; old.emit(3); page.seek(65);
+  page.tick(3999); assert.deepEqual(page.loads, []);
+  page.tick(1); assert.deepEqual(page.loads, [{ id: ids[0], seconds: 65 }]);
+});
+
 test('the last native drag wins over stale API time, including on manual retry', () => {
   const page = playerPage(); page.ready(); const old = page.native;
   old.emit(1); old.unMute(); old.volume = 43;

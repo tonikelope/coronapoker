@@ -178,10 +178,24 @@
       const timeout = seekTarget !== null && playbackRecoveries === 0 ? SEEK_TIMEOUT_MS
         : playedCurrentVideo || seekTarget !== null ? PROGRESS_TIMEOUT_MS : PLAYBACK_TIMEOUT_MS;
       const generation = playbackGeneration;
-      playbackTimer = setTimeout(() => {
+      let confirmingSeek = false;
+      playbackTimer = setTimeout(function checkPlayback() {
         playbackTimer = null;
         if (!active || generation !== playbackGeneration || loadStopped) return;
         if (playbackResumed() || (playedCurrentVideo && player.getPlayerState?.() === 2)) return;
+        // A seek can start playing between the last position poll and this
+        // deadline. Sample it now and allow one progress check at the target.
+        if (seekTarget !== null && player.getPlayerState?.() === 1) {
+          const elapsed = player.getCurrentTime?.() - seekTarget;
+          if (elapsed >= 1 && elapsed <= SEEK_JUMP_SECONDS) {
+            reportPosition();
+            if (playbackResumed()) return;
+          } else if (!confirmingSeek && elapsed > 0 && elapsed < 1) {
+            confirmingSeek = true;
+            playbackTimer = setTimeout(checkPlayback, 1000);
+            return;
+          }
+        }
         playbackRecoveries += 1;
         const waitingForFirstPlayback = !playbackAdvanced && !checkingResume && seekTarget === null;
         // Only a cold start needs the Java browser watchdog as well.

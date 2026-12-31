@@ -1185,8 +1185,13 @@ final class PokerVideoOverlay implements AutoCloseable {
             }
             case RESIZE -> resizeFrom(pointerX, pointerY);
             case OPACITY -> updateOpacity(pointerX);
-            case VIDEO -> dispatchMouse(MouseEvent.MOUSE_DRAGGED,
-                    pointerX, pointerY, MouseEvent.NOBUTTON, 0);
+            case VIDEO -> {
+                // A cancelled drag still needs a matching release in Chromium.
+                // Keep its last point instead of returning to the press location.
+                captureStartX = pointerX;
+                captureStartY = pointerY;
+                dispatchMouse(MouseEvent.MOUSE_DRAGGED, pointerX, pointerY, MouseEvent.NOBUTTON, 0);
+            }
             default -> { }
         }
         return true;
@@ -1265,11 +1270,7 @@ final class PokerVideoOverlay implements AutoCloseable {
             case RETRY -> {
                 if (retryBounds.contains(pointerX, pointerY)) retryInitialization();
             }
-            case VIDEO -> {
-                dispatchMouse(MouseEvent.MOUSE_RELEASED, pointerX, pointerY,
-                        awtButton(button), 1);
-                pressedButtons &= ~(1 << button);
-            }
+            case VIDEO -> releaseVideoButton(pointerX, pointerY, button);
             default -> { }
         }
         resizeHandle = ResizeHandle.NONE;
@@ -1277,12 +1278,18 @@ final class PokerVideoOverlay implements AutoCloseable {
         return true;
     }
 
+    private void releaseVideoButton(float pointerX, float pointerY, int button) {
+        if ((pressedButtons & (1 << button)) == 0) return;
+        dispatchMouse(MouseEvent.MOUSE_RELEASED, pointerX, pointerY, awtButton(button), 1);
+        pressedButtons &= ~(1 << button);
+    }
+
     boolean cancelTouch(int pointerIndex, int button) {
         if (capture == Capture.NONE || capturedPointer != pointerIndex || capturedButton != button) {
             return coveredPress.releaseSecondary(pointerIndex, button);
         }
         if (capture == Capture.VIDEO) {
-            pressedButtons &= ~(1 << button);
+            releaseVideoButton(captureStartX, captureStartY, button);
         }
         saveWindowGeometry();
         if (capture == Capture.OPACITY) saveOpacity();
@@ -1298,8 +1305,7 @@ final class PokerVideoOverlay implements AutoCloseable {
         saveWindowGeometry();
         if (capture == Capture.OPACITY) saveOpacity();
         if (capture == Capture.VIDEO && capturedButton >= 0) {
-            dispatchMouse(MouseEvent.MOUSE_RELEASED, captureStartX,
-                    captureStartY, awtButton(capturedButton), 1);
+            releaseVideoButton(captureStartX, captureStartY, capturedButton);
         }
         capture = Capture.NONE;
         resizeHandle = ResizeHandle.NONE;

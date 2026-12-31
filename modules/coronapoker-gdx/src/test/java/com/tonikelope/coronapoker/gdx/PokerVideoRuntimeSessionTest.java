@@ -7,6 +7,21 @@ import org.cef.CefApp.CefAppState;
 import org.junit.jupiter.api.Test;
 
 class PokerVideoRuntimeSessionTest {
+    @Test void onlyTheSelectedHttpsEmbedCanReopenAfterATimelineClick() {
+        String id = "ABCDEFGHIJK";
+        String embed = "https://www.youtube.com/embed/" + id;
+        assertTrue(PokerVideoRuntime.selectedEmbed(embed + "?start=65&enablejsapi=1", id));
+        for (String other : List.of("http://www.youtube.com/embed/" + id,
+                "https://www.youtube.com.example.org/embed/" + id,
+                "https://other@www.youtube.com/embed/" + id,
+                "https://www.youtube.com:444/embed/" + id,
+                "https://www.youtube.com/watch?v=" + id,
+                "https://www.youtube.com/embed/LMNOPQRSTUV",
+                embed + "/../other", embed + "%2Fother", "invalid uri")) {
+            assertFalse(PokerVideoRuntime.selectedEmbed(other, id), other);
+        }
+    }
+
     @Test void nativeStartupHasAVisibleDeadlineBeforeTheDocumentExists() {
         long limit = TimeUnit.SECONDS.toNanos(60);
         long started = 1L;

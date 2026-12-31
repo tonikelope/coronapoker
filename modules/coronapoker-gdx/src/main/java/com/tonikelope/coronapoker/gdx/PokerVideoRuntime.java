@@ -72,6 +72,14 @@ final class PokerVideoRuntime implements AutoCloseable {
           new MutationObserver(schedule).observe(document.documentElement, {
             childList: true, subtree: true, attributes: true,
             attributeFilter: ['aria-label', 'title'] });
+          // During a stalled seek the iframe API can keep reporting the first
+          // target even after the user has dragged to a different position.
+          document.addEventListener('seeking', event => {
+            const media = event.target;
+            if (media instanceof HTMLVideoElement && Number.isFinite(media.currentTime)) {
+              parent.postMessage({coronaSeek: media.currentTime}, location.ancestorOrigins[0]);
+            }
+          }, true);
           document.addEventListener('volumechange', schedule, true);
           schedule();
         })();
@@ -385,6 +393,13 @@ final class PokerVideoRuntime implements AutoCloseable {
                     return true;
                 }
                 if (frame != null && !frame.isMain() && userGesture) {
+                    // A recent timeline click also marks the replacement iframe
+                    // as user-initiated. Only allow the selected direct embed.
+                    CefFrame parent = frame.getParent();
+                    Selection current = selection;
+                    if (source == browser && parent != null && parent.isMain()
+                            && pageUrl.equals(parent.getURL()) && current != null
+                            && selectedEmbed(request.getURL(), current.video().id())) return false;
                     state = "NAVEGACIÓN EXTERNA BLOQUEADA";
                     return true;
                 }
@@ -492,7 +507,8 @@ final class PokerVideoRuntime implements AutoCloseable {
             documentLoad.pulse();
             return true;
         }
-        if (request.startsWith("PLAYING|") || request.startsWith("PROGRESS|")) {
+        if (request.startsWith("PLAYING|") || request.startsWith("PROGRESS|")
+                || request.startsWith("SEEK|") || request.startsWith("ADVANCE|")) {
             logStage(request);
             return true;
         }
@@ -559,10 +575,21 @@ final class PokerVideoRuntime implements AutoCloseable {
             return true;
         }
         if (request.startsWith("FAILED|")) {
+            logStage(request);
             state = "VÍDEO NO REPRODUCIBLE; PASANDO AL SIGUIENTE";
             return true;
         }
         return false;
+    }
+
+    static boolean selectedEmbed(String value, String id) {
+        try {
+            URI uri = URI.create(value);
+            return "https".equals(uri.getScheme()) && "www.youtube.com".equals(uri.getRawAuthority())
+                    && ("/embed/" + id).equals(uri.getRawPath());
+        } catch (IllegalArgumentException invalid) {
+            return false;
+        }
     }
 
     static boolean allowedMainNavigation(String value, String playerUrl) {

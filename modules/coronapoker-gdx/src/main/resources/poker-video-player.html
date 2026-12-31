@@ -57,6 +57,9 @@
     const SEEK_JUMP_SECONDS = 4;
     let lastPosition = null;
     let checkingResume = false;
+    let seekTarget = null;
+    let playerGeneration = 0;
+    const SEEK_TIMEOUT_MS = 4000;
     let apiTimer = null;
     let playbackTimer = null;
     let apiRecoveryRequest = null;
@@ -113,6 +116,10 @@
       autoplayRetryTimer = null;
       if (skipTimer !== null) clearTimeout(skipTimer);
       skipTimer = null;
+      // Never leave audio playing behind the retry screen.
+      if (ready && player?.pauseVideo) {
+        try { player.pauseVideo(); } catch (_) { /* The iframe may already be gone. */ }
+      }
       statusBox.className = 'error';
       statusBox.textContent = message;
       const retry = document.createElement('button');
@@ -168,28 +175,32 @@
       // A PLAYING event can arrive before the media clock starts moving.
       const playbackResumed = () => playbackAdvanced && !checkingResume && player.getPlayerState?.() === 1;
       if (playbackResumed()) return;
-      const timeout = playedCurrentVideo ? PROGRESS_TIMEOUT_MS : PLAYBACK_TIMEOUT_MS;
+      const timeout = seekTarget !== null && playbackRecoveries === 0 ? SEEK_TIMEOUT_MS
+        : playedCurrentVideo || seekTarget !== null ? PROGRESS_TIMEOUT_MS : PLAYBACK_TIMEOUT_MS;
       const generation = playbackGeneration;
       playbackTimer = setTimeout(() => {
         playbackTimer = null;
         if (!active || generation !== playbackGeneration || loadStopped) return;
         if (playbackResumed() || (playedCurrentVideo && player.getPlayerState?.() === 2)) return;
         playbackRecoveries += 1;
-        const waitingForFirstPlayback = !playbackAdvanced && !checkingResume;
-        const firstStartTimeout = waitingForFirstPlayback && playbackRecoveries === 1;
+        const waitingForFirstPlayback = !playbackAdvanced && !checkingResume && seekTarget === null;
+        // Only a cold start needs the Java browser watchdog as well.
+        const firstStartTimeout = waitingForFirstPlayback && loadStartSeconds === 0 && playbackRecoveries === 1;
         report(firstStartTimeout ? 'PLAYBACK_STALLED' : 'RECOVERY',
           'playback timeout ' + playbackRecoveries + ' video ' + VIDEO_IDS[currentIndex]
           + (waitingForFirstPlayback && playedCurrentVideo ? ' (PLAYING without progress)' : ''));
-        if (playbackRecoveries >= 3) {
-          showError(copy.videoTimeout);
-        } else if (playbackRecoveries === 1) {
-          const seconds = waitingForFirstPlayback ? loadStartSeconds
-            : (player.getCurrentTime?.() ?? loadStartSeconds);
-          selectOrderPosition(orderPosition, true, seconds);
-        } else {
-          skipUnavailable('timeout');
-        }
+        if (playbackRecoveries > 1) showError(copy.videoTimeout);
+        else if (checkingResume || playbackAdvanced || loadStartSeconds > 0) recoverPosition();
+        else selectOrderPosition(orderPosition, true, loadStartSeconds);
       }, timeout);
+    }
+
+    function recoverPosition() {
+      const current = player.getCurrentTime?.();
+      const seconds = seekTarget ?? (playedCurrentVideo && Number.isFinite(current)
+        ? current : loadStartSeconds);
+      report('RECOVERY', 'reopen index=' + currentIndex + ' time=' + seconds);
+      selectOrderPosition(orderPosition, true, seconds, true);
     }
 
     function retryLoad() {
@@ -197,7 +208,8 @@
       playbackRecoveries = 0;
       if (ready && playbackAllowed) {
         failedVideoIds.clear();
-        selectOrderPosition(orderPosition, false, player.getCurrentTime ? player.getCurrentTime() || 0 : loadStartSeconds);
+        if (seekTarget !== null || loadStartSeconds > 0) recoverPosition();
+        else selectOrderPosition(orderPosition);
       } else {
         recoverApi(true);
       }
@@ -207,10 +219,14 @@
       report('INDEX', currentIndex + ':' + orderPosition + ':' + playlistRevision);
     }
 
-    function selectOrderPosition(position, recovery = false, startSeconds = 0) {
-      if (!player || !ready || VIDEO_IDS.length === 0) return;
+    function selectOrderPosition(position, recovery = false, startSeconds = 0, reopen = false) {
+      if (!player || VIDEO_IDS.length === 0) return;
+      if (!ready) {
+        if (playerGeneration <= 1) return;
+        reopen = true;
+      }
       cancelDiscoveryWait();
-      if (playbackAllowed) cancelLoadTimers();
+      if (playbackAllowed || reopen) cancelLoadTimers();
       playbackGeneration += 1;
       if (!recovery) playbackRecoveries = 0;
       playedCurrentVideo = false;
@@ -219,6 +235,7 @@
       checkingResume = false;
       loadStopped = false;
       loadStartSeconds = Math.max(0, Math.floor(startSeconds));
+      seekTarget = reopen && recovery ? loadStartSeconds : null;
       if (skipTimer !== null) {
         clearTimeout(skipTimer);
         skipTimer = null;
@@ -231,6 +248,26 @@
       if (autoplayRetryTimer !== null) {
         clearTimeout(autoplayRetryTimer);
         autoplayRetryTimer = null;
+      }
+      if (reopen) {
+        // loadVideoById can reuse the same stalled media session. Start a
+        // fresh embed with the selected position and the user's audio state.
+        playerGeneration++;
+        ready = playbackAllowed = false;
+        try {
+          player.destroy();
+        } catch (failure) {
+          showError(copy.playerError);
+          return;
+        }
+        const node = document.createElement('div');
+        node.id = 'player';
+        document.body.appendChild(node);
+        reportIndex();
+        report('POSITION', currentIndex + ':' + loadStartSeconds + ':' + playlistRevision);
+        armApiTimeout();
+        createPlayer();
+        return;
       }
       applyDesiredAudio(player);
       try {
@@ -391,7 +428,7 @@
       playOrder = VIDEO_IDS.map((ignored, index) => index);
       currentIndex = Math.max(0, Math.min(index, VIDEO_IDS.length - 1));
       orderPosition = currentIndex;
-      if (player && ready) selectOrderPosition(orderPosition);
+      if (player && (ready || playerGeneration > 1)) selectOrderPosition(orderPosition);
       else reportIndex();
     };
     window.coronaExtendVideos = function (ids, revision, fallbackIndex) {
@@ -418,7 +455,7 @@
         cancelLoadTimers();
         suspendDiscoveryWait();
       } else armApiTimeout();
-      if (!player || !ready) return;
+      if (!player || !ready || loadStopped) return;
       if (active) {
         if (discoveryPending) {
           cancelDiscoveryWait();
@@ -455,6 +492,7 @@
     function requestPlayback(target) {
       armApiTimeout();
       report('READY', playlistRevision, response => {
+        if (target !== player || loadStopped) return;
         cancelLoadTimers();
         if (response === 'reload') {
           reloadAfterDocumentLoad(target);
@@ -462,14 +500,18 @@
         }
         playbackAllowed = true;
         loadStopped = false;
-        loading('video');
+        if (seekTarget !== null) hideStatus();
+        else loading('video');
         playVideo(target);
         armPlaybackTimeout();
         reportIndex();
       }, () => showError(copy.playerError));
     }
 
-    window.onYouTubeIframeAPIReady = function () {
+    window.onYouTubeIframeAPIReady = createPlayer;
+    function createPlayer() {
+      const generation = ++playerGeneration;
+      const stale = () => generation !== playerGeneration || loadStopped;
       try {
       player = new YT.Player('player', {
         width: '100%',
@@ -485,7 +527,7 @@
           // Shorts also initializes its native control model from the embed
           // URL. API-only muting can precede that model on a cold process.
           // Supply the same initial state here and still apply the API mute.
-          mute: INITIAL_MUTED ? 1 : 0,
+          mute: desiredMuted ? 1 : 0,
           disablekb: 1,
           enablejsapi: 1,
           playsinline: 1,
@@ -497,16 +539,14 @@
           fs: 0,
           origin: ORIGIN,
           widget_referrer: ORIGIN,
-          start: START_SECONDS
+          start: loadStartSeconds
         },
         events: {
           onReady: event => {
             try {
-            if (apiRecoveryRequest !== null) return;
+            if (stale() || apiRecoveryRequest !== null) return;
             ready = true;
             cancelLoadTimers();
-            desiredMuted = INITIAL_MUTED;
-            desiredVolume = INITIAL_VOLUME;
             audioRestorePending = true;
             applyDesiredAudio(event.target);
             requestPlayback(event.target);
@@ -515,6 +555,7 @@
             }
           },
           onStateChange: event => {
+            if (stale() || skipTimer !== null) return;
             if (event.data === 1 && playbackAllowed) {
               if (!playedCurrentVideo) {
                 cancelLoadTimers();
@@ -550,10 +591,24 @@
             const names = { '-1': 'SIN INICIAR', '0': 'FINALIZADO', '1': 'REPRODUCIENDO',
               '2': 'PAUSA', '3': 'CARGANDO', '5': 'PREPARADO' };
             report('STATE', names[String(event.data)] || ('ESTADO ' + event.data));
-            if (event.data === 0) selectRelative(1);
+            if (event.data === 0 && playedCurrentVideo && !discoveryPending) {
+              const duration = player.getDuration?.();
+              if (seekTarget !== null && duration > 0 && seekTarget < duration - 2
+                  && !(player.getCurrentTime?.() >= duration - 1)) return;
+              cancelLoadTimers();
+              report('ADVANCE', 'ended index=' + currentIndex);
+              selectRelative(1);
+            }
           },
           onError: event => {
-            if ([2, 5, 100, 101, 150].includes(Number(event.data))) {
+            if (stale() || skipTimer !== null) return;
+            if (Number(event.data) === 5) {
+              report('RECOVERY', 'media error 5 index=' + currentIndex);
+              if (playbackRecoveries++ === 0 && active) recoverPosition();
+              else showError(copy.videoError);
+              return;
+            }
+            if ([2, 100, 101, 150].includes(Number(event.data))) {
               skipUnavailable(event.data);
               return;
             }
@@ -561,6 +616,7 @@
               : copy.codeError.replace('{0}', String(event.data)));
           },
           onAutoplayBlocked: () => {
+            if (stale()) return;
             report('STATE', 'REPRODUCCIÓN AUTOMÁTICA BLOQUEADA');
             showError(copy.autoplayError);
           }
@@ -569,11 +625,31 @@
       } catch (failure) {
         showError(copy.playerError);
       }
-    };
+    }
+
+    window.addEventListener('message', event => {
+      const seconds = event.data?.coronaSeek;
+      // A second drag can reach a fresh iframe before its first PLAYING.
+      if (!Number.isFinite(seconds) || seconds < 0 || !active || !ready
+          || (!playedCurrentVideo && seekTarget === null)
+          || loadStopped || discoveryPending || skipTimer !== null
+          || event.origin !== 'https://www.youtube.com'
+          || event.source !== player.getIframe()?.contentWindow) return;
+      const duration = player.getDuration?.();
+      if (duration > 0 && seconds > duration + 1) return;
+      if (!playedCurrentVideo && Math.abs(seconds - seekTarget) < 0.5) return;
+      seekTarget = seconds;
+      report('SEEK', 'index=' + currentIndex + ' time=' + seconds.toFixed(2));
+      report('POSITION', currentIndex + ':' + Math.floor(seconds) + ':' + playlistRevision);
+      cancelLoadTimers();
+      watchResume(seconds);
+    });
 
     function watchResume(seconds) {
       if (!active || loadStopped || discoveryPending || skipTimer !== null) return;
       // A new seek gets its own deadline. Repeated BUFFERING events do not.
+      if (seekTarget !== null) seconds = seekTarget;
+      if (!Number.isFinite(seconds)) return;
       if (positionJumped(seconds)) cancelLoadTimers();
       checkingResume = true;
       firstPlaybackPosition = lastPosition = seconds;
@@ -588,7 +664,15 @@
     function reportPosition() {
       if (!player || !ready || typeof player.getCurrentTime !== 'function') return;
       const seconds = player.getCurrentTime();
+      if (!Number.isFinite(seconds)) {
+        report('HEARTBEAT', '');
+        return;
+      }
       const state = player.getPlayerState?.();
+      if (seekTarget !== null && (state !== 1 || Math.abs(seconds - seekTarget) > 5)) {
+        report('POSITION', currentIndex + ':' + Math.floor(seekTarget) + ':' + playlistRevision);
+        return;
+      }
       if (playedCurrentVideo && active && !loadStopped && !discoveryPending && skipTimer === null) {
         if (state === 3 || (state === 1 && positionJumped(seconds))) watchResume(seconds);
         if (state === 2 && positionJumped(seconds)) {
@@ -605,6 +689,7 @@
         playbackRecoveries = 0;
         cancelLoadTimers();
         checkingResume = false;
+        seekTarget = null;
       }
       report('POSITION', currentIndex + ':' + Math.max(0, Math.floor(seconds)) + ':' + playlistRevision);
     }
@@ -619,7 +704,8 @@
       if (playedCurrentVideo && player && typeof player.getCurrentTime === 'function') {
         // If the iframe resumes without a state-change event, reveal it as
         // soon as the player API reports that playback has resumed.
-        if (statusBox.className === '' && player.getPlayerState && player.getPlayerState() === 1) {
+        if (!loadStopped && !discoveryPending && skipTimer === null
+            && statusBox.className === '' && player.getPlayerState && player.getPlayerState() === 1) {
           hideStatus();
         }
         reportPosition();

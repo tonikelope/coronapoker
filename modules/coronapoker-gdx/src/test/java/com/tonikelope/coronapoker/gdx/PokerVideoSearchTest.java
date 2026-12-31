@@ -268,7 +268,9 @@ class PokerVideoSearchTest {
             assertTrue(html.contains(
                     "function skipUnavailable(errorCode)"));
             assertTrue(html.contains(
-                    "[2, 5, 100, 101, 150]"));
+                    "[2, 100, 101, 150]"));
+            assertTrue(html.contains("Number(event.data) === 5"));
+            assertTrue(html.contains("function recoverPosition()"));
             assertTrue(html.contains("controls: 1"));
             assertTrue(html.contains("disablekb: 1"));
             assertTrue(html.contains(
@@ -297,7 +299,7 @@ class PokerVideoSearchTest {
             assertTrue(html.contains(
                     "videoId: VIDEO_IDS[currentIndex],\n"
                     + "        playerVars:"));
-            assertTrue(html.contains("start: START_SECONDS"));
+            assertTrue(html.contains("start: loadStartSeconds"));
             assertFalse(html.contains(
                     "event.target.loadVideoById({"));
             assertTrue(html.contains(
@@ -309,7 +311,7 @@ class PokerVideoSearchTest {
             assertTrue(html.contains("let orderedPlaylist = false;"));
             assertTrue(html.contains("let playlistRevision = 0;"));
             assertTrue(html.contains(
-                    "if (event.data === 0) selectRelative(1)"));
+                    "if (event.data === 0 && playedCurrentVideo && !discoveryPending)"));
             assertEquals("strict-origin-when-cross-origin",
                     PokerVideoPage.HEADERS.get("Referrer-Policy"));
             assertEquals("no-store", PokerVideoPage.HEADERS.get("Cache-Control"));
@@ -329,7 +331,7 @@ class PokerVideoSearchTest {
             assertTrue(body.contains("const INITIAL_MUTED = true"));
             assertTrue(body.contains("let desiredMuted = INITIAL_MUTED"));
             assertTrue(body.contains("controls: 1"));
-            assertTrue(body.contains("mute: INITIAL_MUTED ? 1 : 0"));
+            assertTrue(body.contains("mute: desiredMuted ? 1 : 0"));
             assertFalse(body.contains("synchronizeMutedVisualState"));
             assertFalse(body.contains("enforceDesiredAudio"));
             assertFalse(body.contains("audioObservationArmed"));

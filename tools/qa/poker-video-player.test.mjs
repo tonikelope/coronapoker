@@ -33,9 +33,9 @@ function playerPage(options = {}) {
   let native;
   const context = {
     console, document: { readyState: options.readyState || 'complete', getElementById: () => status,
-      createElement: tag => ({ tag }), head: { appendChild: script => { context.apiScript = script; } } },
+      createElement: tag => ({ tag }), body: { appendChild() {} }, head: { appendChild: script => { context.apiScript = script; } } },
     location: { reload: () => { reloads++; } },
-    addEventListener: (type, callback, { once }) => loadEvents.set(callback, { type, once }),
+    addEventListener: (type, callback, { once } = {}) => loadEvents.set(callback, { type, once }),
     removeEventListener: (type, callback) => {
       if (loadEvents.get(callback)?.type === type) loadEvents.delete(callback);
     },
@@ -65,7 +65,10 @@ function playerPage(options = {}) {
     },
     YT: { Player: function(ignored, setup) {
       if (options.constructorThrows) throw new Error('YT construction failed');
+      const replacing = !!native;
       native = {
+        destroy() { this.destroyed = true; },
+        getIframe() { return { contentWindow: this }; },
         setup, state: -1, muted: true, volume: 100, seconds: 17, id: ids[0], plays: 0,
         throwLoad: false, getPlayerState() { return this.state; },
         getCurrentTime() { return this.seconds; }, getVolume() { return this.volume; },
@@ -85,6 +88,13 @@ function playerPage(options = {}) {
         },
         emit(state) { this.state = state; this.setup.events.onStateChange({ data: state, target: this }); }
       };
+      if (replacing) {
+        native.id = setup.videoId;
+        native.seconds = setup.playerVars.start;
+        loads.push({ id: native.id, seconds: native.seconds });
+        const target = native;
+        schedule(() => setup.events.onReady({ target }), 0);
+      }
       return native;
     } }
   };
@@ -101,6 +111,11 @@ function playerPage(options = {}) {
     context, status, messages, loads, budget,
     get native() { return native; }, get reloads() { return reloads; },
     ready() { context.onYouTubeIframeAPIReady(); if (native) native.setup.events.onReady({ target: native }); },
+    seek(seconds, source = native, origin = 'https://www.youtube.com') {
+      for (const [callback, event] of loadEvents) {
+        if (event.type === 'message') callback({ source, origin, data: { coronaSeek: seconds } });
+      }
+    },
     completeDocument() {
       context.document.readyState = 'complete';
       for (const [callback, event] of loadEvents) {
@@ -192,7 +207,7 @@ test('the end waits for more discovery results and advances without replaying an
   const qa = playerPage({ discovery: true });
   qa.ready();
   qa.context.coronaSelectVideo(2);
-  qa.native.emit(0);
+  qa.native.emit(1); qa.native.emit(0);
   assert.equal(qa.native.id, ids[2]);
   assert.ok(qa.messages.includes('DISCOVER|0'));
   qa.context.coronaExtendVideos([ids[1], ids[2], 'abcdefghijk'], 1, 1);
@@ -217,7 +232,7 @@ test('a hidden player resumes its pending advance without replaying the last vid
   const qa = playerPage({ discovery: true });
   qa.ready();
   qa.context.coronaSelectVideo(2);
-  qa.native.emit(0);
+  qa.native.emit(1); qa.native.emit(0);
   qa.context.coronaSetActive(false);
   qa.tick(17000);
   const loads = qa.loads.length;
@@ -232,7 +247,7 @@ test('an advance still waiting for results requests them again when the player i
   const qa = playerPage({ discovery: true });
   qa.ready();
   qa.context.coronaSelectVideo(2);
-  qa.native.emit(0);
+  qa.native.emit(1); qa.native.emit(0);
   qa.context.coronaSetActive(false);
   qa.tick(17000);
   qa.context.coronaSetActive(true);
@@ -256,15 +271,15 @@ test('a timed-out search can wrap and an obsolete discovery response cannot repl
   assert.equal(qa.native.id, ids[1]);
 });
 
-test('API ready without first playback retries, skips and terminates with a retry action', () => {
+test('a restored position that cannot start retries once without blacklisting the video', () => {
   const page = playerPage(); page.ready(); page.tick(20000);
   assert.deepEqual(page.loads, [{ id: ids[0], seconds: 17 }]);
   assert.ok(page.messages.includes('HEARTBEAT|'), 'The document is alive during the playback stall');
-  assert.ok(page.messages.includes('PLAYBACK_STALLED|playback timeout 1 video ' + ids[0]));
+  assert.ok(page.messages.includes('RECOVERY|playback timeout 1 video ' + ids[0]));
   page.tick(41000);
-  assert.equal(page.loads.at(-1).id, ids[1]);
+  assert.deepEqual(page.loads, [{ id: ids[0], seconds: 17 }]);
   assert.equal(page.status.className, 'error');
-  assert.equal(page.messages.filter(message => message.startsWith('PLAYBACK_STALLED|')).length, 1);
+  assert.equal(page.messages.filter(message => message.startsWith('PLAYBACK_STALLED|')).length, 0);
   const count = page.loads.length; page.tick(120000);
   assert.equal(page.loads.length, count, 'Fatal error must not run an endless recovery loop');
   page.retry(); assert.equal(page.loads.length, count + 1);
@@ -376,7 +391,8 @@ test('PLAYING without any movement of the media clock triggers recovery', () => 
   page.native.seconds = 0.05;
   page.native.emit(1);
   page.tick(8100);
-  assert.deepEqual(page.loads.at(-1), { id: ids[1], seconds: 0 });
+  assert.deepEqual(page.loads, [{ id: ids[0], seconds: 0 }]);
+  assert.equal(page.status.className, 'error');
   assert.ok(page.messages.some(message => message.startsWith('RECOVERY|playback timeout 2')));
 });
 
@@ -447,6 +463,91 @@ test('normal progress after a seek or a deliberate pause cancels recovery', () =
     page.tick(20000);
     assert.deepEqual(page.loads, []);
   }
+});
+
+test('the last native drag wins over stale API time, including on manual retry', () => {
+  const page = playerPage(); page.ready(); const old = page.native;
+  old.emit(1); old.unMute(); old.volume = 43;
+  old.seconds = 567; old.emit(3); page.seek(567.5); page.tick(3000);
+  page.seek(65.49); page.tick(3999);
+  assert.deepEqual(page.loads, []);
+  assert.ok(page.messages.includes('POSITION|0:65:0'));
+  page.tick(1);
+  assert.equal(old.destroyed, true);
+  assert.deepEqual(page.loads, [{id: ids[0], seconds: 65}]);
+  assert.equal(page.native.muted, false); assert.equal(page.native.volume, 43);
+  old.emit(0); old.setup.events.onError({data: 150}); page.tick(100);
+  page.native.seconds = 0;
+  page.native.setup.events.onError({data: 5}); page.tick(60000);
+  assert.equal(page.status.className, 'error');
+  assert.equal(page.loads.length, 1);
+  assert.ok(!page.messages.some(m => m.startsWith('FAILED|')));
+  page.retry(); page.tick(0);
+  assert.deepEqual(page.loads.at(-1), {id: ids[0], seconds: 65});
+  page.native.emit(1); page.native.seconds = 66.5; page.tick(8000);
+  assert.equal(page.loads.length, 2);
+});
+
+test('media error 5 recovers the same video and a manual next remains available', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1); page.seek(72.5);
+  page.native.setup.events.onError({ data: 5 }); page.tick(100);
+  assert.deepEqual(page.loads, [{id: ids[0], seconds: 72}]);
+  page.tick(30000); assert.equal(page.status.className, 'error');
+  page.context.coronaSelectRelative(1); page.tick(100);
+  assert.equal(page.native.id, ids[1]);
+  assert.ok(!page.messages.some(m => m.startsWith('FAILED|')));
+});
+
+test('a rewind before the replacement starts supersedes its initial position', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.seek(153); page.native.emit(3); page.tick(4000);
+  assert.deepEqual(page.loads, [{id: ids[0], seconds: 153}]);
+  page.seek(4);
+  page.native.seconds = 4; page.native.emit(1);
+  page.native.seconds = 5.2; page.tick(12000);
+  assert.equal(page.status.className, 'hidden');
+  assert.ok(page.messages.includes('PROGRESS|index=0 time=5.20'));
+  assert.equal(page.loads.length, 1);
+});
+
+test('exhausted recovery stops playback behind the retry screen', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.seek(153); page.native.emit(3); page.tick(4000);
+  page.native.emit(1); page.tick(10000);
+  assert.equal(page.status.className, 'error');
+  assert.equal(page.native.state, 2);
+});
+
+test('next during an iframe replacement wins over delayed ready and error callbacks', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.native.setup.events.onError({data: 5});
+  const replacing = page.native;
+  page.context.coronaSelectRelative(1);
+  replacing.setup.events.onError({data: 150});
+  page.tick(100); page.native.emit(1);
+  assert.equal(page.native.id, ids[1]);
+  assert.equal(page.native.seconds, 0);
+  assert.ok(!page.messages.some(m => m.startsWith('FAILED|')));
+});
+
+test('a stale end during a drag is ignored but a real end advances once', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.native.getDuration = () => 600;
+  page.seek(50); page.native.emit(0);
+  assert.equal(page.loads.length, 0);
+  page.native.seconds = 600; page.native.emit(0); page.native.emit(0);
+  assert.deepEqual(page.loads, [{id: ids[1], seconds: 0}]);
+});
+
+test('ignore stray frame messages and respect a paused seek', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.seek(400, {}); page.seek(200, page.native, 'https://example.org');
+  assert.ok(!page.messages.some(m => m.startsWith('SEEK|')));
+  page.native.emit(2); page.seek(9); page.tick(15000);
+  assert.equal(page.loads.length, 0);
+  page.native.seconds = 9; page.native.emit(1);
+  page.native.seconds = 10.1; page.tick(12000);
+  assert.equal(page.loads.length, 0);
 });
 
 test('embedding errors skip promptly without a stale watchdog retrying the forbidden video', () => {

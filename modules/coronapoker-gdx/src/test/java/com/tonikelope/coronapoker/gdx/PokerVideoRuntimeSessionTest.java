@@ -7,6 +7,13 @@ import org.cef.CefApp.CefAppState;
 import org.junit.jupiter.api.Test;
 
 class PokerVideoRuntimeSessionTest {
+    @Test void windowsChromiumUsesAStableRuntimeLocaleIndependentOfPlayerLanguage() {
+        assertEquals("en-US", PokerChromium.runtimeLocale("Windows 11", "es"));
+        assertEquals("en-US", PokerChromium.runtimeLocale("Windows 10", "en-US"));
+        assertEquals("es", PokerChromium.runtimeLocale("Linux", "es"));
+        assertEquals("es", PokerChromium.runtimeLocale("Mac OS X", "es"));
+    }
+
     @Test void onlyTheSelectedHttpsEmbedCanReopenAfterATimelineClick() {
         String id = "ABCDEFGHIJK";
         String embed = "https://www.youtube.com/embed/" + id;

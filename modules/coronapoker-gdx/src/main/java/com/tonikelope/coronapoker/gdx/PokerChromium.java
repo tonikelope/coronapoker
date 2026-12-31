@@ -34,6 +34,13 @@ final class PokerChromium {
         locale = "es".equalsIgnoreCase(language) ? "es" : "en-US";
     }
 
+    static String runtimeLocale(String os, String requested) {
+        // With JCEF 152 on Windows, the Spanish process locale intermittently
+        // stalls out-of-buffer seeks. Pages and YouTube controls keep the
+        // game language via their own translations and the embed's hl.
+        return os.startsWith("Windows") ? "en-US" : requested;
+    }
+
     static boolean available() {
         return PokerVideoPlatformSupport.isAvailable()
                 && PokerVideoPlatformSupport.hasBrowserDisplay(
@@ -87,7 +94,7 @@ final class PokerChromium {
         if (softwareDecode) builder.addJcefArgs("--disable-accelerated-video-decode");
         if (Boolean.getBoolean("coronapoker.video.silentOutput")) builder.addJcefArgs("--mute-audio");
         CefSettings settings = builder.getCefSettings();
-        settings.locale = locale;
+        settings.locale = runtimeLocale(os, locale);
         settings.windowless_rendering_enabled = true;
         settings.root_cache_path = cache.toAbsolutePath().toString();
         settings.cache_path = "";
@@ -100,9 +107,9 @@ final class PokerChromium {
             }
         });
 
-        LOG.log(Level.INFO, "CoronaPoker Chromium start | {0} | OS {1} {2} | softwareDecode={3} | native log={4}",
+        LOG.log(Level.INFO, "CoronaPoker Chromium start | {0} | OS {1} {2} | softwareDecode={3} | native log={4} | locale={5}",
                 new Object[]{PokerVideoPlatformSupport.NATIVES_VERSION, os,
-                    System.getProperty("os.version"), softwareDecode, nativeLog});
+                    System.getProperty("os.version"), softwareDecode, nativeLog, settings.locale});
         PokerVideoChromiumLog log = new PokerVideoChromiumLog(nativeLog);
         try {
             app = builder.build();

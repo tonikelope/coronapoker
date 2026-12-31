@@ -79,8 +79,16 @@ final class GoogleImageResultsTest {
     }
 
     @Test
+    void gallerySearchUsesTheSameLanguageAsTheLocalizedPage() {
+        for (var language : GdxGameText.languages()) {
+            String tag = language.tag();
+            assertTrue(GoogleImageResults.searchUrl("poker", tag, 10).contains("&hl=" + tag + "&q="));
+        }
+    }
+
+    @Test
     void aProviderRedirectCannotStandInForResultsOfAnotherSearch() {
-        String url = GoogleImageResults.searchUrl("póker & GIF", false);
+        String url = GoogleImageResults.searchUrl("póker & GIF", "es");
         assertTrue(url.contains("&safe=off&"));
         assertTrue(GoogleImageResults.isSearchFor(url, "póker & GIF"));
         assertFalse(GoogleImageResults.isSearchFor(url, "póker"));
@@ -92,8 +100,8 @@ final class GoogleImageResultsTest {
     @Test
     void continuationAcceptsOnlyTheRequestedOffset() {
         int next = GoogleImageResults.nextOffset(0);
-        String first = GoogleImageResults.searchUrl("póker & GIF", false);
-        String more = GoogleImageResults.searchUrl("póker & GIF", false, next);
+        String first = GoogleImageResults.searchUrl("póker & GIF", "es");
+        String more = GoogleImageResults.searchUrl("póker & GIF", "es", next);
         assertTrue(more.endsWith("&start=10"));
         assertTrue(GoogleImageResults.isSearchFor(more, "póker & GIF", next));
         assertTrue(GoogleImageResults.isSearchFor(first + "&start=00", "póker & GIF", 0));

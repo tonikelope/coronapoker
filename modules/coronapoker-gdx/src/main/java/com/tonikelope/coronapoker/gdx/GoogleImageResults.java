@@ -35,12 +35,12 @@ final class GoogleImageResults {
 
     private GoogleImageResults() { }
 
-    static String searchUrl(String term, boolean english) {
-        return searchUrl(term, english, 0);
+    static String searchUrl(String term, String language) {
+        return searchUrl(term, language, 0);
     }
 
-    static String searchUrl(String term, boolean english, int offset) {
-        String url = SEARCH + "?udm=2&safe=off&hl=" + (english ? "en" : "es")
+    static String searchUrl(String term, String language, int offset) {
+        String url = SEARCH + "?udm=2&safe=off&hl=" + GdxGameText.resolveLanguage(language)
                 + "&q=" + URLEncoder.encode(term, StandardCharsets.UTF_8);
         return offset == 0 ? url : url + "&start=" + offset;
     }

@@ -83,7 +83,7 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
     private static final long SCROLL_FRAME_RATE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
     private static final GdxImageSearchGate PROVIDER_GATE = new GdxImageSearchGate();
 
-    private final boolean english;
+    private final String language;
     private final String pageUrl;
     private final Consumer<String> saveInGallery;
     private final BiPredicate<String, Boolean> sendToChat;
@@ -146,7 +146,7 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
             BiPredicate<String, Boolean> sendToChat, Consumer<Boolean> receiveImages,
             Runnable clearGallery, Consumer<String> removeFromGallery,
             History previousSearch, Consumer<History> saveSearch) {
-        this.english = "en".equals(language);
+        this.language = language;
         this.width = width;
         this.height = height;
         this.saveInGallery = saveInGallery;
@@ -675,7 +675,7 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
             return;
         }
         activeSearch = search;
-        String url = GoogleImageResults.searchUrl(term, english, offset);
+        String url = GoogleImageResults.searchUrl(term, language, offset);
         try {
             if (google == null) {
                 var ignoredFrames = new PokerVideoFrameBuffer();

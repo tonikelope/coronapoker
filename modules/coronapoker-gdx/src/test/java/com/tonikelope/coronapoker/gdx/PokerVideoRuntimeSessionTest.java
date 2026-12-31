@@ -1,45 +1,30 @@
 package com.tonikelope.coronapoker.gdx;
 
 import static org.junit.jupiter.api.Assertions.*;
-import java.util.HashMap;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import org.cef.CefApp.CefAppState;
 import org.junit.jupiter.api.Test;
 
 class PokerVideoRuntimeSessionTest {
-    @Test void onlyVideoEmbedsReceiveTheLocaleOncePerAttachment() {
-        var pending = new HashMap<String, String>();
-        String attached = "Target.attachedToTarget";
-        String changed = "Target.targetInfoChanged";
-        String embed = "https://www.youtube.com/embed/ABCDEFGHIJK?hl=es";
-        assertNull(PokerVideoRuntime.localeSession(attached, target("page", embed), pending));
-        for (String url : List.of("https://www.youtube.com.example.org/embed/ABCDEFGHIJK",
-                "https://www.youtube.com/watch?v=ABCDEFGHIJK", "http://www.youtube.com/embed/ABCDEFGHIJK",
-                "https://www.youtube.com/embed/ABCDEFGHIJK/other")) {
-            assertNull(PokerVideoRuntime.localeSession(attached, target("iframe", url), pending));
-            assertTrue(pending.isEmpty());
+    @Test void webLanguageMatchesTheChromiumLocaleEvenWithAnOlderProfile() {
+        assertEquals("es-ES", PokerChromium.browserLocale("es"));
+        assertEquals("es-ES,es", PokerChromium.preferredLanguages("es-ES"));
+        assertEquals("en-US", PokerChromium.browserLocale("en"));
+        assertEquals("en-US,en", PokerChromium.preferredLanguages("en-US"));
+        assertEquals("pt-PT", PokerChromium.browserLocale("pt_PT"));
+        assertEquals("pt-BR", PokerChromium.browserLocale("pt-BR"));
+        assertEquals("en-US", PokerChromium.browserLocale("invalid,es"));
+    }
+
+    @Test void everySupportedInterfaceHasMatchingBrowserLanguagePreferences() {
+        for (var language : GdxGameText.languages()) {
+            String tag = PokerChromium.browserLocale(language.tag());
+            var locale = java.util.Locale.forLanguageTag(tag);
+            assertEquals(language.tag(), GdxGameText.resolveLanguage(tag));
+            assertFalse(locale.getCountry().isEmpty(), tag);
+            assertEquals(tag + "," + locale.getLanguage(), PokerChromium.preferredLanguages(tag));
         }
-        assertNull(PokerVideoRuntime.localeSession(attached, target("iframe", ""), pending));
-        assertNull(PokerVideoRuntime.localeSession(changed, target("iframe", "about:blank"), pending));
-        assertEquals("child", PokerVideoRuntime.localeSession(changed, target("iframe", embed), pending));
-        assertNull(PokerVideoRuntime.localeSession(changed, target("iframe", embed), pending));
-        assertEquals("child", PokerVideoRuntime.localeSession(attached, target("iframe", embed), pending));
-    }
-
-    @Test void closedVideoFramesCannotReceiveDelayedLocaleChanges() {
-        var pending = new HashMap<String, String>();
-        PokerVideoRuntime.localeSession("Target.attachedToTarget", target("iframe", ""), pending);
-        PokerVideoRuntime.localeSession("Target.detachedFromTarget", "{\"sessionId\":\"child\"}", pending);
-        assertTrue(pending.isEmpty());
-        assertNull(PokerVideoRuntime.localeSession("Target.targetInfoChanged",
-                target("iframe", "https://www.youtube.com/embed/ABCDEFGHIJK"), pending));
-    }
-
-    private static String target(String type, String url) {
-        return """
-                {"sessionId":"child","targetInfo":{"targetId":"video","type":"%s","url":"%s"}}
-                """.formatted(type, url);
     }
 
     @Test void onlyTheSelectedHttpsEmbedCanReopenAfterATimelineClick() {

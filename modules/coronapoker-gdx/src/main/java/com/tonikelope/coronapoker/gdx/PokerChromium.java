@@ -31,7 +31,21 @@ final class PokerChromium {
     private PokerChromium() { }
 
     static void useLanguage(String language) {
-        locale = "es".equalsIgnoreCase(language) ? "es" : "en-US";
+        locale = browserLocale(language);
+    }
+
+    static String browserLocale(String language) {
+        String tag = GdxGameText.resolveLanguage(language);
+        return switch (tag) {
+            case "es" -> "es-ES";
+            case "en" -> "en-US";
+            default -> tag;
+        };
+    }
+
+    static String preferredLanguages(String tag) {
+        String base = Locale.forLanguageTag(tag).getLanguage();
+        return tag.equals(base) ? tag : tag + "," + base;
     }
 
     static boolean available() {
@@ -87,7 +101,11 @@ final class PokerChromium {
         if (softwareDecode) builder.addJcefArgs("--disable-accelerated-video-decode");
         if (Boolean.getBoolean("coronapoker.video.silentOutput")) builder.addJcefArgs("--mute-audio");
         CefSettings settings = builder.getCefSettings();
-        settings.locale = locale;
+        // Chromium can retain the first profile language across launches.
+        // Set both the UI locale and web language at startup, before any renderer exists.
+        String tag = locale;
+        settings.locale = tag;
+        builder.addJcefArgs("--accept-lang=" + preferredLanguages(tag));
         settings.windowless_rendering_enabled = true;
         settings.root_cache_path = cache.toAbsolutePath().toString();
         settings.cache_path = "";

@@ -1,15 +1,10 @@
 /* Copyright (C) 2026 tonikelope; GPLv3 or later. */
 package com.tonikelope.coronapoker.gdx;
 
-import com.badlogic.gdx.utils.JsonReader;
-import com.badlogic.gdx.utils.JsonValue;
-import com.badlogic.gdx.utils.JsonWriter;
 import java.awt.EventQueue;
 import java.net.URI;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -289,7 +284,6 @@ final class PokerVideoRuntime implements AutoCloseable {
                     logStage("browser created");
                     browserCreated = true;
                 }
-                if (platform.startsWith("windows")) configureVideoLocale(created);
                 created.setWindowlessFrameRate(30);
                 created.setWindowVisibility(active);
                 if (active && created instanceof LibGdxCefBrowser rendered) rendered.requestRepaint();
@@ -586,79 +580,6 @@ final class PokerVideoRuntime implements AutoCloseable {
             return true;
         }
         return false;
-    }
-
-    // The local page and the YouTube embed run in separate renderer targets.
-    // Keep the process locale intact. Only observe this video browser's child
-    // frames, without pausing them or opening a remote debugging port.
-    private void configureVideoLocale(CefBrowser owner) {
-        try {
-            var client = owner.getDevToolsClient();
-            var pending = new HashMap<String, String>();
-            client.addEventListener((event, data) -> {
-                if (owner != browser || closed.get()) return;
-                try {
-                    if ("Target.receivedMessageFromTarget".equals(event)) {
-                        var response = new JsonReader().parse(new JsonReader().parse(data).getString("message"));
-                        if (response.getInt("id", 0) == 1) {
-                            logStage(response.has("error") ? "YouTube locale rejected" : "YouTube locale en-US");
-                        }
-                        return;
-                    }
-                    String session = localeSession(event, data, pending);
-                    if (session == null) return;
-                    var request = new JsonValue(JsonValue.ValueType.object);
-                    request.addChild("sessionId", new JsonValue(session));
-                    request.addChild("message", new JsonValue("""
-                            {"id":1,"method":"Emulation.setLocaleOverride","params":{"locale":"en_US"}}
-                            """));
-                    String params = request.toJson(JsonWriter.OutputType.json);
-                    // Re-entering CEF from its observer callback can stall navigation.
-                    EventQueue.invokeLater(() -> {
-                        if (owner != browser || closed.get() || client.isClosed()) return;
-                        client.executeDevToolsMethod("Target.sendMessageToTarget", params)
-                                .exceptionally(PokerVideoRuntime::localeUnavailable);
-                    });
-                } catch (RuntimeException failure) {
-                    localeUnavailable(failure);
-                }
-            });
-            client.executeDevToolsMethod("Target.setAutoAttach", """
-                    {"autoAttach":true,"waitForDebuggerOnStart":false,"flatten":false,"filter":[{"type":"iframe"}]}
-                    """).exceptionally(PokerVideoRuntime::localeUnavailable);
-        } catch (RuntimeException failure) {
-            localeUnavailable(failure);
-        }
-    }
-
-    private static String localeUnavailable(Throwable failure) {
-        LOG.log(Level.WARNING, "Video frame locale unavailable: {0}", failure.getClass().getSimpleName());
-        return null;
-    }
-
-    static String localeSession(String event, String data, Map<String, String> pending) {
-        if (!event.equals("Target.attachedToTarget") && !event.equals("Target.targetInfoChanged")
-                && !event.equals("Target.detachedFromTarget")) return null;
-        var payload = new JsonReader().parse(data);
-        if (event.equals("Target.detachedFromTarget")) {
-            pending.values().remove(payload.getString("sessionId", ""));
-            return null;
-        }
-        var target = payload.get("targetInfo");
-        if (target == null || !"iframe".equals(target.getString("type", ""))) return null;
-        String id = target.getString("targetId", "");
-        if (id.isEmpty()) return null;
-        // Chromium initially attaches an unnamed target, then announces its URL.
-        if (event.equals("Target.attachedToTarget")) {
-            String session = payload.getString("sessionId", "");
-            if (session.isEmpty()) return null;
-            pending.put(id, session);
-        }
-        String url = target.getString("url", "");
-        if (url.isEmpty() || "about:blank".equals(url)) return null;
-        String session = pending.remove(id);
-        return session != null && url.matches("https://www\\.youtube\\.com/embed/[A-Za-z0-9_-]{11}([?#].*)?")
-                ? session : null;
     }
 
     static boolean selectedEmbed(String value, String id) {

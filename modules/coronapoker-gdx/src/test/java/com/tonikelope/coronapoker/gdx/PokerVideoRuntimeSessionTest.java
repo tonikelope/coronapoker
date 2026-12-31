@@ -27,6 +27,18 @@ class PokerVideoRuntimeSessionTest {
         }
     }
 
+    @Test void windowsCompatibilityDoesNotReplaceThePageLanguage() {
+        var spanish = java.util.Locale.forLanguageTag("es-ES");
+        assertEquals("es-ES", PokerChromium.startupLocale("Windows 11", "es-ES", spanish));
+        assertEquals("en-US", PokerChromium.startupLocale("Windows 11", "de-DE", spanish));
+        assertEquals("de-DE", PokerChromium.startupLocale("Windows 11", "de-DE", java.util.Locale.GERMANY));
+        assertEquals("de-DE", PokerChromium.startupLocale("Linux", "de-DE", spanish));
+        assertEquals("pt-PT", PokerChromium.startupLocale("Mac OS X", "pt-PT", spanish));
+        assertEquals("en-US", PokerChromium.startupLocale("Windows 11", "gl-ES",
+                java.util.Locale.forLanguageTag("gl-ES")));
+        assertEquals("gl-ES", GdxGameText.resolveLanguage("gl-ES"));
+    }
+
     @Test void onlyTheSelectedHttpsEmbedCanReopenAfterATimelineClick() {
         String id = "ABCDEFGHIJK";
         String embed = "https://www.youtube.com/embed/" + id;

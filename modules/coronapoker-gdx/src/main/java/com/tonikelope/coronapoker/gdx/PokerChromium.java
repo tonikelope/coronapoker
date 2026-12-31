@@ -43,6 +43,21 @@ final class PokerChromium {
         };
     }
 
+    // CEF 152 on Windows can stall unbuffered YouTube seeks when a foreign
+    // renderer locale is forced. Retain the native locale where possible.
+    // Page translations, number formats and YouTube controls use the game tag.
+    static String startupLocale(String os, String gameTag, Locale display) {
+        if (!os.startsWith("Windows") || gameTag.equals("es-ES") || gameTag.equals("en-US")) {
+            return gameTag;
+        }
+        // This distribution has no Gaelic or Galician Chromium language pack.
+        if (!gameTag.equals("gd-GB") && !gameTag.equals("gl-ES")
+                && gameTag.equalsIgnoreCase(display.stripExtensions().toLanguageTag())) {
+            return gameTag;
+        }
+        return "en-US";
+    }
+
     static String preferredLanguages(String tag) {
         String base = Locale.forLanguageTag(tag).getLanguage();
         return tag.equals(base) ? tag : tag + "," + base;
@@ -103,7 +118,7 @@ final class PokerChromium {
         CefSettings settings = builder.getCefSettings();
         // Chromium can retain the first profile language across launches.
         // Set both the UI locale and web language at startup, before any renderer exists.
-        String tag = locale;
+        String tag = startupLocale(os, locale, Locale.getDefault(Locale.Category.DISPLAY));
         settings.locale = tag;
         builder.addJcefArgs("--accept-lang=" + preferredLanguages(tag));
         settings.windowless_rendering_enabled = true;

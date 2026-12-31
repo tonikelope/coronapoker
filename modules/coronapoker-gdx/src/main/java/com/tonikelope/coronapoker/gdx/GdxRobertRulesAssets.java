@@ -62,9 +62,11 @@ final class GdxRobertRulesAssets {
                       <link rel="stylesheet" href="/game-fonts.css">
                       <link rel="stylesheet" href="/game-viewer.css">
                       <script src="/game-copy.js"></script>
+                      <script src="/ui-keyboard.js"></script>
                       <script src="/game-viewer.js"></script>
                     </head>""");
         files.put(VIEWER, themed.getBytes(StandardCharsets.UTF_8));
+        files.put("/ui-keyboard.js", read("/ui-keyboard.js"));
         files.put("/game-viewer.css", read(RESOURCES + "viewer.css"));
         files.put("/game-viewer.js", read(RESOURCES + "viewer.js"));
         files.put(ORIGINAL, read(ORIGINAL));

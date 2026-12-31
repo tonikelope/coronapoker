@@ -1,9 +1,7 @@
 package com.tonikelope.coronapoker.gdx;
 
 import com.badlogic.gdx.Input;
-import com.badlogic.gdx.utils.JsonReader;
 import java.awt.event.InputEvent;
-import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -45,20 +43,12 @@ final class GdxTextKeyRepeatTest {
     }
 
     @Test
-    void repeatedChromiumKeysCarryTheRepeatFlagAndNativeEditingCommands() {
-        var json = new JsonReader();
-        var backspace = json.parse(GdxBrowserKeyboard.parameters(KeyEvent.KEY_PRESSED,
-                Input.Keys.BACKSPACE, InputEvent.CTRL_DOWN_MASK, true));
-        assertEquals("rawKeyDown", backspace.getString("type"));
-        assertTrue(backspace.getBoolean("autoRepeat"));
-        assertEquals("DeleteWordBackward", backspace.get("commands").getString(0));
-        var arrow = json.parse(GdxBrowserKeyboard.parameters(KeyEvent.KEY_PRESSED,
-                Input.Keys.LEFT, InputEvent.SHIFT_DOWN_MASK, true));
-        assertEquals("ArrowLeft", arrow.getString("key"));
-        assertEquals(8, arrow.getInt("modifiers"));
-        var release = json.parse(GdxBrowserKeyboard.parameters(KeyEvent.KEY_RELEASED,
-                Input.Keys.LEFT, 0, false));
-        assertEquals("keyUp", release.getString("type"));
-        assertFalse(release.has("autoRepeat"));
+    void browserActionsKeepEditingKeysDistinctFromTypedText() {
+        assertEquals("Backspace", GdxBrowserKeyboard.keyName(Input.Keys.BACKSPACE, InputEvent.CTRL_DOWN_MASK));
+        assertEquals("ArrowLeft", GdxBrowserKeyboard.keyName(Input.Keys.LEFT, InputEvent.SHIFT_DOWN_MASK));
+        assertEquals("Enter", GdxBrowserKeyboard.keyName(Input.Keys.NUMPAD_ENTER, 0));
+        assertEquals("a", GdxBrowserKeyboard.keyName(Input.Keys.A, InputEvent.CTRL_DOWN_MASK));
+        assertEquals("v", GdxBrowserKeyboard.keyName(Input.Keys.V, InputEvent.META_DOWN_MASK));
+        org.junit.jupiter.api.Assertions.assertNull(GdxBrowserKeyboard.keyName(Input.Keys.A, 0));
     }
 }

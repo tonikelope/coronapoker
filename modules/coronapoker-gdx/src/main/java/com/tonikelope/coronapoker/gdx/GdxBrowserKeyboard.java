@@ -47,70 +47,53 @@ final class GdxBrowserKeyboard {
 
     private static boolean dispatch(LibGdxCefBrowser browser, int event, int keycode,
             int modifiers, boolean repeated) {
-        String parameters = parameters(event, keycode, modifiers, repeated);
-        if (parameters == null) return false;
-        browser.getDevToolsClient().executeDevToolsMethod("Input.dispatchKeyEvent", parameters);
+        String key = keyName(keycode, modifiers);
+        if (key == null) return false;
+        boolean down = event == KeyEvent.KEY_PRESSED;
+        boolean ctrl = (modifiers & InputEvent.CTRL_DOWN_MASK) != 0;
+        boolean meta = (modifiers & InputEvent.META_DOWN_MASK) != 0;
+        boolean shift = (modifiers & InputEvent.SHIFT_DOWN_MASK) != 0;
+        boolean alt = (modifiers & InputEvent.ALT_DOWN_MASK) != 0;
+        if ((ctrl || meta) && !alt && "acvxzy".contains(key)) {
+            var frame = browser.getFocusedFrame();
+            if (down && frame != null) {
+                switch (key) {
+                    case "a" -> frame.selectAll();
+                    case "c" -> frame.copy();
+                    case "v" -> frame.paste();
+                    case "x" -> frame.cut();
+                    case "y" -> frame.redo();
+                    case "z" -> { if (shift) frame.redo(); else frame.undo(); }
+                }
+            }
+            return true;
+        }
+        // GLFW supplies characters separately. The local views handle navigation
+        // and editing actions because generated AWT events lack native scan codes.
+        browser.executeJavaScript("window.coronaKey?.('" + key + "'," + down + "," + repeated
+                + "," + ctrl + "," + meta + "," + shift + "," + alt + ")", browser.getURL(), 0);
         return true;
     }
 
-    static String parameters(int event, int keycode, int modifiers, boolean repeated) {
-        BrowserKey key = browserKey(keycode, modifiers);
-        if (key == null) return null;
-        // Synthesized AWT events lack a Windows scan code. Keep the DOM and
-        // virtual codes explicit, including for repeat presses.
-        int flags = 0;
-        if ((modifiers & InputEvent.ALT_DOWN_MASK) != 0) flags |= 1;
-        if ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0) flags |= 2;
-        if ((modifiers & InputEvent.META_DOWN_MASK) != 0) flags |= 4;
-        if ((modifiers & InputEvent.SHIFT_DOWN_MASK) != 0) flags |= 8;
-        boolean down = event == KeyEvent.KEY_PRESSED;
-        boolean enter = down && "Enter".equals(key.key());
-        String type = !down ? "keyUp" : enter ? "keyDown" : "rawKeyDown";
-        String text = enter ? ",\"text\":\"\\r\",\"unmodifiedText\":\"\\r\"" : "";
-        String command = down ? editCommand(keycode, modifiers) : null;
-        String commands = command == null ? "" : ",\"commands\":[\"" + command + "\"]";
-        return "{\"type\":\"" + type + "\",\"key\":\"" + key.key()
-                + "\",\"code\":\"" + key.code() + "\",\"windowsVirtualKeyCode\":"
-                + key.virtualKey() + ",\"modifiers\":" + flags
-                + (repeated ? ",\"autoRepeat\":true" : "") + text + commands + "}";
-    }
-
-    private static String editCommand(int key, int modifiers) {
-        boolean shortcut = (modifiers & (InputEvent.CTRL_DOWN_MASK | InputEvent.META_DOWN_MASK)) != 0;
-        if (key == Input.Keys.A && shortcut) return "SelectAll";
-        return switch (key) {
-            case Input.Keys.BACKSPACE -> shortcut ? "DeleteWordBackward" : "DeleteBackward";
-            case Input.Keys.FORWARD_DEL -> shortcut ? "DeleteWordForward" : "DeleteForward";
-            default -> null;
-        };
-    }
-
-    private record BrowserKey(String key, String code, int virtualKey) {
-        BrowserKey(String name, int virtualKey) {
-            this(name, name, virtualKey);
-        }
-    }
-
-    private static BrowserKey browserKey(int key, int modifiers) {
+    static String keyName(int key, int modifiers) {
         if ((modifiers & (InputEvent.CTRL_DOWN_MASK | InputEvent.META_DOWN_MASK)) != 0
                 && key >= Input.Keys.A && key <= Input.Keys.Z) {
-            char letter = (char) ('A' + key - Input.Keys.A);
-            return new BrowserKey(Character.toString(Character.toLowerCase(letter)), "Key" + letter, letter);
+            return Character.toString((char) ('a' + key - Input.Keys.A));
         }
         return switch (key) {
-            case Input.Keys.TAB -> new BrowserKey("Tab", 9);
-            case Input.Keys.ENTER -> new BrowserKey("Enter", 13);
-            case Input.Keys.NUMPAD_ENTER -> new BrowserKey("Enter", "NumpadEnter", 13);
-            case Input.Keys.BACKSPACE -> new BrowserKey("Backspace", 8);
-            case Input.Keys.FORWARD_DEL -> new BrowserKey("Delete", 46);
-            case Input.Keys.LEFT -> new BrowserKey("ArrowLeft", 37);
-            case Input.Keys.RIGHT -> new BrowserKey("ArrowRight", 39);
-            case Input.Keys.UP -> new BrowserKey("ArrowUp", 38);
-            case Input.Keys.DOWN -> new BrowserKey("ArrowDown", 40);
-            case Input.Keys.HOME -> new BrowserKey("Home", 36);
-            case Input.Keys.END -> new BrowserKey("End", 35);
-            case Input.Keys.PAGE_UP -> new BrowserKey("PageUp", 33);
-            case Input.Keys.PAGE_DOWN -> new BrowserKey("PageDown", 34);
+            case Input.Keys.TAB -> "Tab";
+            case Input.Keys.ENTER -> "Enter";
+            case Input.Keys.NUMPAD_ENTER -> "Enter";
+            case Input.Keys.BACKSPACE -> "Backspace";
+            case Input.Keys.FORWARD_DEL -> "Delete";
+            case Input.Keys.LEFT -> "ArrowLeft";
+            case Input.Keys.RIGHT -> "ArrowRight";
+            case Input.Keys.UP -> "ArrowUp";
+            case Input.Keys.DOWN -> "ArrowDown";
+            case Input.Keys.HOME -> "Home";
+            case Input.Keys.END -> "End";
+            case Input.Keys.PAGE_UP -> "PageUp";
+            case Input.Keys.PAGE_DOWN -> "PageDown";
             default -> null;
         };
     }

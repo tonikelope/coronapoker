@@ -184,6 +184,7 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
                     pageUrl, asset(ROOT + "index.html", "text/html"),
                     ORIGIN + ROOT + "gallery.css", asset(ROOT + "gallery.css", "text/css"),
                     ORIGIN + ROOT + "gallery.js", asset(ROOT + "gallery.js", "text/javascript"),
+                    ORIGIN + "/ui-keyboard.js", asset("/ui-keyboard.js", "text/javascript"),
                     ORIGIN + "/ui-tooltip.js", asset("/ui-tooltip.js", "text/javascript"),
                     ORIGIN + "/ui-tooltip.css", asset("/ui-tooltip.css", "text/css"),
                     ORIGIN + "/ui-switch.css", asset("/ui-switch.css", "text/css"),

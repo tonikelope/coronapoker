@@ -316,9 +316,7 @@ final class GdxRobertRulesBrowser implements AutoCloseable {
         if (!Float.isFinite(amount) || amount == 0f) return;
         wheelX = x;
         wheelY = y;
-        wheelModifiers = (keyPressed(Input.Keys.ALT_LEFT, Input.Keys.ALT_RIGHT) ? 1 : 0)
-                | (keyPressed(Input.Keys.CONTROL_LEFT, Input.Keys.CONTROL_RIGHT) ? 2 : 0)
-                | (keyPressed(Input.Keys.SHIFT_LEFT, Input.Keys.SHIFT_RIGHT) ? 8 : 0);
+        wheelModifiers = modifiers();
         queuedWheel += amount * 96d;
         scrollingUntil = System.nanoTime() + SCROLL_BOOST;
     }
@@ -326,15 +324,11 @@ final class GdxRobertRulesBrowser implements AutoCloseable {
     private void dispatchWheel(LibGdxCefBrowser current) {
         int distance = (int) queuedWheel;
         if (distance == 0 || frames.uploadedFrames() == 0) return;
-        var devTools = current.getDevToolsClient();
-        if (devTools == null) return;
         queuedWheel -= distance;
         // The PDF can appear under a stationary pointer after opening or resizing.
         current.dispatchMouse(MouseEvent.MOUSE_MOVED, wheelX, wheelY,
                 MouseEvent.NOBUTTON, modifiers(), 0);
-        devTools.executeDevToolsMethod("Input.dispatchMouseEvent",
-                "{\"type\":\"mouseWheel\",\"x\":" + wheelX + ",\"y\":" + wheelY
-                + ",\"deltaX\":0,\"deltaY\":" + distance + ",\"modifiers\":" + wheelModifiers + '}');
+        current.dispatchWheelPixels(wheelX, wheelY, wheelModifiers, -distance);
     }
 
     void key(int event, int key, char character) {

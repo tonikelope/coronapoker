@@ -43,24 +43,14 @@ public final class LibGdxCefBrowser extends CefBrowser_N implements CefRenderHan
     public LibGdxCefBrowser(CefClient client, String url, CefRequestContext context,
             CefBrowserSettings settings, PokerVideoFrameBuffer frameBuffer,
             int width, int height) {
-        this(client, url, context, null, null, settings, frameBuffer, width, height);
-    }
-
-    private LibGdxCefBrowser(CefClient client, String url, CefRequestContext context,
-            CefBrowser_N parent, Point inspectAt, CefBrowserSettings settings,
-            PokerVideoFrameBuffer frameBuffer, int width, int height) {
-        super(client, url, context, parent, inspectAt, settings);
+        super(client, url, context, null, null, settings);
         this.frameBuffer = frameBuffer;
         viewRect = new Rectangle(0, 0, Math.max(1, width), Math.max(1, height));
     }
 
     @Override
     public void createImmediately() {
-        if (getParentBrowser() == null) {
-            createBrowser(getClient(), 0L, getUrl(), true, false, null, getRequestContext());
-        } else {
-            createDevTools(getParentBrowser(), getClient(), 0L, true, false, null, getInspectAt());
-        }
+        createBrowser(getClient(), 0L, getUrl(), true, false, null, getRequestContext());
     }
 
     @Override
@@ -76,9 +66,7 @@ public final class LibGdxCefBrowser extends CefBrowser_N implements CefRenderHan
     @Override
     protected CefBrowser_N createDevToolsBrowser(CefClient client, String url,
             CefRequestContext context, CefBrowser_N parent, Point inspectAt) {
-        Rectangle current = viewRect;
-        return new LibGdxCefBrowser(client, url, context, parent, inspectAt, null, frameBuffer,
-                current.width, current.height);
+        throw new UnsupportedOperationException("Inspector windows are disabled");
     }
 
     public void resizeBrowser(int width, int height, double scaleFactor) {

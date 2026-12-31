@@ -138,7 +138,8 @@ test('embedded loading messages use the game overlay and clear on playback', () 
   page.native.emit(1);
   assert.equal(phase(), 'LOADING|');
   page.native.emit(3);
-  assert.equal(phase(), 'LOADING|video');
+  assert.equal(phase(), 'LOADING|');
+  assert.equal(page.status.className, 'hidden');
   page.native.state = 1;
   page.tick(750);
   assert.equal(phase(), 'LOADING|');
@@ -399,11 +400,53 @@ test('a user pause after playback is not mistaken for a load failure', () => {
 test('buffer recovery preserves the current position and chosen audible state', () => {
   const page = playerPage(); page.ready(); page.native.emit(1);
   page.native.unMute(); page.native.seconds = 83; page.tick(750); page.native.emit(3);
-  page.tick(44999); assert.equal(page.loads.length, 0);
+  page.tick(7999); assert.equal(page.loads.length, 0);
   page.tick(1); assert.deepEqual(page.loads[0], { id: ids[0], seconds: 83 });
   assert.ok(page.messages.some(message => message.startsWith('RECOVERY|playback timeout 1')));
   assert.ok(!page.messages.some(message => message.startsWith('PLAYBACK_STALLED|')));
   assert.equal(page.native.muted, false); assert.equal(page.native.volume, 100);
+});
+
+test('rewinding below the restored position retries at the requested time', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.native.seconds = 19; page.tick(750);
+  page.native.emit(3); page.native.seconds = 4;
+  page.tick(4000); page.native.emit(3); page.native.emit(1);
+  // The new position first becomes visible at the next 750 ms poll.
+  page.tick(4749); assert.deepEqual(page.loads, []);
+  page.tick(1);
+  assert.deepEqual(page.loads, [{ id: ids[0], seconds: 4 }]);
+});
+
+test('a forward jump alone is not proof of playback, even without buffering events', () => {
+  const page = playerPage({ startSeconds: 0 }); page.ready();
+  page.native.seconds = 0; page.native.emit(1);
+  page.native.seconds = 474.35; page.tick(750);
+  assert.ok(!page.messages.some(message => message.startsWith('PROGRESS|')));
+  page.tick(8000);
+  assert.deepEqual(page.loads, [{ id: ids[0], seconds: 474 }]);
+});
+
+test('a second seek supersedes the first deadline and a video change cancels both', () => {
+  const page = playerPage(); page.ready(); page.native.emit(1);
+  page.native.seconds = 19; page.tick(750);
+  page.native.seconds = 95; page.native.emit(3); page.tick(7000);
+  page.native.seconds = 35; page.native.emit(3); page.tick(7000);
+  assert.deepEqual(page.loads, []);
+  page.context.coronaSelectRelative(1); page.tick(2000);
+  assert.deepEqual(page.loads, [{ id: ids[1], seconds: 0 }]);
+});
+
+test('normal progress after a seek or a deliberate pause cancels recovery', () => {
+  for (const pause of [false, true]) {
+    const page = playerPage(); page.ready(); page.native.emit(1);
+    page.native.seconds = 19; page.tick(750);
+    page.native.seconds = 4; page.native.emit(3); page.tick(750);
+    page.native.emit(pause ? 2 : 1);
+    if (!pause) { page.native.seconds = 5.2; page.tick(750); }
+    page.tick(20000);
+    assert.deepEqual(page.loads, []);
+  }
 });
 
 test('embedding errors skip promptly without a stale watchdog retrying the forbidden video', () => {

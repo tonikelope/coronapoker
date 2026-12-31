@@ -52,8 +52,11 @@
     const API_TIMEOUT_MS = 30000;
     const COLD_DOCUMENT_LOAD_TIMEOUT_MS = 3000;
     const PLAYBACK_TIMEOUT_MS = 20000;
-    const FIRST_PROGRESS_TIMEOUT_MS = 8000;
-    const BUFFER_TIMEOUT_MS = 45000;
+    const PROGRESS_TIMEOUT_MS = 8000;
+    // The media clock is sampled every 750 ms. Allow for fast playback and jitter.
+    const SEEK_JUMP_SECONDS = 4;
+    let lastPosition = null;
+    let checkingResume = false;
     let apiTimer = null;
     let playbackTimer = null;
     let apiRecoveryRequest = null;
@@ -160,21 +163,19 @@
       }, API_TIMEOUT_MS);
     }
 
-    function armPlaybackTimeout(delay) {
+    function armPlaybackTimeout() {
       if (!ready || !playbackAllowed || !active || loadStopped || playbackTimer !== null) return;
-      const waitingForFirstPlayback = !playbackAdvanced;
       // A PLAYING event can arrive before the media clock starts moving.
-      const playbackResumed = () => waitingForFirstPlayback ? playbackAdvanced
-        : player.getPlayerState && player.getPlayerState() === 1;
+      const playbackResumed = () => playbackAdvanced && !checkingResume && player.getPlayerState?.() === 1;
       if (playbackResumed()) return;
-      const timeout = delay ?? (waitingForFirstPlayback && playedCurrentVideo
-        ? FIRST_PROGRESS_TIMEOUT_MS : PLAYBACK_TIMEOUT_MS);
+      const timeout = playedCurrentVideo ? PROGRESS_TIMEOUT_MS : PLAYBACK_TIMEOUT_MS;
       const generation = playbackGeneration;
       playbackTimer = setTimeout(() => {
         playbackTimer = null;
         if (!active || generation !== playbackGeneration || loadStopped) return;
-        if (playbackResumed()) return;
+        if (playbackResumed() || (playedCurrentVideo && player.getPlayerState?.() === 2)) return;
         playbackRecoveries += 1;
+        const waitingForFirstPlayback = !playbackAdvanced && !checkingResume;
         const firstStartTimeout = waitingForFirstPlayback && playbackRecoveries === 1;
         report(firstStartTimeout ? 'PLAYBACK_STALLED' : 'RECOVERY',
           'playback timeout ' + playbackRecoveries + ' video ' + VIDEO_IDS[currentIndex]
@@ -183,7 +184,7 @@
           showError(copy.videoTimeout);
         } else if (playbackRecoveries === 1) {
           const seconds = waitingForFirstPlayback ? loadStartSeconds
-            : Math.max(loadStartSeconds, player.getCurrentTime ? player.getCurrentTime() || 0 : 0);
+            : (player.getCurrentTime?.() ?? loadStartSeconds);
           selectOrderPosition(orderPosition, true, seconds);
         } else {
           skipUnavailable('timeout');
@@ -214,7 +215,8 @@
       if (!recovery) playbackRecoveries = 0;
       playedCurrentVideo = false;
       playbackAdvanced = false;
-      firstPlaybackPosition = null;
+      firstPlaybackPosition = lastPosition = null;
+      checkingResume = false;
       loadStopped = false;
       loadStartSeconds = Math.max(0, Math.floor(startSeconds));
       if (skipTimer !== null) {
@@ -517,11 +519,12 @@
               if (!playedCurrentVideo) {
                 cancelLoadTimers();
                 firstPlaybackPosition = event.target.getCurrentTime ? event.target.getCurrentTime() : 0;
+                lastPosition = firstPlaybackPosition;
                 report('PLAYING', 'index=' + currentIndex + ' time=' + firstPlaybackPosition);
               }
               playedCurrentVideo = true;
               loadStopped = false;
-              if (playbackAdvanced) {
+              if (playbackAdvanced && !checkingResume) {
                 cancelLoadTimers();
                 playbackRecoveries = 0;
               } else armPlaybackTimeout();
@@ -540,8 +543,9 @@
               if (playedCurrentVideo && !loadStopped) hideStatus();
             }
             if (event.data === 3) {
-              armPlaybackTimeout(playbackAdvanced ? BUFFER_TIMEOUT_MS : undefined);
-              if (playbackTimer !== null && statusBox.className === 'hidden') loading('video');
+              // Keep the iframe visible so a drag can finish on the YouTube timeline.
+              if (playedCurrentVideo) watchResume(event.target.getCurrentTime());
+              else armPlaybackTimeout();
             }
             const names = { '-1': 'SIN INICIAR', '0': 'FINALIZADO', '1': 'REPRODUCIENDO',
               '2': 'PAUSA', '3': 'CARGANDO', '5': 'PREPARADO' };
@@ -567,16 +571,40 @@
       }
     };
 
+    function watchResume(seconds) {
+      if (!active || loadStopped || discoveryPending || skipTimer !== null) return;
+      // A new seek gets its own deadline. Repeated BUFFERING events do not.
+      if (positionJumped(seconds)) cancelLoadTimers();
+      checkingResume = true;
+      firstPlaybackPosition = lastPosition = seconds;
+      armPlaybackTimeout();
+    }
+
+    function positionJumped(seconds) {
+      const delta = lastPosition === null ? 0 : seconds - lastPosition;
+      return delta < -0.5 || delta > SEEK_JUMP_SECONDS;
+    }
+
     function reportPosition() {
       if (!player || !ready || typeof player.getCurrentTime !== 'function') return;
       const seconds = player.getCurrentTime();
-      if (firstPlaybackPosition !== null && seconds >= firstPlaybackPosition + 1) {
+      const state = player.getPlayerState?.();
+      if (playedCurrentVideo && active && !loadStopped && !discoveryPending && skipTimer === null) {
+        if (state === 3 || (state === 1 && positionJumped(seconds))) watchResume(seconds);
+        if (state === 2 && positionJumped(seconds)) {
+          checkingResume = true;
+          firstPlaybackPosition = seconds;
+        }
+        lastPosition = seconds;
+      }
+      if (active && !loadStopped && state === 1 && firstPlaybackPosition !== null
+          && seconds >= firstPlaybackPosition + 1) {
         report('PROGRESS', 'index=' + currentIndex + ' time=' + seconds.toFixed(2));
         firstPlaybackPosition = null;
         playbackAdvanced = true;
         playbackRecoveries = 0;
         cancelLoadTimers();
-        if (player.getPlayerState && player.getPlayerState() === 3) armPlaybackTimeout(BUFFER_TIMEOUT_MS);
+        checkingResume = false;
       }
       report('POSITION', currentIndex + ':' + Math.max(0, Math.floor(seconds)) + ':' + playlistRevision);
     }

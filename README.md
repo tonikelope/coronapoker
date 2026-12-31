@@ -216,6 +216,9 @@ audio and caption controls available.
 
 ![Poker video playing at 90% opacity in the lower-right corner of the waiting room](docs/screenshots/poker-video-en.png)
 
+- **Seeking**. Drag the YouTube timeline to jump forward or rewind. If playback
+  stalls after a seek, the player tries to resume the same video at the latest
+  position. Use **Retry** if playback cannot resume automatically.
 - **Carousel**. Start with regular videos by default or switch to Shorts.
   Search prioritises the game's language. The carousel shuffles each batch,
   fetches more results in the background, and skips recently seen videos.

@@ -216,7 +216,7 @@ audio and caption controls available.
 
 ![Poker video playing at 90% opacity in the lower-right corner of the waiting room](docs/screenshots/poker-video-en.png)
 
-- **Mouse wheel**. Point at a scrollable player menu, such as the video quality list, and scroll with the mouse wheel or touchpad.
+- **Mouse wheel**. Point at a scrollable player menu, such as the video quality list, and scroll with the mouse wheel or touchpad. You can switch between Settings and Quality or reopen the menu without closing the video.
 - **Seeking**. Drag the YouTube timeline to jump forward or rewind. If playback
   stalls after a seek, the player tries to resume the same video at the latest
   position. Use **Retry** if playback cannot resume automatically.

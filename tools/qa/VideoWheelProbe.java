@@ -27,8 +27,8 @@ import org.lwjgl.opengl.GL11;
 
 /**
  * Run from the repository root with a packaged JAR and installed JCEF.
- * javac -cp target/CoronaPoker_28.38.jar -d target/qa tools/qa/VideoWheelProbe.java
- * java -cp "target/qa;target/CoronaPoker_28.38.jar" com.tonikelope.coronapoker.gdx.VideoWheelProbe
+ * javac -cp target/CoronaPoker_28.39.jar -d target/qa tools/qa/VideoWheelProbe.java
+ * java -cp "target/qa;target/CoronaPoker_28.39.jar" com.tonikelope.coronapoker.gdx.VideoWheelProbe
  * On Unix use a colon in the classpath. On macOS also pass -XstartOnFirstThread.
  */
 public final class VideoWheelProbe extends ApplicationAdapter {

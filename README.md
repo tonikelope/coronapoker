@@ -15,8 +15,6 @@ I hope you enjoy playing it as much as I have enjoyed building it.
 
 **Carpe diem.**
 
-<p align="center"><a href="https://github.com/tonikelope/coronapoker/releases/latest" target="_blank"><img src="https://raw.githubusercontent.com/tonikelope/megabasterd/master/src/main/resources/images/linux-mac-windows.png"></a></p>
-
 <h1 align="center"><a href="https://github.com/tonikelope/coronapoker/releases/latest"><b>DOWNLOAD CORONAPOKER</b></a></h1>
 
 <img width="2560" height="1440" alt="CoronaPoker 3D table with physical chip stacks around the pot and beside the local player's cards" src="website/public/media/table-3d-2560.webp" />

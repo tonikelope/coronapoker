@@ -203,6 +203,8 @@ Each player picks a local **avatar image** (or falls back to a built-in default)
 ### Action sounds & character voices
 Distinct sounds for every action (deal, check, call, raise, fold, all-in, showdown, winner) plus comedy voice clips that can be triggered on common actions. Everything is toggleable and replaceable.
 
+**Mute** keeps game audio in sync. Unmute during a shuffle, voice message or music track to hear the remaining audio from its current position. Sounds that ended while muted stay finished.
+
 ---
 
 ## 🎥 Poker videos
@@ -214,6 +216,7 @@ audio and caption controls available.
 
 ![Poker video playing at 90% opacity in the lower-right corner of the waiting room](docs/screenshots/poker-video-en.png)
 
+- **Mouse wheel**. Point at a scrollable player menu, such as the video quality list, and scroll with the mouse wheel or touchpad.
 - **Seeking**. Drag the YouTube timeline to jump forward or rewind. If playback
   stalls after a seek, the player tries to resume the same video at the latest
   position. Use **Retry** if playback cannot resume automatically.

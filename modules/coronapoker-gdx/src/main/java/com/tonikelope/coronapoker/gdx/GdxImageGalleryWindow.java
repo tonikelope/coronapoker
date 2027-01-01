@@ -268,6 +268,7 @@ final class GdxImageGalleryWindow implements AutoCloseable {
 
     boolean scrolled(float x, float y, float amount) {
         if (!ownsPointer(x, y)) return false;
+        if (gesture != Gesture.NONE && gesture != Gesture.WEB) return true;
         Rectangle web = webBounds(panel);
         if (web.contains(x, y)) {
             browser.wheel((x - web.x) / web.width, (web.y + web.height - y) / web.height, amount);

@@ -93,6 +93,7 @@ final class PokerStatsBrowser implements AutoCloseable {
     private final GdxBrowserKeyboard keyboard = new GdxBrowserKeyboard();
     private boolean pressed;
     private final GdxCefWheel scroll = new GdxCefWheel();
+    private final GdxWheelSteps zoomWheel = new GdxWheelSteps();
     private int width;
     private int height;
 
@@ -451,14 +452,15 @@ final class PokerStatsBrowser implements AutoCloseable {
     void wheel(float x, float y, float amount) {
         LibGdxCefBrowser current = browser;
         if (!ready || current == null || !Float.isFinite(amount) || amount == 0f) return;
-        int mouseX = Math.round(x * width);
-        int mouseY = Math.round(y * height);
+        int mouseX = GdxCefWheel.coordinate(x, width);
+        int mouseY = GdxCefWheel.coordinate(y, height);
         int modifiers = modifiers();
         if ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0) {
-            int steps = Math.max(1, Math.round(Math.abs(amount)));
-            current.dispatchWheel(mouseX, mouseY, modifiers, amount > 0 ? -steps : steps);
+            int steps = zoomWheel.take(amount);
+            if (steps != 0) current.dispatchWheel(mouseX, mouseY, modifiers, -steps);
             return;
         }
+        zoomWheel.reset();
         int pixels = scroll.pixels(amount);
         if (pixels != 0) current.dispatchWheelPixels(mouseX, mouseY, modifiers, pixels);
     }

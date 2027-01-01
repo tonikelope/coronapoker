@@ -333,6 +333,7 @@ final class GdxRobertRulesWindow implements AutoCloseable {
 
     boolean scrolled(float x, float y, float amount) {
         if (!ownsPointer(x, y)) return false;
+        if (gesture != Gesture.NONE && gesture != Gesture.WEB) return true;
         Rectangle web = documentBounds(panel);
         if (web.contains(x, y)) {
             browser.wheel(MathUtils.clamp(mouseX(web, x), 0, browserWidth - 1),

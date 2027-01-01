@@ -995,8 +995,8 @@ final class PokerImageGalleryBrowser implements AutoCloseable {
         int pixels = (int) distance;
         scrollRemainder = distance - pixels;
         if (pixels != 0) {
-            current.dispatchWheelPixels(Math.round(wheelX * width),
-                    Math.round(wheelY * height), wheelModifiers, -pixels);
+            current.dispatchWheelPixels(GdxCefWheel.coordinate(wheelX, width),
+                    GdxCefWheel.coordinate(wheelY, height), wheelModifiers, -pixels);
         }
     }
 

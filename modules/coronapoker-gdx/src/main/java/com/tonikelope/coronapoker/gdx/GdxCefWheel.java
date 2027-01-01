@@ -13,6 +13,11 @@ final class GdxCefWheel {
         return pixels;
     }
 
+    // GDX rectangles include their right and bottom edges. CEF pixel indices do not.
+    static int coordinate(float fraction, int extent) {
+        return Math.max(0, Math.min(extent - 1, Math.round(fraction * extent)));
+    }
+
     void reset() {
         remainder = 0d;
     }

@@ -6,6 +6,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GdxCefWheelTest {
     @Test
+    void inclusiveWindowEdgesStayInsideTheBrowser() {
+        assertEquals(0, GdxCefWheel.coordinate(0f, 624));
+        assertEquals(312, GdxCefWheel.coordinate(.5f, 624));
+        assertEquals(623, GdxCefWheel.coordinate(.9999f, 624));
+        assertEquals(350, GdxCefWheel.coordinate(1f, 351));
+    }
+
+    @Test
     void preservesDirectionDistanceAndSubpixelMotionPerWindow() {
         var wheel = new GdxCefWheel();
         assertEquals(-96, wheel.pixels(1f));

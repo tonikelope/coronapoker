@@ -32,7 +32,7 @@ import org.lwjgl.opengl.GL11;
  * On Unix use a colon in the classpath. On macOS also pass -XstartOnFirstThread.
  */
 public final class VideoWheelProbe extends ApplicationAdapter {
-    private final PokerVideoFrameBuffer frames = new PokerVideoFrameBuffer();
+    private PokerVideoFrameBuffer frames;
     private LibGdxCefBrowser browser;
     private Throwable failure;
     private volatile String report;
@@ -94,6 +94,9 @@ public final class VideoWheelProbe extends ApplicationAdapter {
             });
             try {
                 String url = "http://localhost:" + server.getAddress().getPort() + "/";
+                overlay = new PokerVideoOverlay(new PokerVideoFavorites(
+                        Path.of("target/wheel-probe.json")), ignored -> {});
+                frames = (PokerVideoFrameBuffer) field(overlay, "frameBuffer").get(overlay);
                 browser = new LibGdxCefBrowser(client, url, null, new CefBrowserSettings(),
                         frames, 512, 288);
                 browser.createImmediately();
@@ -102,6 +105,7 @@ public final class VideoWheelProbe extends ApplicationAdapter {
                 await(s -> s.getInt("generation") == 0 && redAt(12, 12) == 221);
                 attachOverlay();
                 cancelSettingsPress();
+                verifyPlaceholder();
                 for (int i = 0; i < 30; i++) {
                     click(60);
                     scroll(238, 51);
@@ -118,10 +122,7 @@ public final class VideoWheelProbe extends ApplicationAdapter {
                 System.out.println("PASS: 90 fresh scroll targets in one browser");
             } finally {
                 if (browser != null) {
-                    if (overlay != null) {
-                        field(overlay, "runtime").set(overlay, null);
-                        overlay.close();
-                    }
+                    field(overlay, "runtime").set(overlay, null);
                     browser.setCloseAllowed();
                     browser.close(true);
                     if (!closed.await(5, TimeUnit.SECONDS)) throw new AssertionError("Browser did not close");
@@ -129,7 +130,7 @@ public final class VideoWheelProbe extends ApplicationAdapter {
                 // onBeforeClose runs inside JCEF cleanup. Like the game, release
                 // the client on the EDT after that callback has returned.
                 EventQueue.invokeAndWait(() -> PokerChromium.disposeClient(client));
-                frames.close();
+                if (overlay != null) overlay.close();
             }
         } finally {
             server.stop(0);
@@ -164,7 +165,8 @@ public final class VideoWheelProbe extends ApplicationAdapter {
         var runtime = constructor.newInstance(List.of(new PokerVideoSearch.Video("local-test1", "Test")), frames, "en");
         field(runtime, "browser").set(runtime, browser);
         field(runtime, "browserCreated").setBoolean(runtime, true);
-        overlay = new PokerVideoOverlay(new PokerVideoFavorites(Path.of("target/wheel-probe.json")), ignored -> {});
+        field(runtime, "loadingKey").set(runtime, null);
+        field(overlay, "runtimeActive").setBoolean(overlay, true);
         field(overlay, "runtime").set(overlay, runtime);
         field(overlay, "hostVisible").setBoolean(overlay, true);
         field(overlay, "minimized").setBoolean(overlay, false);
@@ -189,6 +191,23 @@ public final class VideoWheelProbe extends ApplicationAdapter {
         await(s -> s.getInt("generation") == 0 && !s.getBoolean("focused"));
     }
 
+    private void verifyPlaceholder() throws Exception {
+        var catalog = (PokerVideoCatalog) field(overlay, "catalog").get(overlay);
+        catalog.toggleMode();
+        if (!catalog.videos().isEmpty()) throw new AssertionError("Expected empty favorites");
+        float x = worldX(60), y = worldY(24);
+        if (!overlay.mouseMoved(x, y) || !overlay.touchDown(x, y, 0, 0)
+                || !overlay.touchUp(x, y, 0, 0) || !overlay.scrolled(x, y, 1)) {
+            throw new AssertionError("Input leaked to the game");
+        }
+        if (field(overlay, "browserFocused").getBoolean(overlay)
+                || field(overlay, "videoHovered").getBoolean(overlay)) {
+            throw new AssertionError("Hidden player acquired input");
+        }
+        catalog.toggleMode();
+        // The next real click and wheel verify Chromium received neither event.
+    }
+
     private void click(int x) throws Exception {
         float px = worldX(x);
         float py = worldY(24);
@@ -197,7 +216,10 @@ public final class VideoWheelProbe extends ApplicationAdapter {
         overlay.touchUp(px, py, 0, 0);
         generation++;
         var state = await(s -> s.getInt("generation") >= generation);
-        if (state.getInt("generation") != generation) throw new AssertionError("Duplicate click " + state);
+        if (state.getInt("generation") != generation || state.getInt("downs") != generation + 1
+                || (generation == 1 && state.getInt("wheels") != 0)) {
+            throw new AssertionError("Unexpected browser input " + state);
+        }
     }
 
     private int redAt(int x, int y) {

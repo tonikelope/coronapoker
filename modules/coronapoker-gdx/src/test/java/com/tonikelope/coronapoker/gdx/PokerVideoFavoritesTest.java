@@ -449,6 +449,23 @@ class PokerVideoFavoritesTest {
         assertTrue(overlay.touchUp(edgeX - 20f, edgeY, 0, 0));
     }
 
+    @Test void emptyFavoritesConsumeInputWithoutFocusingTheHiddenVideo() throws Exception {
+        try (var overlay = overlay(514f)) {
+            var catalog = (PokerVideoCatalog) value(overlay, "catalog");
+            catalog.toggleMode();
+            assertTrue(catalog.videos().isEmpty());
+            Rectangle video = bounds(overlay, "videoBounds");
+            float x = video.x + video.width / 2f, y = video.y + video.height / 2f;
+            assertTrue(overlay.mouseMoved(x, y));
+            assertTrue(overlay.touchDown(x, y, 0, 0));
+            assertTrue(overlay.touchUp(x, y, 0, 0));
+            assertTrue(overlay.scrolled(x, y, 1f));
+            assertFalse((boolean) value(overlay, "browserFocused"));
+            assertFalse((boolean) value(overlay, "videoHovered"));
+            assertFalse(overlay.capturesPointer());
+        }
+    }
+
     @Test void enteringTheTableFinishesAnUnreleasedDrag() throws Exception {
         var favorites = new PokerVideoFavorites(directory.resolve("favorites.properties"));
         var preferences = new Properties();

@@ -322,6 +322,10 @@ final class PokerVideoOverlay implements AutoCloseable {
         boolean shouldRun = hostVisible && !minimized && !emptyFavorites()
                 && !catalogLoading && loadingError == null;
         titles.update(shouldRun && displayedSelection != null ? displayedSelection.video() : null);
+        if ((capture == Capture.VIDEO || videoHovered || browserFocused)
+                && (!shouldRun || !videoInputEnabled())) {
+            clearVideoInput(false);
+        }
         if (current != null && !enabled && current.browser() != null) {
             releaseBrowserSession(false);
         }
@@ -898,6 +902,14 @@ final class PokerVideoOverlay implements AutoCloseable {
         return videoOpacity / (float) MAX_OPACITY;
     }
 
+    // A browser can outlive its visible video, for example when the last
+    // favorite disappears. Only the player chrome owns the placeholder.
+    private boolean videoInputEnabled() {
+        PokerVideoRuntime current = runtime;
+        return runtimeActive && current != null && current.browser() != null
+                && visibleVideoTexture() != null;
+    }
+
     private Texture visibleVideoTexture() {
         PokerVideoRuntime current = runtime;
         if (catalogLoading || loadingError != null || emptyFavorites()
@@ -1154,7 +1166,7 @@ final class PokerVideoOverlay implements AutoCloseable {
             capture(Capture.RETRY, pointerIndex, button, pointerX, pointerY);
             return true;
         }
-        if (videoBounds.contains(pointerX, pointerY)) {
+        if (videoBounds.contains(pointerX, pointerY) && videoInputEnabled()) {
             capture(Capture.VIDEO, pointerIndex, button, pointerX, pointerY);
             browserFocused = true;
             PokerVideoRuntime current = runtime;
@@ -1345,7 +1357,7 @@ final class PokerVideoOverlay implements AutoCloseable {
 
     boolean mouseMoved(float pointerX, float pointerY) {
         boolean owns = ownsHover(pointerX, pointerY);
-        boolean over = owns && !minimized && !windowTransitionActive()
+        boolean over = owns && !minimized && !windowTransitionActive() && videoInputEnabled()
                 && videoBounds.contains(pointerX, pointerY)
                 && resizeHandleAt(panelBounds, pointerX, pointerY) == ResizeHandle.NONE;
         if (over || videoHovered) {
@@ -1360,6 +1372,7 @@ final class PokerVideoOverlay implements AutoCloseable {
         if (!ownsHover(pointerX, pointerY)) return false;
         if (minimized || capture != Capture.NONE || coveredPress.active()
                 || windowTransitionActive() || !videoBounds.contains(pointerX, pointerY)
+                || !videoInputEnabled()
                 || resizeHandleAt(panelBounds, pointerX, pointerY) != ResizeHandle.NONE) return true;
         PokerVideoRuntime current = runtime;
         LibGdxCefBrowser browser = current == null ? null : current.browser();
@@ -1520,10 +1533,14 @@ final class PokerVideoOverlay implements AutoCloseable {
     }
 
     void resetHostInput() {
+        clearVideoInput(true);
+    }
+
+    private void clearVideoInput(boolean cancelAll) {
         wheel.reset();
         if (videoHovered) dispatchMouse(MouseEvent.MOUSE_EXITED, -10_000f, -10_000f, MouseEvent.NOBUTTON, 0);
         videoHovered = false;
-        cancelHiddenCapture();
+        if (cancelAll || capture == Capture.VIDEO) cancelHiddenCapture();
         blurBrowser();
     }
 

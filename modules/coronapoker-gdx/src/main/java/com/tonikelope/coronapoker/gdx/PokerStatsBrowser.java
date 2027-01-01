@@ -65,7 +65,6 @@ final class PokerStatsBrowser implements AutoCloseable {
             + "style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; "
             + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
     private static final long STARTUP_TIMEOUT = TimeUnit.SECONDS.toNanos(35);
-    private static final double SCROLL_PIXELS_PER_STEP = 96d;
 
     private final StatsRepository repository;
     private final String preferredPlayer;
@@ -93,7 +92,7 @@ final class PokerStatsBrowser implements AutoCloseable {
     private List<HandOption> hands = List.of();
     private final GdxBrowserKeyboard keyboard = new GdxBrowserKeyboard();
     private boolean pressed;
-    private double scrollRemainder;
+    private final GdxCefWheel scroll = new GdxCefWheel();
     private int width;
     private int height;
 
@@ -460,12 +459,8 @@ final class PokerStatsBrowser implements AutoCloseable {
             current.dispatchWheel(mouseX, mouseY, modifiers, amount > 0 ? -steps : steps);
             return;
         }
-        // CEF consumes pixels with the opposite sign to GDX. Preserve subpixel
-        // remainders from precision wheels and touchpads instead of rounding to a notch.
-        double distance = amount * SCROLL_PIXELS_PER_STEP + scrollRemainder;
-        int pixels = (int) distance;
-        scrollRemainder = distance - pixels;
-        if (pixels != 0) current.dispatchWheelPixels(mouseX, mouseY, modifiers, -pixels);
+        int pixels = scroll.pixels(amount);
+        if (pixels != 0) current.dispatchWheelPixels(mouseX, mouseY, modifiers, pixels);
     }
 
     void key(int event, int key, char character) {

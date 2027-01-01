@@ -145,6 +145,7 @@ final class PokerVideoOverlay implements AutoCloseable {
     private float videoWidth = DEFAULT_NORMAL_WIDTH;
     private float videoHeight = DEFAULT_NORMAL_WIDTH / NORMAL_ASPECT;
     private int videoOpacity;
+    private final GdxCefWheel wheel = new GdxCefWheel();
     private Capture capture = Capture.NONE;
     private final GdxFloatingWindowPointer coveredPress = new GdxFloatingWindowPointer();
     private boolean videoHovered;
@@ -1354,16 +1355,22 @@ final class PokerVideoOverlay implements AutoCloseable {
 
     boolean scrolled(float pointerX, float pointerY, float amountY) {
         if (!ownsHover(pointerX, pointerY)) return false;
-        if (minimized || amountY == 0f
-                || windowTransitionActive()
-                || !videoBounds.contains(pointerX, pointerY)) return true;
+        if (minimized || capture != Capture.NONE || coveredPress.active()
+                || windowTransitionActive() || !videoBounds.contains(pointerX, pointerY)
+                || resizeHandleAt(panelBounds, pointerX, pointerY) != ResizeHandle.NONE) return true;
         PokerVideoRuntime current = runtime;
         LibGdxCefBrowser browser = current == null ? null : current.browser();
         if (browser != null) {
             var bounds = browser.getViewRect(browser);
-            browser.dispatchWheel(cefX(pointerX, bounds.width),
-                    cefY(pointerY, bounds.height),
-                    modifiers(), amountY > 0f ? 1 : -1);
+            int pixels = wheel.pixels(amountY);
+            if (pixels == 0) return true;
+            int x = cefX(pointerX, bounds.width);
+            int y = cefY(pointerY, bounds.height);
+            int keys = modifiers();
+            // A resized or stationary window may not have received a move yet.
+            browser.dispatchMouse(MouseEvent.MOUSE_MOVED, x, y, MouseEvent.NOBUTTON, keys, 0);
+            videoHovered = true;
+            browser.dispatchWheelPixels(x, y, keys, pixels);
         }
         return true;
     }
@@ -1465,6 +1472,7 @@ final class PokerVideoOverlay implements AutoCloseable {
     }
 
     private void releaseBrowserSession(boolean preserveAudioForResume) {
+        wheel.reset();
         stopBrowserSession(preserveAudioForResume);
         frameBuffer.dispose();
     }

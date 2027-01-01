@@ -85,12 +85,15 @@ final class GdxShuffleAudioSynchronizationTest {
     }
 
     @Test
-    void reEnableDefersShuffleAndNeverBackfillsADealSound()
+    void masterSwitchPreservesSampleClockAndNeverBackfillsADealSound()
             throws Exception {
         String table = source();
         String toggle = method(table, "private void toggleMasterSound()",
                 "private void adjustMasterVolume(");
-        assertTrue(toggle.contains("deferLiveShuffleSoundUntilNextCycle()"));
+        assertFalse(toggle.contains("deferLiveShuffleSoundUntilNextCycle()"));
+        assertFalse(toggle.contains("stopShuffleSound()"));
+        assertFalse(method(table, "private boolean startShuffleSound(",
+                "private boolean liveShuffleSoundEnabled()").contains("audioControl.enabled()"));
         assertFalse(toggle.contains("play(dealSound"),
                 "a card already in flight must never receive a late sound");
 

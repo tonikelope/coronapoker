@@ -3018,7 +3018,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         masterVolumeSetting = new GdxMasterVolumeSetting();
         tableChat = lobby == null ? null : new GdxTableChatSession(lobby);
         textToSpeech = lobby == null ? null : new GdxTextToSpeechPlayback(
-                () -> audioControl.enabled() ? effectsVolume : 0d,
+                () -> effectsVolume,
                 this::setChatTextToSpeechDucking);
         this.presentationSettings = presentationSettings;
         communityDealByStreet = configuredCommunityDealByStreet();
@@ -3628,11 +3628,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         applyMasterVolume(GdxSettingsContract.masterVolume(tableProperties));
         if (soundChanged) {
             setTableMasterSound(tablePreference("sonidos", true), false);
-        } else {
-            if (!musicEnabled()) backgroundMusic.pause();
-            else if (!backgroundMusic.isPlaying()) backgroundMusic.play();
-            refreshDealerLoopVolumes();
         }
+        if (!musicEnabled()) backgroundMusic.pause();
+        else if (!backgroundMusic.isPlaying()) backgroundMusic.play();
+        refreshDealerLoopVolumes();
         if (effectsChanged) applySavedSoundEffects(tablePreference("sonido_efectos", true));
     }
 
@@ -12141,7 +12140,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void playChipContact(GdxChipLandingAudio.Transfer landing, int chipCount, boolean onTable) {
-        if (!tableGameplayAudioAllowed() || !audioControl.enabled() || !tablePreference("sonido_efectos", true)) return;
+        if (!tableGameplayAudioAllowed() || !tablePreference("sonido_efectos", true)) return;
         var cue = chipLandingAudio.contact(landing, chipCount, onTable,
                 chipSurfaceImpactResource(loadedFelt, secretFeltTexture), renderFrameNanos);
         if (cue != null) playResourceSound(cue.resource(), cue.volume(), cue.pitch());
@@ -15413,9 +15412,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                     message.nickname());
             // OpenAL can remain instantiated without a physical output.
             // The message is already in the feed and history in that case.
-            boolean audibleOutput = tableGameplayAudioAllowed() && chatAudioAvailable(
-                    audioControl.enabled(),
-                    audioOutputAvailable());
+            boolean audibleOutput = chatAudioAvailable(
+                    tableGameplayAudioAllowed(), audioOutputAvailable());
             boolean voiceNotice = shouldShowVoiceSeatNotice(
                     audibleOutput,
                     tablePreference("audio_block_voice_messages", false),
@@ -15933,6 +15931,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     void audioOutputAvailabilityChanged(boolean available) {
+        if (available) audioControl.syncListener();
         if (!available) {
             stopQuickChatVoice();
             stopTableVoiceNotePreview();
@@ -19261,12 +19260,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 || finalExitPending || disposed || voiceCapture.busy()
                 || chatTextToSpeechDucking
                 || !audioOutputAvailable()
-                || !audioControl.enabled()
                 || !tablePreference("sonido_efectos", true)) {
             return -1L;
         }
         try {
-            return sound.play(volume * effectsVolume, pitch, 0f);
+            return audioControl.play(sound, volume, pitch, effectsVolume, false);
         } catch (RuntimeException unavailable) {
             // Output can disappear between topology polls.
             return -1L;
@@ -19280,7 +19278,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             return;
         }
         try {
-            sound.play(volume * effectsVolume, pitch, 0f);
+            audioControl.play(sound, volume, pitch, effectsVolume, false);
         } catch (RuntimeException unavailable) {
             // Output can disappear between topology polls.
         }
@@ -19430,11 +19428,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private boolean funnySoundsEnabled() {
-        boolean selected = presentationSettings == null
+        return presentationSettings == null
                 ? tablePreference("sonido_efectos", true)
                         && tablePreference("sonidos_chorra", false)
                 : presentationSettings.sillySounds();
-        return selected && audioControl.enabled();
     }
 
     private boolean funnySoundsEnabled(String resource) {
@@ -19462,8 +19459,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private boolean gameOverSoundEnabled() {
-        return audioControl.enabled()
-                && tablePreference("sonido_efectos", true)
+        return tablePreference("sonido_efectos", true)
                 && tablePreference("sonido_fin_partida", true);
     }
 
@@ -19550,7 +19546,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         }
         boolean outputAvailable = audioOutputAvailable();
         boolean audible = outputAvailable && !forceSilent
-                && audioControl.enabled()
                 && familyEnabled
                 && !voiceCapture.busy()
                 && !chatTextToSpeechDucking;
@@ -19564,7 +19559,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (audible) {
                 try {
                     Sound sound = cachedCue(resource);
-                    if (sound != null) sound.play(effectsVolume);
+                    if (sound != null) audioControl.play(sound, 1f, 1f, effectsVolume, false);
                 } catch (RuntimeException unavailable) {
                     // The output may disappear after the availability check.
                 }
@@ -19584,7 +19579,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             }
             Music playback = Gdx.audio.newMusic(file);
             LiveAudioPlayback active = new LiveAudioPlayback(resource,
-                    playback, barrier, totalTime);
+                    playback, barrier, totalTime, !forceSilent && familyEnabled);
             liveAudioCueWaits.add(active);
             playback.setVolume(effectsVolume);
             playback.setOnCompletionListener(completed ->
@@ -19605,7 +19600,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         // next action overtake the same flow that Swing waits for.
         Music playback = Gdx.audio.newMusic(file);
         LiveAudioPlayback active = new LiveAudioPlayback(resource,
-                playback, barrier, totalTime);
+                playback, barrier, totalTime, !forceSilent && familyEnabled);
         liveAudioCueWaits.add(active);
         playback.setVolume(audible ? effectsVolume : 0f);
         playback.setOnCompletionListener(completed ->
@@ -19729,7 +19724,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     private void refreshDealerLoopVolumes() {
-        float baseVolume = audioOutputAvailable() && audioControl.enabled()
+        float baseVolume = audioOutputAvailable()
                 && tablePreference("musica", true) && !liveAudioLoopsMuted
                 ? musicVolume * (chatTextToSpeechDucking ? 0.30f : 1f) : 0f;
         try {
@@ -19743,8 +19738,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 entry.getValue().setVolume(enabled ? baseVolume : 0f);
             }
             for (LiveAudioPlayback active : liveAudioCueWaits) {
-                active.music.setVolume(audioOutputAvailable()
-                        && audioControl.enabled()
+                active.music.setVolume(active.soundAllowed && audioOutputAvailable()
                         && tablePreference("sonido_efectos", true)
                         && !chatTextToSpeechDucking
                         ? effectsVolume : 0f);
@@ -19752,7 +19746,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             if (liveDangerAlertSound != null
                     && liveDangerAlertSoundId >= 0L) {
                 liveDangerAlertSound.setVolume(liveDangerAlertSoundId,
-                        audioOutputAvailable() && audioControl.enabled()
+                        audioOutputAvailable()
                         && tablePreference("sonido_efectos", true)
                         && !chatTextToSpeechDucking ? effectsVolume : 0f);
             }
@@ -19769,7 +19763,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void startDangerAudioLoop(String resource) {
         stopDangerAudioLoop();
         if (!tableGameplayAudioAllowed()) return;
-        if (!audioOutputAvailable() || !audioControl.enabled()
+        if (!audioOutputAvailable()
                 || !tablePreference("sonido_efectos", true)) return;
         try {
             // Keep the loop separate from one-shot cues: stopAudioCue stops
@@ -19805,12 +19799,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private boolean startShuffleSound(Sound track, float phase) {
         if (tableGameplayAudioAllowed() && !voiceCapture.busy()
-                && audioOutputAvailable() && audioControl.enabled()
+                && audioOutputAvailable()
                 && !chatTextToSpeechDucking
                 && liveShuffleSoundEnabled()) {
             try {
-                shuffleSoundId = track.loop(
-                        0.62f * effectsVolume, 1f, 0f);
+                shuffleSoundId = audioControl.play(track, 0.62f, 1f, effectsVolume, true);
                 if (shuffleSoundId >= 0L && phase > 0f
                         && Gdx.audio instanceof com.badlogic.gdx.backends.lwjgl3.audio.OpenALLwjgl3Audio audio) {
                     // A long frame can cross the cue. Catch up to the picture on
@@ -20074,33 +20067,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private void setTableMasterSound(boolean enabled, boolean persist) {
         audioControl.setEnabled(enabled, persist);
-        if (!enabled) {
-            stopQuickChatVoice();
-            stopTableVoiceNotePreview();
-            GdxVoicePlayback.stop();
-        }
-        if (musicEnabled()) {
-            backgroundMusic.play();
-        } else {
-            stopShuffleSound();
-            markLiveShuffleSoundStopped();
-            stopShuffleSound();
-            dealSound.stop();
-            uncoverSound.stop();
-            checkSound.stop();
-            callSound.stop();
-            betSound.stop();
-            raiseSound.stop();
-            foldSound.stop();
-            allInSound.stop();
-            for (Sound cue : liveAudioCueSounds.values()) cue.stop();
-            stopDangerAudioLoop();
-            backgroundMusic.pause();
-        }
-        if (enabled) deferLiveShuffleSoundUntilNextCycle();
-        refreshDealerLoopVolumes();
-        if (textToSpeech != null) textToSpeech.refreshVolume();
-        GdxVoicePlayback.refreshVolume(effectsVolume);
     }
 
     private void adjustMasterVolume(float delta, boolean playCue) {
@@ -20114,6 +20080,8 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     private void applyMasterVolume(float value) {
         if (value == effectsVolume) return;
         effectsVolume = value;
+        audioControl.refreshEffects(value);
+        audioPreview.refreshVolume(value);
         musicVolume = 0.40f * effectsVolume;
         if (preferences != null) {
             tableProperties.setProperty("master_volume",
@@ -20136,7 +20104,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private boolean musicEnabled() {
         return (sharedBackgroundMusic || tableGameplayAudioAllowed())
-                && audioOutputAvailable() && audioControl.enabled()
+                && audioOutputAvailable()
                 && tablePreference("musica", true)
                 && tablePreference("sonido_ascensor", true);
     }
@@ -20196,7 +20164,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
     }
 
     /**
-     * Re-enabling audio never backfills a time-coded WAV in the middle of its
+     * Re-enabling the effects category never backfills a time-coded WAV in the middle of its
      * visual cycle. The current cycle remains silent and the next natural loop
      * edge is the first point at which picture and sound may start together.
      */
@@ -26106,7 +26074,6 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
     private String voicePlaybackBlock() {
         return GdxVoicePlayback.blockedReason(audioOutputAvailable(),
-                audioControl.enabled() && effectsVolume > 0f,
                 tablePreference("audio_block_voice_messages", false));
     }
 
@@ -32649,9 +32616,9 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
                 && !textToSpeechBlocked && !senderBlocked;
     }
 
-    static boolean chatAudioAvailable(boolean soundEnabled,
+    static boolean chatAudioAvailable(boolean gameplayAllowed,
             boolean outputDeviceAvailable) {
-        return soundEnabled && outputDeviceAvailable;
+        return gameplayAllowed && outputDeviceAvailable;
     }
 
     private void drawTableInputCaret(float x, float y, float caretHeight,
@@ -34559,9 +34526,11 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         final Music music;
         final CompletableFuture<Void> barrier;
         final float startedAt;
+        final boolean soundAllowed;
 
         LiveAudioPlayback(String resource, Music music,
-                CompletableFuture<Void> barrier, float startedAt) {
+                CompletableFuture<Void> barrier, float startedAt, boolean soundAllowed) {
+            this.soundAllowed = soundAllowed;
             this.resource = resource;
             this.music = music;
             this.barrier = barrier;

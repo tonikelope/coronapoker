@@ -40,12 +40,10 @@ final class GdxVoicePlaybackTest {
     @Test
     void playbackReportsTheActualBlockingSetting() {
         assertEquals("gdx.audio.no_output_device",
-                GdxVoicePlayback.blockedReason(false, true, false));
+                GdxVoicePlayback.blockedReason(false, false));
         assertEquals("gdx.lobby.voice_playback_disabled",
-                GdxVoicePlayback.blockedReason(true, true, true));
-        assertEquals("gdx.lobby.voice_sound_muted",
-                GdxVoicePlayback.blockedReason(true, false, false));
-        assertNull(GdxVoicePlayback.blockedReason(true, true, false));
+                GdxVoicePlayback.blockedReason(true, true));
+        assertNull(GdxVoicePlayback.blockedReason(true, false));
     }
 
     @Test

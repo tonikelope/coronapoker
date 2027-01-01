@@ -10,6 +10,7 @@ final class GdxAudioPreview {
 
     private Music active;
     private String activeKey;
+    private float gain;
     private float elapsed;
     private float limitSeconds;
 
@@ -31,12 +32,16 @@ final class GdxAudioPreview {
         activeKey = key;
         elapsed = 0f;
         limitSeconds = preview.limitSeconds();
-        music.setVolume(Math.max(0f, Math.min(1f,
-                masterVolume * preview.volume())));
+        gain = preview.volume();
+        refreshVolume(masterVolume);
         music.setOnCompletionListener(ignored -> {
             if (active == music) stop();
         });
         music.play();
+    }
+
+    void refreshVolume(float masterVolume) {
+        if (active != null) active.setVolume(Math.max(0f, Math.min(1f, masterVolume * gain)));
     }
 
     void update(float delta) {

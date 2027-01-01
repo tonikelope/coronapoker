@@ -2598,7 +2598,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void playLobbyRosterChange(LobbySnapshot previous,
             LobbySnapshot next) {
         LobbyRosterChange change = lobbyRosterChange(previous, next);
-        if (!audioOutputAvailable() || !audioControl.enabled()
+        if (!audioOutputAvailable()
                 || !preferenceBoolean("sonido_efectos", true)) {
             return;
         }
@@ -2606,12 +2606,12 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         try {
             if (change.joined()
                     && preferenceBoolean("sonido_entra", true)) {
-                participantJoinedCue.play(volume
-                        * (change.botOnlyJoin() ? BOT_JOIN_CUE_GAIN : 1f));
+                audioControl.play(participantJoinedCue, change.botOnlyJoin()
+                        ? BOT_JOIN_CUE_GAIN : 1f, 1f, volume, false);
             }
             if (change.left()
                     && preferenceBoolean("sonido_sale", true)) {
-                participantLeftCue.play(volume);
+                audioControl.play(participantLeftCue, 1f, 1f, volume, false);
             }
         } catch (RuntimeException unavailable) {
             // Output may disappear between the central poll and this event.
@@ -8830,7 +8830,6 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private String voicePlaybackBlock() {
         return GdxVoicePlayback.blockedReason(audioOutputAvailable(),
-                audioControl.enabled() && masterVolume() > 0f,
                 preferenceBoolean("audio_block_voice_messages", false));
     }
 
@@ -11424,6 +11423,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
         soundEnabledCue.stop();
         participantJoinedCue.stop();
         participantLeftCue.stop();
+        preferenceSoundCues.values().forEach(Sound::stop);
     }
 
     private void playSaveSound() {
@@ -11443,7 +11443,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private void playPreferenceSound(String resource, String preferenceKey,
             float volume) {
         if (!preferenceBoolean(preferenceKey, true)
-                || !audioOutputAvailable() || !audioControl.enabled()
+                || !audioOutputAvailable()
                 || !preferenceBoolean("sonido_efectos", true)) return;
         Sound sound = preloadPreferenceSound(resource);
         if (sound != null) playFrontendSound(sound, volume);
@@ -11474,10 +11474,10 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private void playFrontendSound(Sound sound, float volume) {
-        if (!audioOutputAvailable() || !audioControl.enabled()
+        if (!audioOutputAvailable()
                 || !preferenceBoolean("sonido_efectos", true)) return;
         try {
-            sound.play(volume * masterVolume());
+            audioControl.play(sound, volume, 1f, masterVolume(), false);
         } catch (RuntimeException unavailable) {
             // Device hotplug can race the one-second topology poll.
         }
@@ -11622,11 +11622,6 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void setFrontendMasterSound(boolean enabled, boolean persist) {
         audioControl.setEnabled(enabled, persist);
-        if (!enabled) {
-            stopLobbyChatVoice();
-            stopVoiceNotePreview();
-            GdxVoicePlayback.stop();
-        }
         syncMusicForSurface();
     }
 
@@ -11641,7 +11636,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     private boolean musicMasterEnabled() {
-        return audioOutputAvailable() && audioControl.enabled()
+        return audioOutputAvailable()
                 && preferenceBoolean("musica", true);
     }
 
@@ -11651,6 +11646,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
 
     void audioOutputAvailabilityChanged(boolean available) {
+        if (available) audioControl.syncListener();
         if (!available) {
             stopLobbyChatVoice();
             stopVoiceNotePreview();
@@ -11661,6 +11657,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void syncMusicForSurface() {
         float volume = masterVolume();
+        audioControl.refreshEffects(volume);
+        audioPreview.refreshVolume(volume);
         GdxVoicePlayback.refreshVolume(volume);
         setMusicVolume(waitingRoomMusic, 0.90f * volume);
         setMusicVolume(aboutMusic, 0.90f * volume);

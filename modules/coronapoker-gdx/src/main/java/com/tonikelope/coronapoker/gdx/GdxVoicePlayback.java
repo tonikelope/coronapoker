@@ -87,11 +87,9 @@ final class GdxVoicePlayback {
     }
 
     /** Null means that a manual note can be played with the current settings. */
-    static String blockedReason(boolean outputAvailable, boolean soundEnabled,
-            boolean voiceBlocked) {
+    static String blockedReason(boolean outputAvailable, boolean voiceBlocked) {
         if (!outputAvailable) return "gdx.audio.no_output_device";
         if (voiceBlocked) return "gdx.lobby.voice_playback_disabled";
-        if (!soundEnabled) return "gdx.lobby.voice_sound_muted";
         return null;
     }
 

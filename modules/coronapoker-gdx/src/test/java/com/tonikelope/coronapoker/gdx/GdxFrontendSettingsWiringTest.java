@@ -118,7 +118,10 @@ final class GdxFrontendSettingsWiringTest {
 
         String render = methodSection(frontend, "public void render()");
         int popup = render.indexOf("drawDropdownTopLayer();");
-        int topLayers = render.indexOf("drawFrontendTopLayers();");
+        int mediaHost = render.indexOf("if (mediaVisible) drawFrontendTopLayers();");
+        int video = render.indexOf("drawPokerVideoTopLayer();");
+        int topLayers = render.indexOf("if (!mediaVisible) drawFrontendTopLayers();");
+        assertTrue(mediaHost >= 0 && video > mediaHost && popup > video);
         int tooltip = render.indexOf("drawTooltipTopLayer(");
         assertTrue(popup >= 0 && topLayers > popup && tooltip > topLayers);
         assertEquals(1, occurrences(render, "drawTooltipTopLayer("));

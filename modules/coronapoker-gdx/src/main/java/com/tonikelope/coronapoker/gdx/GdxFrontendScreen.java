@@ -1541,6 +1541,9 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             pointer.set(livePointerX, livePointerY);
         }
         if (galleryOwnsHover) pokerVideoOverlay.mouseMoved(-10_000f, -10_000f);
+        // As at the table, floating media must cover the host branding and counters.
+        boolean mediaVisible = pokerVideoOverlay.hostVisible();
+        if (mediaVisible) drawFrontendTopLayers();
         drawPokerVideoTopLayer();
 
         if (surface == Surface.LOBBY && lobbyGallery.isOpen()) {
@@ -1757,7 +1760,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             drawDropdownTopLayer();
         }
         if (shouldDrawEditMenu()) drawEditMenuTopLayer();
-        drawFrontendTopLayers();
+        if (!mediaVisible) drawFrontendTopLayers();
         if (rulesWindow.isOpen()) {
             pointer.set(rulesPointerX, rulesPointerY);
             rulesWindow.draw(shapes, batch, volumeOverlayFont, smallFont, gameText, pointer.x, pointer.y);

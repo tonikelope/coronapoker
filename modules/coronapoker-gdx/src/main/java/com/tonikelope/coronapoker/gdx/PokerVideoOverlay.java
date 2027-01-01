@@ -1370,7 +1370,7 @@ final class PokerVideoOverlay implements AutoCloseable {
             // A resized or stationary window may not have received a move yet.
             browser.dispatchMouse(MouseEvent.MOUSE_MOVED, x, y, MouseEvent.NOBUTTON, keys, 0);
             videoHovered = true;
-            browser.dispatchWheelPixels(x, y, keys, pixels);
+            browser.dispatchDocumentWheel(x, y, keys, pixels);
         }
         return true;
     }
@@ -1472,12 +1472,12 @@ final class PokerVideoOverlay implements AutoCloseable {
     }
 
     private void releaseBrowserSession(boolean preserveAudioForResume) {
-        wheel.reset();
         stopBrowserSession(preserveAudioForResume);
         frameBuffer.dispose();
     }
 
     private void stopBrowserSession(boolean preserveAudioForResume) {
+        wheel.reset();
         runtimeActive = false;
         PokerVideoRuntime current = runtime;
         if (current != null) {
@@ -1517,6 +1517,7 @@ final class PokerVideoOverlay implements AutoCloseable {
     }
 
     void resetHostInput() {
+        wheel.reset();
         if (videoHovered) dispatchMouse(MouseEvent.MOUSE_EXITED, -10_000f, -10_000f, MouseEvent.NOBUTTON, 0);
         videoHovered = false;
         cancelHiddenCapture();

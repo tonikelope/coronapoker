@@ -1,6 +1,7 @@
 /* Copyright (C) 2026 tonikelope; GPLv3 or later. */
 package com.tonikelope.coronapoker.gdx;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -49,6 +50,22 @@ final class PokerVideoOverlayStartupTest {
             minimizedField.setAccessible(true);
             assertFalse(minimizedField.getBoolean(open));
             assertTrue(minimizedField.getBoolean(minimized));
+        }
+    }
+
+    @Test
+    void fractionalWheelInputCannotLeakAcrossHostOrBrowserChanges() throws Exception {
+        try (var overlay = overlay(true)) {
+            var field = PokerVideoOverlay.class.getDeclaredField("wheel");
+            field.setAccessible(true);
+            var wheel = (GdxCefWheel) field.get(overlay);
+            assertEquals(0, wheel.pixels(1f / 128));
+            overlay.resetHostInput();
+            assertEquals(0, wheel.pixels(1f / 128));
+            var stop = PokerVideoOverlay.class.getDeclaredMethod("stopBrowserSession", boolean.class);
+            stop.setAccessible(true);
+            stop.invoke(overlay, false);
+            assertEquals(0, wheel.pixels(1f / 128));
         }
     }
 

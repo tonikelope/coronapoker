@@ -106,6 +106,28 @@ public final class LibGdxCefBrowser extends CefBrowser_N implements CefRenderHan
         sendMouseEvent(event);
     }
 
+    /**
+     * Scroll a dynamic document in independent wheel sequences. Chromium's
+     * Input handler routes to the frame at (x,y) and emits phaseEnded after
+     * each wheel. With the OSR wheel path a removed scroll node can retain
+     * the gesture even though the next node receives the DOM wheel event.
+     * Coordinates are view pixels, not backing texture pixels.
+     */
+    public void dispatchDocumentWheel(int x, int y, int modifiers, int pixels) {
+        if (pixels == 0) return;
+        var client = getDevToolsClient();
+        if (client == null || client.isClosed()) return;
+        int keys = ((modifiers & InputEvent.ALT_DOWN_MASK) != 0 ? 1 : 0)
+                | ((modifiers & InputEvent.CTRL_DOWN_MASK) != 0 ? 2 : 0)
+                | ((modifiers & InputEvent.META_DOWN_MASK) != 0 ? 4 : 0)
+                | ((modifiers & InputEvent.SHIFT_DOWN_MASK) != 0 ? 8 : 0);
+        // Fire once, without waiting on the GL thread or replaying into a
+        // different document if the browser closes during dispatch.
+        client.executeDevToolsMethod("Input.dispatchMouseEvent",
+                "{\"type\":\"mouseWheel\",\"x\":" + x + ",\"y\":" + y
+                + ",\"modifiers\":" + keys + ",\"deltaX\":0,\"deltaY\":" + (-pixels) + "}");
+    }
+
     public void dispatchWheel(int x, int y, int modifiers, int rotation) {
         dispatchWheel(x, y, modifiers, 3, rotation);
     }

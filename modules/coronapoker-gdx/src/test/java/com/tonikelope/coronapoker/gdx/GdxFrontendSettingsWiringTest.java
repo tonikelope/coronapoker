@@ -200,8 +200,9 @@ final class GdxFrontendSettingsWiringTest {
                 + "0f, border, characters, "
                 + "font -> actionFont = replaceFont(actionFont, font)"));
         assertTrue(normalizedTable.contains(
-                "settingsActionFont = font(creationFontGenerator, "
-                + "GdxSettingsStyle.ACTION_FONT_SIZE, 0f);"));
+                "finalButtonFont = font(creationFontGenerator, "
+                + GdxSettingsStyle.ACTION_FONT_SIZE + ", 0f);"));
+        assertTrue(normalizedTable.contains("settingsActionFont = atlasView(finalButtonFont);"));
         assertFalse(table.contains(
                 "capturing ? settingsSmallFont\n                : settingsActionFont"));
     }

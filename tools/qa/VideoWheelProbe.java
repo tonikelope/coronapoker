@@ -9,6 +9,7 @@ import com.badlogic.gdx.math.Rectangle;
 import com.badlogic.gdx.utils.JsonReader;
 import com.badlogic.gdx.utils.JsonValue;
 import com.sun.net.httpserver.HttpServer;
+import java.awt.EventQueue;
 import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -98,17 +99,18 @@ public final class VideoWheelProbe extends ApplicationAdapter {
                 browser.createImmediately();
                 await(s -> s.getInt("generation") == 0 && (sample() & 255) == 17);
                 attachOverlay();
+                cancelSettingsPress();
                 for (int i = 0; i < 30; i++) {
                     click(60);
-                    scroll();
+                    scroll(238, 51);
                     click(180);
-                    scroll();
+                    scroll(204, 34);
                     click(300);
                 }
                 for (int i = 0; i < 30; i++) {
                     click(60);
                     click(180);
-                    scroll();
+                    scroll(204, 34);
                     click(300);
                 }
                 System.out.println("PASS: 90 fresh scroll targets in one browser");
@@ -122,7 +124,9 @@ public final class VideoWheelProbe extends ApplicationAdapter {
                     browser.close(true);
                     if (!closed.await(5, TimeUnit.SECONDS)) throw new AssertionError("Browser did not close");
                 }
-                PokerChromium.disposeClient(client);
+                // onBeforeClose runs inside JCEF cleanup. Like the game, release
+                // the client on the EDT after that callback has returned.
+                EventQueue.invokeAndWait(() -> PokerChromium.disposeClient(client));
                 frames.close();
             }
         } finally {
@@ -171,6 +175,18 @@ public final class VideoWheelProbe extends ApplicationAdapter {
     private float worldX(int x) { return video.x + x * video.width / 512; }
     private float worldY(int y) { return video.y + (288 - y) * video.height / 288; }
 
+    private void cancelSettingsPress() throws Exception {
+        float px = worldX(60);
+        float py = worldY(24);
+        overlay.mouseMoved(px, py);
+        if (!overlay.touchDown(px, py, 0, 0)) throw new AssertionError("Missed settings press");
+        await(s -> s.getInt("downs") == 1);
+        if (!overlay.cancelTouch(0, 0)) throw new AssertionError("Lost settings capture");
+        // The next real click must create generation one. A release at the
+        // press location would already have opened the menu during cancellation.
+        await(s -> s.getInt("generation") == 0 && !s.getBoolean("focused"));
+    }
+
     private void click(int x) throws Exception {
         float px = worldX(x);
         float py = worldY(24);
@@ -178,7 +194,8 @@ public final class VideoWheelProbe extends ApplicationAdapter {
         overlay.touchDown(px, py, 0, 0);
         overlay.touchUp(px, py, 0, 0);
         generation++;
-        await(s -> s.getInt("generation") == generation);
+        var state = await(s -> s.getInt("generation") >= generation);
+        if (state.getInt("generation") != generation) throw new AssertionError("Duplicate click " + state);
     }
 
     private int sample() {
@@ -188,15 +205,18 @@ public final class VideoWheelProbe extends ApplicationAdapter {
         return pixels[80 * texture.getWidth() + 210];
     }
 
-    private void scroll() throws Exception {
+    // A DOM replacement can precede its OSR frame. Distinct red channels
+    // prevent the previous list from satisfying either texture check.
+    private void scroll(int initialRed, int scrolledRed) throws Exception {
         overlay.mouseMoved(worldX(210), worldY(80));
         var before = await(s -> s.getDouble("top") == 0 && s.getInt("range") >= 96
-                && (sample() & 255) == 238);
+                && (sample() & 255) == initialRed);
         overlay.scrolled(worldX(210), worldY(80), .5f);
-        await(s -> s.getInt("wheels") == before.getInt("wheels") + 1
+        await(s -> s.getInt("wheelTarget") == generation
+                && s.getInt("wheels") == before.getInt("wheels") + 1
                 && s.getDouble("top") >= 40 && s.getDouble("top") < 64
                 && s.getDouble("other") == 0 && s.getDouble("outer") == 0
                 && (!before.getBoolean("focused") || s.getBoolean("focused"))
-                && s.getString("button").equals(before.getString("button")) && (sample() & 255) == 51);
+                && s.getString("button").equals(before.getString("button")) && (sample() & 255) == scrolledRed);
     }
 }

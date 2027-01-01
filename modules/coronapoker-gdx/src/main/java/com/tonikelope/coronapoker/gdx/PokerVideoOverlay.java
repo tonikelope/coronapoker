@@ -1285,19 +1285,22 @@ final class PokerVideoOverlay implements AutoCloseable {
         pressedButtons &= ~(1 << button);
     }
 
+    private void cancelVideoButton(int button) {
+        // Balance the press outside the document. Releasing at the original
+        // down point would activate the control even after cancellation.
+        PokerVideoRuntime current = runtime;
+        LibGdxCefBrowser browser = current == null ? null : current.browser();
+        if (browser != null && (pressedButtons & (1 << button)) != 0) {
+            browser.dispatchMouse(MouseEvent.MOUSE_RELEASED, -1, -1, awtButton(button), modifiers(), 1);
+        }
+        pressedButtons &= ~(1 << button);
+    }
+
     boolean cancelTouch(int pointerIndex, int button) {
         if (capture == Capture.NONE || capturedPointer != pointerIndex || capturedButton != button) {
             return coveredPress.releaseSecondary(pointerIndex, button);
         }
-        if (capture == Capture.VIDEO) {
-            releaseVideoButton(captureStartX, captureStartY, button);
-        }
-        saveWindowGeometry();
-        if (capture == Capture.OPACITY) saveOpacity();
-        capture = Capture.NONE;
-        resizeHandle = ResizeHandle.NONE;
-        capturedPointer = -1;
-        capturedButton = -1;
+        resetHostInput();
         return true;
     }
 
@@ -1306,7 +1309,7 @@ final class PokerVideoOverlay implements AutoCloseable {
         saveWindowGeometry();
         if (capture == Capture.OPACITY) saveOpacity();
         if (capture == Capture.VIDEO && capturedButton >= 0) {
-            releaseVideoButton(captureStartX, captureStartY, capturedButton);
+            cancelVideoButton(capturedButton);
         }
         capture = Capture.NONE;
         resizeHandle = ResizeHandle.NONE;

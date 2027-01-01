@@ -2483,6 +2483,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         @Override
         public boolean touchUp(int screenX, int screenY, int pointerIndex,
                 int button) {
+            if (GdxPointerHold.lostWindowFocus()) {
+                touchCancelled(screenX, screenY, pointerIndex, button);
+                return true;
+            }
             if (debugShare.isOpen()) return debugShare.touchUp(screenX, screenY, pointerIndex, button);
             if (pointerIndex == 0 && button == Input.Buttons.LEFT) clearPointerRepeat();
             TableClickTarget pressed = null;

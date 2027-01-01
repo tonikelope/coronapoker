@@ -17022,6 +17022,10 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     @Override
     public boolean touchUp(int screenX, int screenY, int pointerIndex, int button) {
+        if (GdxPointerHold.lostWindowFocus()) {
+            touchCancelled(screenX, screenY, pointerIndex, button);
+            return true;
+        }
         if (debugShare.isOpen()) return debugShare.touchUp(screenX, screenY, pointerIndex, button);
         Hit released = null;
         if (hitPointer.release(pointerIndex, button)) {

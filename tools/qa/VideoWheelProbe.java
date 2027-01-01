@@ -1,0 +1,202 @@
+/* Copyright (C) 2027 tonikelope; GPLv3 or later. */
+package com.tonikelope.coronapoker.gdx;
+
+import com.badlogic.gdx.ApplicationAdapter;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Application;
+import com.badlogic.gdx.backends.lwjgl3.Lwjgl3ApplicationConfiguration;
+import com.badlogic.gdx.math.Rectangle;
+import com.badlogic.gdx.utils.JsonReader;
+import com.badlogic.gdx.utils.JsonValue;
+import com.sun.net.httpserver.HttpServer;
+import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
+import org.cef.CefBrowserSettings;
+import org.cef.CefSettings;
+import org.cef.browser.CefBrowser;
+import org.cef.browser.LibGdxCefBrowser;
+import org.cef.handler.CefDisplayHandlerAdapter;
+import org.cef.handler.CefLifeSpanHandlerAdapter;
+import org.lwjgl.opengl.GL11;
+
+/**
+ * Run from the repository root with a packaged JAR and installed JCEF.
+ * javac -cp target/CoronaPoker_28.38.jar -d target/qa tools/qa/VideoWheelProbe.java
+ * java -cp "target/qa;target/CoronaPoker_28.38.jar" com.tonikelope.coronapoker.gdx.VideoWheelProbe
+ * On Unix use a colon in the classpath. On macOS also pass -XstartOnFirstThread.
+ */
+public final class VideoWheelProbe extends ApplicationAdapter {
+    private final PokerVideoFrameBuffer frames = new PokerVideoFrameBuffer();
+    private LibGdxCefBrowser browser;
+    private Throwable failure;
+    private volatile String report;
+    private int generation;
+    private PokerVideoOverlay overlay;
+    private Rectangle video;
+    private final int[] pixels = new int[512 * 288];
+
+    public static void main(String[] args) {
+        var config = new Lwjgl3ApplicationConfiguration();
+        config.setInitialVisible(false);
+        config.disableAudio(true);
+        config.setWindowedMode(512, 288);
+        var probe = new VideoWheelProbe();
+        new Lwjgl3Application(probe, config);
+        if (probe.failure != null) throw new AssertionError(probe.failure);
+    }
+
+    @Override public void create() {
+        Gdx.app.postRunnable(() -> {
+            try {
+                runProbe();
+            } catch (Throwable problem) {
+                failure = problem;
+            } finally {
+                PokerChromium.shutdown();
+                Gdx.app.exit();
+            }
+        });
+    }
+
+    private void runProbe() throws Exception {
+        byte[] html = Files.readAllBytes(Path.of("tools/qa/video-wheel.html"));
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                exchange.getResponseHeaders().set("Content-Type", "text/html");
+                exchange.sendResponseHeaders(200, html.length);
+                exchange.getResponseBody().write(html);
+            }
+        });
+        server.start();
+        try {
+            var client = PokerChromium.createClient(null);
+            // Observe the DOM without attaching DevTools before the first wheel.
+            client.addDisplayHandler(new CefDisplayHandlerAdapter() {
+                @Override public boolean onConsoleMessage(CefBrowser source, CefSettings.LogSeverity severity,
+                        String message, String origin, int line) {
+                    if (!message.startsWith("WHEEL ")) return false;
+                    report = message.substring(6);
+                    return true;
+                }
+            });
+            var closed = new CountDownLatch(1);
+            client.addLifeSpanHandler(new CefLifeSpanHandlerAdapter() {
+                @Override public void onBeforeClose(CefBrowser closing) {
+                    closed.countDown();
+                }
+            });
+            try {
+                String url = "http://localhost:" + server.getAddress().getPort() + "/";
+                browser = new LibGdxCefBrowser(client, url, null, new CefBrowserSettings(),
+                        frames, 512, 288);
+                browser.createImmediately();
+                await(s -> s.getInt("generation") == 0 && (sample() & 255) == 17);
+                attachOverlay();
+                for (int i = 0; i < 30; i++) {
+                    click(60);
+                    scroll();
+                    click(180);
+                    scroll();
+                    click(300);
+                }
+                for (int i = 0; i < 30; i++) {
+                    click(60);
+                    click(180);
+                    scroll();
+                    click(300);
+                }
+                System.out.println("PASS: 90 fresh scroll targets in one browser");
+            } finally {
+                if (browser != null) {
+                    if (overlay != null) {
+                        field(overlay, "runtime").set(overlay, null);
+                        overlay.close();
+                    }
+                    browser.setCloseAllowed();
+                    browser.close(true);
+                    if (!closed.await(5, TimeUnit.SECONDS)) throw new AssertionError("Browser did not close");
+                }
+                PokerChromium.disposeClient(client);
+                frames.close();
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private JsonValue await(Predicate<JsonValue> done) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
+        JsonValue state = null;
+        do {
+            Thread.sleep(16);
+            frames.uploadPendingFrame();
+            String result = report;
+            if (frames.uploadedFrames() == 0 || result == null) continue;
+            state = new JsonReader().parse(result);
+            if (state != null && done.test(state)) return state;
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("Generation " + generation + " red=" + (sample() & 255) + " stalled: " + state);
+    }
+
+    private static java.lang.reflect.Field field(Object owner, String name) throws Exception {
+        var field = owner.getClass().getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
+    }
+
+    // Inject only the local document, keeping production input routing intact.
+    private void attachOverlay() throws Exception {
+        var constructor = PokerVideoRuntime.class.getDeclaredConstructor(
+                List.class, PokerVideoFrameBuffer.class, String.class);
+        constructor.setAccessible(true);
+        var runtime = constructor.newInstance(List.of(new PokerVideoSearch.Video("local-test1", "Test")), frames, "en");
+        field(runtime, "browser").set(runtime, browser);
+        field(runtime, "browserCreated").setBoolean(runtime, true);
+        overlay = new PokerVideoOverlay(new PokerVideoFavorites(Path.of("target/wheel-probe.json")), ignored -> {});
+        field(overlay, "runtime").set(overlay, runtime);
+        field(overlay, "hostVisible").setBoolean(overlay, true);
+        field(overlay, "minimized").setBoolean(overlay, false);
+        var update = PokerVideoOverlay.class.getDeclaredMethod("updateBounds");
+        update.setAccessible(true);
+        update.invoke(overlay);
+        video = (Rectangle) field(overlay, "videoBounds").get(overlay);
+    }
+
+    private float worldX(int x) { return video.x + x * video.width / 512; }
+    private float worldY(int y) { return video.y + (288 - y) * video.height / 288; }
+
+    private void click(int x) throws Exception {
+        float px = worldX(x);
+        float py = worldY(24);
+        overlay.mouseMoved(px, py);
+        overlay.touchDown(px, py, 0, 0);
+        overlay.touchUp(px, py, 0, 0);
+        generation++;
+        await(s -> s.getInt("generation") == generation);
+    }
+
+    private int sample() {
+        var texture = frames.texture();
+        texture.bind();
+        GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
+        return pixels[80 * texture.getWidth() + 210];
+    }
+
+    private void scroll() throws Exception {
+        overlay.mouseMoved(worldX(210), worldY(80));
+        var before = await(s -> s.getDouble("top") == 0 && s.getInt("range") >= 96
+                && (sample() & 255) == 238);
+        overlay.scrolled(worldX(210), worldY(80), .5f);
+        await(s -> s.getInt("wheels") == before.getInt("wheels") + 1
+                && s.getDouble("top") >= 40 && s.getDouble("top") < 64
+                && s.getDouble("other") == 0 && s.getDouble("outer") == 0
+                && (!before.getBoolean("focused") || s.getBoolean("focused"))
+                && s.getString("button").equals(before.getString("button")) && (sample() & 255) == 51);
+    }
+}

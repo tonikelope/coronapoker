@@ -1,0 +1,71 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Nested wheel targets</title>
+<style>
+body { margin:0; background:#123 }
+iframe { border:0; width:100vw; height:100vh; display:block }
+nav { display:flex; height:48px }
+button { width:120px }
+section { overflow:auto; position:absolute; top:64px; left:32px; width:240px; height:176px;
+          transition:transform 60ms; transform:translateX(0) }
+section.detail { left:72px; width:272px; height:148px }
+section.enter { transform:translateX(12px) }
+aside { position:absolute; top:64px; left:380px; height:150px; overflow:auto }
+div { height:40px; background:#eee }
+div:nth-child(even) { background:#367 }
+</style>
+<body>
+<script>
+if (!location.search) {
+  const iframe = document.createElement('iframe');
+  window.addEventListener('message', e => {
+    if (e.source === iframe.contentWindow) console.log("WHEEL " + JSON.stringify(e.data));
+  });
+  const url = new URL(location.href);
+  url.hostname = '127.0.0.1';
+  iframe.src = url + '?frame';
+  document.body.append(iframe);
+} else {
+  const nav = document.createElement('nav');
+  const other = document.createElement('aside');
+  document.body.append(nav, other);
+  const rows = Array.from({length:24}, (_, i) => '<div>Option ' + i + '</div>').join('');
+  other.innerHTML = rows;
+  let active, generation = 0, wheels = 0;
+  function report() {
+    parent.postMessage({generation, wheels, top:active?.scrollTop ?? -1,
+        range:active ? active.scrollHeight-active.clientHeight : 0,
+        other:other.scrollTop, outer:scrollY, focused:document.hasFocus(),
+        button:document.activeElement.closest("button")?.textContent ?? ""}, '*');
+  }
+  for (const label of ['Settings','Quality','Close']) {
+    const button = document.createElement('button');
+    button.textContent = label;
+    button.disabled = label !== "Settings";
+    button.onclick = () => {
+      for (const item of nav.children) {
+        item.disabled = item.textContent === "Quality" ? label === "Close" :
+                        item.textContent === "Close" && label === "Close";
+      }
+      active?.remove();
+      active = null;
+      generation++;
+      if (label !== 'Close') {
+        active = document.createElement('section');
+        active.className = (label === 'Quality' ? 'detail ' : '') + 'enter';
+        active.innerHTML = rows;
+        document.body.append(active);
+        const entering = active;
+        requestAnimationFrame(() => entering.classList.remove('enter'));
+      }
+      report();
+    };
+    nav.append(button);
+  }
+  addEventListener('wheel', () => { wheels++; report(); }, {capture:true, passive:true});
+  addEventListener('focus', report);
+  addEventListener('blur', report);
+  addEventListener('scroll', report, true);
+  report();
+}
+</script>

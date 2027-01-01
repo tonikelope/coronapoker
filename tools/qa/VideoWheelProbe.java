@@ -97,7 +97,9 @@ public final class VideoWheelProbe extends ApplicationAdapter {
                 browser = new LibGdxCefBrowser(client, url, null, new CefBrowserSettings(),
                         frames, 512, 288);
                 browser.createImmediately();
-                await(s -> s.getInt("generation") == 0 && (sample() & 255) == 17);
+                // The outer page can paint its background before the iframe
+                // is composited. Wait for the actual Settings button interior.
+                await(s -> s.getInt("generation") == 0 && redAt(12, 12) == 221);
                 attachOverlay();
                 cancelSettingsPress();
                 for (int i = 0; i < 30; i++) {
@@ -145,7 +147,7 @@ public final class VideoWheelProbe extends ApplicationAdapter {
             state = new JsonReader().parse(result);
             if (state != null && done.test(state)) return state;
         } while (System.nanoTime() < deadline);
-        throw new AssertionError("Generation " + generation + " red=" + (sample() & 255) + " stalled: " + state);
+        throw new AssertionError("Generation " + generation + " red=" + redAt(210, 80) + " stalled: " + state);
     }
 
     private static java.lang.reflect.Field field(Object owner, String name) throws Exception {
@@ -198,11 +200,11 @@ public final class VideoWheelProbe extends ApplicationAdapter {
         if (state.getInt("generation") != generation) throw new AssertionError("Duplicate click " + state);
     }
 
-    private int sample() {
+    private int redAt(int x, int y) {
         var texture = frames.texture();
         texture.bind();
         GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
-        return pixels[80 * texture.getWidth() + 210];
+        return pixels[y * texture.getWidth() + x] & 255;
     }
 
     // A DOM replacement can precede its OSR frame. Distinct red channels
@@ -210,13 +212,13 @@ public final class VideoWheelProbe extends ApplicationAdapter {
     private void scroll(int initialRed, int scrolledRed) throws Exception {
         overlay.mouseMoved(worldX(210), worldY(80));
         var before = await(s -> s.getDouble("top") == 0 && s.getInt("range") >= 96
-                && (sample() & 255) == initialRed);
+                && redAt(210, 80) == initialRed);
         overlay.scrolled(worldX(210), worldY(80), .5f);
         await(s -> s.getInt("wheelTarget") == generation
                 && s.getInt("wheels") == before.getInt("wheels") + 1
                 && s.getDouble("top") >= 40 && s.getDouble("top") < 64
                 && s.getDouble("other") == 0 && s.getDouble("outer") == 0
                 && (!before.getBoolean("focused") || s.getBoolean("focused"))
-                && s.getString("button").equals(before.getString("button")) && (sample() & 255) == scrolledRed);
+                && s.getString("button").equals(before.getString("button")) && redAt(210, 80) == scrolledRed);
     }
 }

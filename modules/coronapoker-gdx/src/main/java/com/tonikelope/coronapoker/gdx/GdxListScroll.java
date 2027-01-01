@@ -9,11 +9,13 @@ import com.badlogic.gdx.math.Rectangle;
 final class GdxListScroll {
 
     private final Rectangle track = new Rectangle();
+    private final GdxWheelSteps wheel = new GdxWheelSteps();
     private int first;
     private int maximum;
     private float thumbHeight;
 
     void reset() {
+        wheel.reset();
         first = 0;
         maximum = 0;
         track.set(0f, 0f, 0f, 0f);
@@ -25,9 +27,7 @@ final class GdxListScroll {
     }
 
     void wheel(float amount, int count, int visible) {
-        if (amount == 0f) return;
-        int direction = amount > 0f ? 1 : -1;
-        first += direction * Math.max(1, Math.round(Math.abs(amount)));
+        first += wheel.take(amount);
         first(count, visible);
     }
 
@@ -52,6 +52,7 @@ final class GdxListScroll {
     }
 
     void setRatio(float ratio) {
+        wheel.reset();
         first = Math.round(MathUtils.clamp(ratio, 0f, 1f) * maximum);
     }
 

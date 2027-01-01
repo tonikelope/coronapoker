@@ -687,6 +687,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     private List<GamePresetCatalog.Entry> gamePresets = List.of();
     private int selectedGamePreset = -1;
     private Dropdown dropdown = Dropdown.NONE;
+    private final GdxWheelSteps dropdownWheel = new GdxWheelSteps();
     private int dropdownScroll;
     private final Rectangle dropdownAnchor = new Rectangle();
     private final Rectangle dropdownClip = new Rectangle();
@@ -14842,6 +14843,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
 
     private void prepareDropdown(Dropdown target) {
         if (target == Dropdown.LANGUAGE) ensureLanguageOptionFont();
+        dropdownWheel.reset();
         dropdown = Objects.requireNonNull(target, "target");
         int selected = selectedDropdownOption(target);
         int count = dropdownOptions(target).size();
@@ -17397,6 +17399,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             return;
         }
         if (scrollDrag == ScrollDrag.DROPDOWN) {
+            dropdownWheel.reset();
             dropdownScroll = MathUtils.clamp(Math.round(progress
                     * dropdownScrollMaximum), 0, dropdownScrollMaximum);
         } else if (scrollDrag == ScrollDrag.STATS_EVIDENCE) {
@@ -18524,6 +18527,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
     }
     @Override
     public boolean scrolled(float amountX, float amountY) {
+        if (!Float.isFinite(amountX) || !Float.isFinite(amountY)) return true;
         if (debugShare.isOpen()) return true;
         if (gameSlidersInteractive() && gameSliders.editing()) gameSliders.finishEditing();
         if (pendingLanguage != null || fileChooserPending()
@@ -18535,6 +18539,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             return true;
         }
         if (lobbyGalleryInteractive() && lobbyGallery.scrolled(pointer.x, pointer.y, amountY)) return true;
+        if (frontendNoticeOwnsPointer()) return true;
         if (voiceNotesOpen) {
             if (voiceNoteDeleteConfirmation == null && !voiceNotesPurgeConfirmation
                     && pointer.x >= 310f && pointer.x <= 1610f
@@ -18562,7 +18567,6 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
                 && pokerVideoOverlay.scrolled(pointer.x, pointer.y, amountY)) {
             return true;
         }
-        if (frontendNoticeOwnsPointer()) return true;
         if (avatarCropSession != null) {
             pointer.set(Gdx.input.getX(), Gdx.input.getY());
             viewport.unproject(pointer);
@@ -18616,7 +18620,7 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             int maximum = Math.max(0, dropdownOptions(dropdown).size()
                     - GdxSettingsLayout.POPUP_MAX_VISIBLE_ROWS);
             dropdownScroll = MathUtils.clamp(dropdownScroll
-                    + (amountY > 0f ? 1 : -1), 0, maximum);
+                    + dropdownWheel.take(amountY), 0, maximum);
             return true;
         }
         if (surface == Surface.SETTINGS && amountY != 0f
@@ -18666,7 +18670,8 @@ final class GdxFrontendScreen extends ApplicationAdapter implements InputProcess
             }
         }
         if (surface == Surface.LOBBY && amountY != 0f
-                && !lobbyEmojiPickerOpen) {
+                && !lobbyEmojiPickerOpen && (lobbyChatViewport.contains(pointer)
+                || lobbyChatScrollTrack.contains(pointer))) {
             lobbyChatScroll = lobbyPixelScrollAfterWheel(lobbyChatScroll,
                     lobbyChatScrollMaximum, amountY);
             return true;

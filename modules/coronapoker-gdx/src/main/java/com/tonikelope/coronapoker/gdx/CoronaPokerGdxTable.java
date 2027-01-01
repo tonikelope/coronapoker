@@ -1233,6 +1233,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             SettingsSelectionList.NONE;
     private GdxAppearanceOptions.Choice settingsSelectionAppearanceChoice;
     private final Vector2 tableAppearanceMenuAnchor = new Vector2();
+    private final GdxWheelSteps selectionWheel = new GdxWheelSteps();
     private int settingsSelectionScroll;
     private final Map<String, Float> settingsToggleAnimations =
             new HashMap<>();
@@ -2072,6 +2073,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
 
         @Override
         public boolean scrolled(float amountX, float amountY) {
+            if (!Float.isFinite(amountY)) return true;
             if (debugShare.isOpen()) return true;
             if (gameSlidersInteractive() && gameSliders.editing()) gameSliders.finishEditing();
             if (settingsDialogMoving()) return true;
@@ -25669,9 +25671,10 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         switch (tableScrollDrag) {
             case GAME_LOG -> gameLogScroll = value;
             case SETTINGS_ROWS -> setSettingsRowScroll(value);
-            case SETTINGS_SELECTION -> settingsSelectionScroll =
-                    MathUtils.clamp(Math.round(value), 0,
-                            Math.round(maximum));
+            case SETTINGS_SELECTION -> {
+                selectionWheel.reset();
+                settingsSelectionScroll = MathUtils.clamp(Math.round(value), 0, Math.round(maximum));
+            }
             case SETTINGS_DEBUG -> settingsDebugScroll = value;
             case QUICK_CHAT -> quickChatScroll = value;
             case NETWORK_BLOCKS -> networkBlocksScroll = value;
@@ -30936,7 +30939,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         int maximum = Math.max(0,
                 settingsSelectionOptions().size() - GdxSettingsLayout.POPUP_MAX_VISIBLE_ROWS);
         settingsSelectionScroll = MathUtils.clamp(
-                settingsSelectionScroll + (amount > 0f ? 1 : -1), 0, maximum);
+                settingsSelectionScroll + selectionWheel.take(amount), 0, maximum);
     }
 
     private boolean beginSettingsSelectionScroll(int screenX, int screenY, int pointerIndex, int button) {
@@ -30957,6 +30960,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             settingsSelectionList = SettingsSelectionList.NONE;
             return;
         }
+        selectionWheel.reset();
         settingsSelectionScroll = MathUtils.clamp(
                 selectedSettingsSelectionOption() - 2, 0,
                 Math.max(0, options.size() - GdxSettingsLayout.POPUP_MAX_VISIBLE_ROWS));
@@ -30973,6 +30977,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
             settingsSelectionAppearanceChoice = null;
             return;
         }
+        selectionWheel.reset();
         settingsSelectionScroll = MathUtils.clamp(
                 selectedSettingsSelectionOption() - 2, 0,
                 Math.max(0, options.size()
@@ -31395,6 +31400,7 @@ final class CoronaPokerGdxTable extends ApplicationAdapter {
         if (layout.maximum() > 0
                 && GdxSettingsLayout.verticalScrollbarContains(
                         layout.track(), x, y)) {
+            selectionWheel.reset();
             settingsSelectionScroll = selectionScrollFromTrack(y,
                     layout.track().y, layout.track().height,
                     layout.thumbHeight(), layout.maximum());

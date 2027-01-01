@@ -442,10 +442,13 @@ final class CardRenderLabApp extends ApplicationAdapter {
             return false;
         }
 
+        private final GdxWheelSteps wheel = new GdxWheelSteps();
+
         @Override
         public boolean scrolled(float amountX, float amountY) {
             if (amountY == 0f) return false;
-            change(model.selectedSetting(), amountY > 0f ? 1 : -1);
+            int steps = wheel.take(amountY);
+            if (steps != 0) change(model.selectedSetting(), steps);
             return true;
         }
     }
